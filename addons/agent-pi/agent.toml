@@ -42,7 +42,8 @@ write = "hook"
 path = "~/.pi/agent/mcp.json"
 
 [ask]                                  # one prompt, one answer, no tools (the chess page)
-argv = ["pi", "-p", "--no-tools", "--no-approve", "{prompt}"]
+stdin = true                           # the prompt on stdin, never in the command line
+argv = ["pi", "-p", "--no-tools", "--no-approve"]
 games = ["chess"]                      # its menu offers Play chess
 effort = { quick = ["--thinking", "low"], normal = ["--thinking", "medium"], deep = ["--thinking", "high"], max = ["--thinking", "max"] }   # Thinking time
 note = "no tools, project files ignored"

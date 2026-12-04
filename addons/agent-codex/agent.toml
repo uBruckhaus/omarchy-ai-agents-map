@@ -40,7 +40,8 @@ key = "mcp_servers"
 shape = "codex"
 
 [ask]                                  # one prompt, one answer, no tools (the chess page)
-argv = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never", "{prompt}"]
+stdin = true                           # the prompt on stdin, never in the command line
+argv = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never", "-"]
 games = ["chess"]                      # its menu offers Play chess
 effort = { quick = ["-c", "model_reasoning_effort=low"], normal = ["-c", "model_reasoning_effort=medium"], deep = ["-c", "model_reasoning_effort=high"], max = ["-c", "model_reasoning_effort=high"] }   # Thinking time
 note = "read-only sandbox, no session kept"
@@ -130,12 +131,13 @@ reader = "codex"
 reader = "codex"
 
 [research]                             # a web look-up (Add skills, MCP, AI checks): read-only sandbox, the answer as JSON
+stdin = true                           # the prompt on stdin, never in the command line
 argv = ["codex", "--search", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--json", "--output-schema",
         "{schema}", "-"]                 # "-": the prompt on stdin, never in the process list
 output = "codex-jsonl"                 # events: the answer and its token use
 
 [task]                                 # Do it with Codex…: in a terminal tab, it asks before each step
-argv = ["codex", "{prompt}"]
+argv = ["codex", "{prompt_file_instruction}"]
 
 [rewrite]                              # a skill rewritten for an MCP server: read-only, the prompt on stdin
 argv = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--output-last-message", "{answer}", "-"]

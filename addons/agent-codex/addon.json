@@ -4,7 +4,7 @@
   "needs": "maprisma >= 0.14.3",
   "id": "agent-codex",
   "name": "Codex",
-  "version": "0.14.3",
+  "version": "0.14.4",
   "kind": "agent",
   "icon": "system-users-symbolic",
   "summary": "Codex on the map: its models, MCP servers, skills, settings and sessions",

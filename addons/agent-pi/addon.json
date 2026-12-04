@@ -4,7 +4,7 @@
   "needs": "maprisma >= 0.14.3",
   "id": "agent-pi",
   "name": "Pi",
-  "version": "0.14.3",
+  "version": "0.14.4",
   "kind": "agent",
   "icon": "system-users-symbolic",
   "summary": "Pi on the map: its models, MCP servers, skills, settings and sessions",

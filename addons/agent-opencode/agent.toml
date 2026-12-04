@@ -59,5 +59,5 @@ reader = "opencode"
 hook = true
 
 [ask]                                  # one prompt, one answer (the first-agent guide's test)
-argv = ["opencode", "run", "{prompt}"]
+argv = ["opencode", "run", "{prompt_file_instruction}"]
 note = "tools are not switched off, but it asks before using one (no --auto); the test's question needs none"

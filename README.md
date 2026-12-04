@@ -909,7 +909,8 @@ the backup and Undo), and the agent is told the same context. A context you set 
   prompt file for goose (`run -i <file>`, 0600 in a 0700 folder under `$XDG_RUNTIME_DIR`, deleted
   when the assignment ends). An adapter table that would still put `{prompt}` into argv (also an
   add-on signed before 2.3.5) is left out, fails closed and is never filled in from the built-in
-  adapters; the add-on's card says which part is off.
+  adapters; the add-on's card says which part is off. The bundled add-ons (`addons/`) are signed
+  again for 2.3.5 (0.14.4: claude, codex, hermes, opencode, pi) and keep every part.
 - **Token log**: each look-up's time, task, agent, result and token numbers (from the agent's own
   JSON output) in `~/.local/state/omarchy-plugin-ai/runs.json` (owner-only, at most 500 runs),
   shared with the author's other plugins that use the same `plugin_ai.py`; Smart Check shows it.

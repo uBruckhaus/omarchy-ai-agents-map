@@ -42,7 +42,8 @@ format = "claude"
 shape = "claude"
 
 [ask]                                  # one prompt, one answer, no tools (the chess page)
-argv = ["claude", "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "{prompt}"]
+stdin = true                           # the prompt on stdin, never in the command line
+argv = ["claude", "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
 games = ["chess"]                      # its menu offers Play chess
 effort = { quick = ["--effort", "low"], normal = ["--effort", "medium"], deep = ["--effort", "high"], max = ["--effort", "max"] }   # Thinking time
 note = "no tools, no MCP servers, no session kept"
@@ -135,12 +136,13 @@ reader = "claude"
 reader = "claude"
 
 [research]                             # a web look-up (Add skills, MCP, AI checks): only the two web tools, no session kept, the prompt on stdin
+stdin = true                           # the prompt on stdin, never in the command line
 argv = ["claude", "-p", "--tools", "WebSearch", "WebFetch", "--allowedTools", "WebSearch", "WebFetch",
         "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands", "--output-format", "json"]
 output = "claude-json"                 # the answer and its token use
 
 [task]                                 # Do it with Claude…: in a terminal tab, it asks before each step
-argv = ["claude", "{prompt}"]
+argv = ["claude", "{prompt_file_instruction}"]
 
 [rewrite]                              # a skill rewritten for an MCP server: no tools at all, the prompt on stdin
 argv = ["claude", "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence",

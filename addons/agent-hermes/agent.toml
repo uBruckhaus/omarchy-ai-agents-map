@@ -54,7 +54,8 @@ format = "yaml"
 key = "mcp_servers"
 
 [ask]                                  # one prompt, one answer, no tools (the chess page)
-argv = ["hermes", "{effort}", "-t", "todo", "--ignore-rules", "-z", "{prompt}"]
+stdin = true                           # the prompt on stdin, never in the command line
+argv = ["hermes", "chat", "--query-file", "-", "--oneshot", "{effort}", "-t", "todo", "--ignore-rules"]
 games = ["chess"]                      # its menu offers Play chess
 effort = { quick = ["--reasoning", "low"], normal = ["--reasoning", "medium"], deep = ["--reasoning", "high"], max = ["--reasoning", "max"] }   # Thinking time
 note = "only its in-memory task list (no files, terminal, web or MCP), no project rules or memory"

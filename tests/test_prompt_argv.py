@@ -124,22 +124,51 @@ class RefusedTablesTest(unittest.TestCase):
 
 @unittest.skipUnless(__import__("shutil").which("ssh-keygen"), "needs OpenSSH's ssh-keygen")
 class BundledAddonTest(unittest.TestCase):
-    def test_a_bundled_addon_with_the_prompt_in_ask_loses_only_that(self):
+    def test_the_bundled_addons_are_signed_again_and_keep_every_part(self):
+        import tomllib
         import addon_api
         import addons
+        for folder in sorted((ROOT / "addons").iterdir()):
+            with self.subTest(addon=folder.name):
+                self.assertEqual(addons.verify(folder).reason, "")
+                if (folder / "agent.toml").exists():
+                    data = tomllib.loads((folder / "agent.toml").read_text())
+                    self.assertEqual(adapter_data.argv_prompt_tables(data), [])
+                    self.assertFalse(any("{prompt}" in a for t in ("ask", "research", "task")
+                                         for a in data.get(t, {}).get("argv", [])))
         hooks = addon_api.Hooks()
         try:
             result = addons.load_all({"agent-claude"}, dirs=(ROOT / "addons",), hooks=hooks)
             claude = next(a for a in result if a.id == "agent-claude")
-            self.assertEqual(claude.state, "loaded")
-            self.assertIn(addons.PROMPT_ARGV_REASON, claude.reason)
+            self.assertEqual((claude.state, claude.version), ("loaded", "0.14.4"))
+            self.assertNotIn(addons.PROMPT_ARGV_REASON, claude.reason)
             harness = harnesses.get("claude")
-            self.assertEqual(harness.ask, ())                           # its ask had {prompt}: left out
-            self.assertNotEqual(harness.research, ())                   # its look-up reads stdin already
-            self.assertFalse(any("{prompt" in a for a in harness.research))
-            self.assertEqual(harness.task, ("claude", "{prompt}"))      # the instruction (old placeholder)
+            self.assertNotEqual(harness.ask, ())                        # kept: the prompt on stdin
+            self.assertFalse(any("{prompt" in a for a in harness.ask + harness.research))
+            self.assertEqual(harness.task, ("claude", "{prompt_file_instruction}"))
         finally:
             addons.load_all(set(), dirs=(), hooks=hooks)
+
+    def test_an_addon_signed_before_2_3_5_loses_only_its_prompt_in_ask(self):
+        # tests/fixtures/agent-claude-0.14.3: the claude add-on as bundled up to 2.3.4, signature intact
+        import shutil
+        import addon_api
+        import addons
+        hooks = addon_api.Hooks()
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(ROOT / "tests" / "fixtures" / "agent-claude-0.14.3", Path(tmp) / "agent-claude")
+            try:
+                result = addons.load_all({"agent-claude"}, dirs=(Path(tmp),), hooks=hooks)
+                claude = next(a for a in result if a.id == "agent-claude")
+                self.assertEqual((claude.state, claude.version), ("loaded", "0.14.3"))
+                self.assertIn(addons.PROMPT_ARGV_REASON, claude.reason)
+                harness = harnesses.get("claude")
+                self.assertEqual(harness.ask, ())                       # its ask had {prompt}: left out
+                self.assertNotEqual(harness.research, ())               # its look-up reads stdin already
+                self.assertFalse(any("{prompt" in a for a in harness.research))
+                self.assertEqual(harness.task, ("claude", "{prompt}"))  # the instruction (old placeholder)
+            finally:
+                addons.load_all(set(), dirs=(), hooks=hooks)
 
 
 class LookUpTest(unittest.TestCase):
