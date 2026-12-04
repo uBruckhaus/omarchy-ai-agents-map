@@ -184,9 +184,12 @@ class ProjectsController:
     def agent_name(self, agent: str) -> str:
         return str((self.profile(agent) or {}).get("name") or agent)
 
-    def setup_destination(self, project: dict | None = None, host_runtimes=()) -> str:
+    def setup_destination(self, project: dict | None = None, host_runtimes=(), details_for=None) -> str:
         """Human-readable destination for Propose AI setup: the chosen helper name, plus any
-        inherited runtime (with host:port when known), provider and model from the phase's team."""
+        inherited runtime/provider (with the provider's configured endpoint when known) and model
+        from the phase's team."""
+        import agent_details
+        import local_helper
         chosen = self.setup_helper
         if not chosen:
             return ""
@@ -203,16 +206,32 @@ class ProjectsController:
                 if isinstance(binding, dict) and binding.get("provider") == provider_name:
                     runtime_key = str(rt.get("key") or "")
                     break
+        provider_obj = None
+        if provider_name:
+            try:
+                reader = details_for or agent_details.details_for
+                provider_obj = next((p for p in reader(chosen).providers
+                                     if getattr(p, "name", None) == provider_name), None)
+            except Exception:
+                provider_obj = None
         server = ""
-        if runtime_key:
+        if provider_obj is not None and not getattr(provider_obj, "local", True):
+            address = local_helper.candidate_address(provider_obj)
+            server = f"{provider_name} at {address}" if address else provider_name
+        elif runtime_key:
             rt_name = next((str(rt.get("name") or "") for rt in self.runtimes
                             if isinstance(rt, dict) and rt.get("key") == runtime_key), "")
             host_rt = next((r for r in (host_runtimes or ()) if getattr(r, "key", "") == runtime_key), None)
             rt_name = rt_name or getattr(host_rt, "name", "") or runtime_key
-            address = getattr(host_rt, "address", "") or ""
+            if provider_obj is not None and (getattr(provider_obj, "address", "") or getattr(provider_obj, "port", None)):
+                address = local_helper.candidate_address(provider_obj, host_rt, runtime_key=runtime_key)
+            else:
+                address = local_helper.normalize_address(getattr(host_rt, "address", "") or "",
+                                                         local_helper.default_port(runtime_key))
             server = f"{rt_name} at {address}" if address else rt_name
         elif provider_name:
-            server = provider_name
+            address = local_helper.candidate_address(provider_obj) if provider_obj is not None else ""
+            server = f"{provider_name} at {address}" if address else provider_name
         return " · ".join(filter(None, [self.agent_name(chosen), server, model_name]))
 
     # --- filters, view, agent ------------------------------------------------------------------------

@@ -388,10 +388,11 @@ class ReportsPage:
         """The chosen topic-report helper approved (or no longer) for the activity log, by name.
         Revoking also clears Topic summaries for that helper so re-approving it later on Topic
         reports never silently resumes background Topic summaries."""
-        if reports_ctl.approved(helper["helper"]) == on:
+        key = reports_ctl.consent_id(helper["helper"])
+        if (key in reports_ctl.approved_ids()) == on:
             return
         changes = {reports_ctl.APPROVED: reports_ctl.with_approval(helper["helper"], on)}
-        if not on and ai_core.setting(reports_ctl.TOPICS_HELPER) == reports_ctl.consent_id(helper["helper"]):
+        if not on and ai_core.setting(reports_ctl.TOPICS_HELPER) == key:
             changes[reports_ctl.TOPICS_HELPER] = ""
         self.save_setting(**changes)
 

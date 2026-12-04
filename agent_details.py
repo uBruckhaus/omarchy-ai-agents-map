@@ -60,6 +60,7 @@ class Provider:
     models: int = 0
     active: bool = True      # the agent uses it now; False: set up, ready to switch to
     port: int | None = None  # a local one's configured port: joined to the runtime detected there
+    address: str = ""        # configured endpoint (scheme/host:port/path, without credentials/query)
 
 
 @dataclass
@@ -198,17 +199,69 @@ def local_names() -> dict:
     return {p.connect_key: p.name for p in providers.local() if p.connect_key}
 
 
+def parse_endpoint(url, default_port: int | None = None) -> tuple[str, str, int | None, str]:
+    """Parse an HTTP(S) URL or bare host[:port] into (scheme, host, port, path).
+    Credentials (userinfo), query strings and fragments are discarded.
+    Explicit http:// / https:// without a port resolves to 80 / 443; `default_port` applies only
+    to schemeless host-only addresses. Returns ("", "", None, "") when empty or invalid."""
+    import ipaddress
+    if not isinstance(url, str):
+        return "", "", None, ""
+    cleaned = url.strip()
+    if not cleaned or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in cleaned):
+        return "", "", None, ""
+    has_scheme = "://" in cleaned
+    if has_scheme:
+        candidate = cleaned
+    else:
+        host_part = cleaned.split("/", 1)[0]
+        if host_part.startswith("["):
+            candidate = "http://" + cleaned
+        elif host_part.count(":") > 1:
+            try:
+                ipaddress.ip_address(host_part)
+            except ValueError:
+                return "", "", None, ""
+            candidate = f"http://[{host_part}]{cleaned[len(host_part):]}"
+        else:
+            candidate = "http://" + cleaned
+    try:
+        parsed = urlparse(candidate)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return "", "", None, ""
+    scheme = (parsed.scheme or "").lower()
+    if not host or scheme not in ("http", "https"):
+        return "", "", None, ""
+    if port is not None and not (1 <= port <= 65535):
+        return "", "", None, ""
+    if port is None:
+        port = (443 if scheme == "https" else 80) if has_scheme else default_port
+    path = (parsed.path or "").rstrip("/")
+    return scheme, host, port, path
+
+
+def format_endpoint(scheme: str, host: str, port: int | None, path: str = "") -> str:
+    """Normalized display/consent endpoint: host:port, plus https:// or non-/v1 path when set."""
+    if not host:
+        return ""
+    host_text = f"[{host}]" if ":" in host else host
+    authority = f"{host_text}:{port}" if port is not None else host_text
+    suffix = "" if path in ("", "/v1") else path[:120]
+    prefix = f"{scheme}://" if scheme == "https" else ""
+    return f"{prefix}{authority}{suffix}"
+
+
 def provider_for_url(name: str, url, models: int = 0, active: bool = True) -> Provider:
     """A provider entry; local when its address is this machine."""
-    try:
-        parsed = urlparse(url) if isinstance(url, str) else None
-        host, port = (parsed.hostname, parsed.port) if parsed else (None, None)
-    except ValueError:
-        host, port = None, None
+    scheme, host, port, path = parse_endpoint(url)
     local = host in LOCAL_HOSTS
     runtime = (local_names().get(name) or local_ports().get(port, "")) if local else ""
+    has_scheme = isinstance(url, str) and "://" in url
+    address = format_endpoint(scheme, host, port, path) if (local or (host and (has_scheme or port is not None))) else ""
     return Provider(name=_text(name, 40), local=local, runtime=runtime, models=models, active=active,
-                    port=port if local else None)
+                    port=port if local else None, address=address)
 
 
 def _model_count(value) -> int:

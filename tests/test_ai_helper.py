@@ -191,6 +191,7 @@ class SharedLibraryTest(unittest.TestCase):
 
     def test_projects_setup_destination_names_inherited_runtime_address(self):
         import types
+        import agent_details as ad
         import projects_controller
         ctrl = projects_controller.ProjectsController(lambda *a: {}, lambda *a: None, lambda *a: None)
         ctrl.profiles = [{"id": "pi", "name": "Pi", "setup_argv": ["pi", "-p"]},
@@ -201,12 +202,22 @@ class SharedLibraryTest(unittest.TestCase):
         host_rt = types.SimpleNamespace(key="llamacpp", name="llama.cpp", address="127.0.0.1:8080")
         project = {"team": [{"agent": "pi", "role": "lead", "runtime": "llamacpp",
                              "provider": "llama-local", "model": "gemma"}]}
-        self.assertEqual(ctrl.setup_destination(project, [host_rt]), "Pi · llama.cpp at 127.0.0.1:8080 · gemma")
+        empty_details = lambda _a: ad.Details()
+        self.assertEqual(ctrl.setup_destination(project, [host_rt], details_for=empty_details),
+                         "Pi · llama.cpp at 127.0.0.1:8080 · gemma")
         # Also resolves runtime address when only provider is set on the team member.
         project_provider = {"team": [{"agent": "pi", "role": "lead", "provider": "llama-local", "model": "gemma"}]}
-        self.assertEqual(ctrl.setup_destination(project_provider, [host_rt]), "Pi · llama.cpp at 127.0.0.1:8080 · gemma")
+        self.assertEqual(ctrl.setup_destination(project_provider, [host_rt], details_for=empty_details),
+                         "Pi · llama.cpp at 127.0.0.1:8080 · gemma")
+        # When the agent's provider config points to another endpoint (e.g. 9090 or remote), show that endpoint.
+        moved_9090 = lambda _a: ad.Details(providers=[ad.provider_for_url("llama-local", "http://127.0.0.1:9090/v1")])
+        self.assertEqual(ctrl.setup_destination(project, [host_rt], details_for=moved_9090),
+                         "Pi · llama.cpp at 127.0.0.1:9090 · gemma")
+        moved_remote = lambda _a: ad.Details(providers=[ad.provider_for_url("llama-local", "https://remote.example/v1")])
+        self.assertEqual(ctrl.setup_destination(project, [host_rt], details_for=moved_remote),
+                         "Pi · llama-local at https://remote.example:443 · gemma")
         ctrl.setup_agent = "claude"
-        self.assertEqual(ctrl.setup_destination(project, [host_rt]), "Claude Code")
+        self.assertEqual(ctrl.setup_destination(project, [host_rt], details_for=empty_details), "Claude Code")
 
 if __name__ == "__main__":
     unittest.main()

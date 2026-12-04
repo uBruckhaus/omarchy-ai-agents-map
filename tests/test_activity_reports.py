@@ -62,6 +62,17 @@ def pi_helper(model="gemma", address=""):
     return local_helper.Candidate("pi", "llama-local", "llamacpp", model, 0, address)
 
 
+def pi_details(address: str = ""):
+    """Synthetic agent_details.Details matching pi_helper() so unit tests never depend on ~/.pi."""
+    import agent_details as ad
+    if address:
+        url = address if "://" in address else f"http://{address}/v1"
+        prov = ad.provider_for_url("llama-local", url)
+    else:
+        prov = ad.Provider("llama-local", local=True, runtime="llama.cpp")
+    return ad.Details(providers=[prov])
+
+
 def summaries_on(*approved):
     """ai_core.setting with Topic summaries explicitly approved for the first helper and all given
     helpers approved for the activity log."""
@@ -838,6 +849,7 @@ class PageLogicTest(TempCase):
         report = {"entries": [{"id": "a", "topic": None, "project": "app", "files": ["x.py"]},
                               {"id": "b", "topic": "Fix login", "project": "app", "files": []}]}
         with mock.patch.object(ai_core, "setting", side_effect=summaries_on(candidate)), \
+                mock.patch("agent_details.details_for", return_value=pi_details()), \
                 mock.patch("local_helper.advise_argv", return_value=(["helper"], "text")):
             out = reports_ctl.classify_topics(report, candidate,
                                               run=lambda argv, **kw: (b'["testing"]', True))
@@ -1216,6 +1228,7 @@ class RoundTwoTest(TempCase):
             return b'["testing", null, "editing", "testing", "testing", "testing", "testing", "testing"]', True
         helper = pi_helper()
         with mock.patch.object(ai_core, "setting", side_effect=summaries_on(helper)), \
+                mock.patch("agent_details.details_for", return_value=pi_details()), \
                 mock.patch("local_helper.advise_argv", return_value=(["helper"], "text")):
             answers = reports_ctl.classify_entries(rows, helper, run=run)
             self.assertEqual(len(asked[0]), 8)
@@ -1240,6 +1253,7 @@ class RoundTwoTest(TempCase):
         report = {"entries": [{"id": f"r{i}", "topic": None, "project": "app", "files": []} for i in range(12)]}
         results = iter([{"r0": "testing", "r1": None}, None])
         with mock.patch.object(reports_page.ai_core, "setting", side_effect=summaries_on(helper)), \
+                mock.patch("agent_details.details_for", return_value=pi_details()), \
                 mock.patch.object(reports_page.reports_ctl, "classify_entries", side_effect=lambda *a: next(results)), \
                 mock.patch.object(reports_page.GLib, "idle_add", side_effect=lambda f, *a: f(*a)), \
                 mock.patch.object(reports_page.threading, "Thread",
@@ -2503,7 +2517,8 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         page.save_setting.assert_called_once_with(ai_activity_log_helpers=[], ai_activity_topics_helper="")
         # Re-approving only for Topic reports must NOT re-enable background Topic summaries.
         state = {reports_ctl.APPROVED: [key], reports_ctl.TOPICS_HELPER: ""}
-        with mock.patch.object(reports_page.ai_core, "setting", side_effect=state.get):
+        with mock.patch.object(reports_page.ai_core, "setting", side_effect=state.get), \
+                mock.patch("agent_details.details_for", return_value=pi_details("127.0.0.1:8080")):
             self.assertTrue(reports_ctl.approved(candidate))
             self.assertFalse(reports_ctl.topics_approved(candidate))
             run = mock.Mock()
@@ -2542,6 +2557,7 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         advise.assert_not_called()
         run.assert_not_called()
         with mock.patch.object(ai_core, "setting", side_effect=summaries_on(local)), \
+                mock.patch("agent_details.details_for", return_value=pi_details()), \
                 mock.patch.object(ai_helper, "advise", return_value="ok") as advise:
             self.assertEqual(reports_ctl.ask_with(local, "the log"), "ok")
         advise.assert_called_once()
@@ -2568,3 +2584,96 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         with mock.patch.object(ai_core, "setting", side_effect=lambda k: ["codex", "claude"]):
             self.assertEqual(reports_ctl.with_approval(claude, False), ["codex"])
             self.assertEqual(reports_ctl.with_approval(claude, True), ["codex", "claude"])
+
+    def test_moving_provider_endpoint_invalidates_report_and_topic_consent(self):
+        """2.3.4: moving a provider to another local endpoint (or remote host) in the agent's
+        config file invalidates prior Topic reports and Topic summaries consent — even when a
+        stale Candidate or detected runtime on 8080 is still held."""
+        import types
+        import agent_details as ad
+        import ai_core
+        import ai_helper
+        import local_helper
+        import smart_card
+
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            models_path = home / ".pi/agent/models.json"
+            models_path.parent.mkdir(parents=True, exist_ok=True)
+            rt = types.SimpleNamespace(key="llamacpp", name="llama.cpp", installed=True,
+                                       models=["gemma"], address="127.0.0.1:8080")
+
+            def write_endpoint(url: str):
+                models_path.write_text(json.dumps({
+                    "providers": {"llama-local": {"baseUrl": url, "models": [{"id": "gemma"}]}}
+                }))
+
+            write_endpoint("http://127.0.0.1:8080/v1")
+            with mock.patch.object(ad, "_expand", lambda p: Path(p.replace("~", str(home), 1))), \
+                    mock.patch.object(local_helper, "advisers", return_value=["pi"]):
+                found_8080 = local_helper.candidates({"pi"}, [rt], size_of=lambda _r, _m: 8 * 1024 ** 3)
+                self.assertEqual(len(found_8080), 1)
+                cand_8080 = found_8080[0]
+                self.assertEqual(cand_8080.address, "127.0.0.1:8080")
+                helper_8080 = smart_card.Helper("local-helper", local_helper.label(cand_8080, "llama.cpp"),
+                                                local=True, candidate=cand_8080)
+                key_8080 = reports_ctl.consent_id(cand_8080)
+                state = {reports_ctl.APPROVED: [key_8080], reports_ctl.TOPICS_HELPER: key_8080}
+
+                with mock.patch.object(ai_core, "setting", side_effect=state.get), \
+                        mock.patch.object(ai_helper, "advise", return_value="ok") as advise, \
+                        mock.patch.object(local_helper, "advise_argv", return_value=(["pi"], "text")):
+                    # Approved at 127.0.0.1:8080: both Topic reports and Topic summaries work.
+                    self.assertTrue(reports_ctl.approved(helper_8080))
+                    self.assertTrue(reports_ctl.topics_approved(cand_8080))
+                    self.assertEqual(reports_ctl.ask_with(helper_8080, "the log"), "ok")
+                    advise.assert_called_once()
+                    run = mock.Mock(return_value=(b'["editing"]', True))
+                    rows = [{"id": "e1", "topic": None, "project": "proj", "files": ["a.py"]}]
+                    self.assertEqual(reports_ctl.classify_entries(rows, cand_8080, run=run), {"e1": "editing"})
+                    run.assert_called_once()
+
+                    # Move provider in ~/.pi/agent/models.json to port 9090 (runtime still on 8080!).
+                    write_endpoint("http://127.0.0.1:9090/v1")
+                    found_9090 = local_helper.candidates({"pi"}, [rt], size_of=lambda _r, _m: 8 * 1024 ** 3)
+                    cand_9090 = found_9090[0]
+                    self.assertEqual(cand_9090.address, "127.0.0.1:9090")
+                    self.assertIn("127.0.0.1:9090", local_helper.label(cand_9090, "llama.cpp"))
+                    self.assertNotEqual(reports_ctl.consent_id(cand_9090), key_8080)
+                    helper_9090 = smart_card.Helper("local-helper", local_helper.label(cand_9090, "llama.cpp"),
+                                                    local=True, candidate=cand_9090)
+
+                    # Both the fresh 9090 candidate AND the stale 8080 candidate must be refused!
+                    advise.reset_mock()
+                    run.reset_mock()
+                    for cand, hlp in ((cand_9090, helper_9090), (cand_8080, helper_8080)):
+                        self.assertFalse(reports_ctl.approved(hlp))
+                        self.assertFalse(reports_ctl.topics_approved(cand))
+                        with self.assertRaises(reports_ctl.ReportError) as caught:
+                            reports_ctl.ask_with(hlp, "the log")
+                        self.assertEqual(caught.exception.code, "not_approved")
+                        self.assertIsNone(reports_ctl.classify_entries(rows, cand, run=run))
+                    advise.assert_not_called()
+                    run.assert_not_called()
+
+                    # Move provider to a different host (localhost:8080) or remote host: still refused.
+                    for other_url in ("http://localhost:8080/v1", "https://remote.example/v1"):
+                        write_endpoint(other_url)
+                        self.assertFalse(reports_ctl.approved(helper_8080))
+                        self.assertFalse(reports_ctl.topics_approved(cand_8080))
+                        with self.assertRaises(reports_ctl.ReportError) as caught:
+                            reports_ctl.ask_with(helper_8080, "the log")
+                        self.assertEqual(caught.exception.code, "not_approved")
+                        self.assertIsNone(reports_ctl.classify_entries(rows, cand_8080, run=run))
+                    advise.assert_not_called()
+                    run.assert_not_called()
+
+                    # Re-approve at 127.0.0.1:9090 -> allowed again for 9090.
+                    write_endpoint("http://127.0.0.1:9090/v1")
+                    key_9090 = reports_ctl.consent_id(cand_9090)
+                    state[reports_ctl.APPROVED] = [key_9090]
+                    state[reports_ctl.TOPICS_HELPER] = key_9090
+                    self.assertTrue(reports_ctl.approved(helper_9090))
+                    self.assertTrue(reports_ctl.topics_approved(cand_9090))
+                    self.assertEqual(reports_ctl.ask_with(helper_9090, "the log"), "ok")
+                    self.assertEqual(reports_ctl.classify_entries(rows, cand_9090, run=run), {"e1": "editing"})
