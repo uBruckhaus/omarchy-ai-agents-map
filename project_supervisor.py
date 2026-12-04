@@ -19,8 +19,8 @@ Events (its stdout, JSON lines): {"locked": true, "start_ack": true} once the ru
   ended by itself, {"stuck": n} while n descendants survive SIGKILL, {"error": code}, and
   {"exit": code} and {"stopped": true} as the last lines, written only when the tree is empty.
 
-The controller's side is SupervisedProcess: no shell anywhere (argv words only, the prompt one word
-of its own or on stdin), output in small chunks the project center bounds, and the supervisor itself
+The controller's side is SupervisedProcess: no shell anywhere (argv words only; the prompt never in
+argv: the agent's stdin or a private file argv names, 2.3.5), output in small chunks the project center bounds, and the supervisor itself
 started with start_new_session=True and finally reaped through process_group.end_child (the agent
 leader shares the supervisor's process group, so a last-resort group kill reaches it too).
 
@@ -556,6 +556,21 @@ class SupervisedProcess:
         except (OSError, ValueError, subprocess.SubprocessError):
             raise ProjectError("project_agent_unavailable") from None
         managed = cls(proc)
+        try:
+            return cls._launch(managed, began, argv, cwd, input_text, lock, authorize)
+        except ProjectError:
+            raise                                      # its paths withdrew it already
+        except Exception:
+            # Anything unexpected before the go-ahead: the supervisor is withdrawn and reaped, never
+            # left behind (after the go-ahead the attempt owns it, as below).
+            if not managed._go_ahead_sent:
+                managed._withdraw(10.0 - (time.monotonic() - began))
+                raise ProjectError("project_agent_unavailable") from None
+            raise
+
+    @classmethod
+    def _launch(cls, managed: "SupervisedProcess", began: float, argv: list[str], cwd: str,
+                input_text: str | None, lock: str, authorize) -> "SupervisedProcess":
         deadline = began + START_DEADLINE
         # The start line (it carries the prompt) is written within the startup deadline, never
         # blocking on a supervisor that does not read.
@@ -678,7 +693,8 @@ class SupervisedProcess:
         go_ahead: the launch line; refused once a stop or close was asked, and _go_ahead_sent marks
         it as possibly received once every byte of its JSON was written (the supervisor reads a line
         without its newline at EOF too)."""
-        line = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+        # "replace": a lone surrogate in the prompt becomes "?" instead of failing the start line.
+        line = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8", "replace")
         data = memoryview(line)
         deadline = time.monotonic() + max(0.0, timeout)
         with self._send_lock:

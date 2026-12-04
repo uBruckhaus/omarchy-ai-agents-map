@@ -218,7 +218,15 @@ def _bounded(value: str, limit: int) -> str:
 
 
 def _digest(value) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    # surrogatepass: a lone surrogate (never stored, _well_formed) cannot make it fail, and stays distinct.
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False)
+                          .encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _scrub(text: str) -> str:
+    """text without lone UTF-16 surrogates (agy's JSON "\\ud800" decodes to one; it has no UTF-8 form
+    and would fail the store, the digest and the next teammate's start line): each becomes "?"."""
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def _model_ids(values) -> list:
@@ -272,7 +280,11 @@ def _stdin_text(prompt: str, mode) -> str:
 
 def _agy_line(line: str) -> str:
     """One line of agy's stream-json output as a person reads it: a result event's response (or its
-    error), a line that is not JSON as it is, nothing of the other events."""
+    error), a line that is not JSON as it is, nothing of the other events; never a lone surrogate."""
+    return _scrub(_agy_event_text(line))
+
+
+def _agy_event_text(line: str) -> str:
     text = line[:-1] if line.endswith("\r") else line
     if not text.strip().startswith("{"):
         return f"{text}\n" if text.strip() else ""
@@ -2031,8 +2043,8 @@ class ProjectCenter:
                 for text in (agy_text(process.output()) if stdin_mode == AGY_STREAM_JSON else process.output()):
                     if retired.is_set():
                         return
-                    # NUL never reaches the store (a stored NUL would make it unreadable).
-                    text = text.replace("\0", "\ufffd")
+                    # NUL or a lone surrogate never reaches the store (either would make it unreadable).
+                    text = _scrub(text.replace("\0", "\ufffd"))
                     with guard:
                         combined = state["output"] + text
                         state["truncated"] = state["truncated"] or _utf8(combined) > MAX_OUTPUT

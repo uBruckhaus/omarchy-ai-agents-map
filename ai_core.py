@@ -422,9 +422,13 @@ def read_bounded_output(argv: list[str], max_bytes: int = 64 * 1024, timeout: fl
         def feed():
             try:
                 proc.stdin.write(stdin)
-                proc.stdin.close()
             except (OSError, ValueError):
-                pass
+                pass                                    # it ended or stopped reading early
+            finally:
+                try:
+                    proc.stdin.close()                  # never left open (also after a broken pipe)
+                except (OSError, ValueError):
+                    pass
         threading.Thread(target=feed, daemon=True).start()
     chunks, state = [], {"total": 0, "over": False}
 

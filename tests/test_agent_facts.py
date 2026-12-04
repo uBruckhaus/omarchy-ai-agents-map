@@ -126,6 +126,10 @@ class FactsTest(unittest.TestCase):
         self.assertEqual(harnesses._with_newer_facts(theirs).project, theirs.project)   # an add-on's own stays
         leaking = dataclasses.replace(claude, project='{"plan": ["claude", "{prompt}"]}')
         self.assertEqual(harnesses._with_newer_facts(leaking).project, "")             # 2.3.5: left out
+        for project in ('{"plan": ["claude", "-p={prompt}"]}', '{"plan": ["claude", "{prompt_file}"], "stdin": true}',
+                        '{"plan": ["claude"]', "not json"):           # embedded, wrong form, unreadable
+            with self.subTest(project=project):
+                self.assertEqual(harnesses._with_newer_facts(dataclasses.replace(claude, project=project)).project, "")
 
     def test_the_bundled_agent_add_ons_get_omarchy_4_6_package_names(self):
         """2.3.2: the signed agent add-ons predate the package names of Omarchy 4.6; switched on, they

@@ -15,6 +15,7 @@ columns they name, never message text.
 from __future__ import annotations
 
 import dataclasses
+import json
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -383,6 +384,16 @@ NEWER_FACTS = ("home", "activity", "details", "program_dir", "web_search", "chat
                "package")              # Omarchy 4.6's pacman package of the agent (claude-code, …)
 
 
+def _project_shows_prompt(project: str) -> bool:
+    """A [project] table (JSON) that would put the prompt into argv, or that cannot be read: fail closed."""
+    import adapter_data
+    try:
+        parsed = json.loads(project)
+    except (ValueError, RecursionError):
+        return True
+    return not isinstance(parsed, dict) or bool(adapter_data.argv_prompt_tables({"project": parsed}))
+
+
 def _with_newer_facts(harness: Harness) -> Harness:
     own = next((h for h in built_in_adapters() if h.command == harness.command), None)
     if own is None or own is harness:
@@ -395,7 +406,7 @@ def _with_newer_facts(harness: Harness) -> Harness:
     if plugin_ai.shows_prompt(harness.research):
         kept_out.add("research")
         cleared.update(research=(), research_output="text")
-    if '"{prompt}"' in harness.project:
+    if harness.project and _project_shows_prompt(harness.project):
         kept_out.add("project")
         cleared["project"] = ""
     if "research" in kept_out:

@@ -277,5 +277,26 @@ class FirstAgentTest(unittest.TestCase):
         self.assertFalse(any(first_agent.TEST_PROMPT in a for a in hermes))
 
 
+class StdinWriterTest(unittest.TestCase):
+    """agy review r1 Low: read_bounded_output closes the program's stdin also after a broken pipe."""
+
+    def test_stdin_is_closed_when_the_program_ends_early(self):
+        import subprocess
+        import time
+        import ai_core
+        made = []
+        popen = subprocess.Popen
+
+        def remember(*args, **kwargs):
+            made.append(popen(*args, **kwargs))
+            return made[-1]
+        with mock.patch("subprocess.Popen", side_effect=remember):
+            ai_core.read_bounded_output(["true"], 4096, 10, stdin=b"x" * (4 << 20))
+        end = time.monotonic() + 5
+        while not made[0].stdin.closed and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertTrue(made[0].stdin.closed)
+
+
 if __name__ == "__main__":
     unittest.main()

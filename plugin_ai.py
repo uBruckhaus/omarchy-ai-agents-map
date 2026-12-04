@@ -172,8 +172,23 @@ def _cost(value) -> float | None:
     return value if math.isfinite(value) and value >= 0 else None
 
 
+def _scrub(text: str) -> str:
+    """text without lone UTF-16 surrogates (JSON "\\ud800" decodes to one): they would make every
+    later .encode("utf-8") fail."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def parse_output(kind: str, text: str) -> tuple[str, Usage | None]:
-    """(answer text, token use or None) from what the agent printed."""
+    """(answer text, token use or None) from what the agent printed; answer and error text never hold
+    a lone surrogate."""
+    try:
+        answer, usage = _parse_output(kind, text)
+    except RuntimeError as error:
+        raise RuntimeError(_scrub(str(error))) from None
+    return _scrub(answer), usage
+
+
+def _parse_output(kind: str, text: str) -> tuple[str, Usage | None]:
     if kind == "claude-json":
         data = None
         for chunk in [text.strip()] + text.strip().splitlines()[::-1]:
@@ -416,9 +431,14 @@ def fill_prompt_file(argv, path) -> list[str]:
             else a for a in argv]
 
 
+def _dir_path(path) -> str:
+    """path without a trailing "/": with one, lstat() and O_NOFOLLOW would follow a link."""
+    return os.fspath(Path(path))
+
+
 def _private_dir_ok(path: str) -> bool:
     try:
-        st = os.lstat(path)
+        st = os.lstat(_dir_path(path))
     except OSError:
         return False
     return stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o700
@@ -434,7 +454,8 @@ def prompt_dir(environ=None, *, app: str = "omarchy-plugin-ai", fallback=None) -
         return Path(runtime) / app / "prompts"
     if fallback is not None:
         return Path(fallback)
-    state = env.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    state = env.get("XDG_STATE_HOME") or ""
+    state = state if os.path.isabs(state) else str(Path.home() / ".local/state")    # relative: ignored (XDG)
     return Path(state) / "omarchy-plugin-ai/prompts"
 
 
@@ -442,7 +463,8 @@ def task_dir(environ=None) -> Path:
     """Where a task's prompt file waits for the agent in a terminal: inside the home folder the
     session starts in, so the agent reads it without asking ($XDG_CACHE_HOME or ~/.cache)."""
     env = os.environ if environ is None else environ
-    cache = env.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    cache = env.get("XDG_CACHE_HOME") or ""
+    cache = cache if os.path.isabs(cache) else str(Path.home() / ".cache")          # relative: ignored (XDG)
     return Path(cache) / "omarchy-plugin-ai/tasks"
 
 
@@ -450,7 +472,7 @@ def pin_private_dir(folder) -> int:
     """folder as a private prompt folder: created 0700 when missing (its parents as they are), never a
     link itself, this account's, made 0700 through its descriptor; that descriptor (the caller closes
     it). Raises OSError otherwise: nothing is written, made 0700 or removed through another folder."""
-    folder = os.fspath(folder)
+    folder = _dir_path(folder)
     Path(folder).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         os.mkdir(folder, 0o700)
@@ -546,6 +568,7 @@ def delete_prompt_file(path) -> None:
 def prune_prompt_files(folder, age: float = PROMPT_FILE_AGE) -> None:
     """Prompt files older than age in folder, when it is a real private folder of this account;
     nothing when it is missing or not one."""
+    folder = _dir_path(folder)
     try:
         st = os.lstat(folder)
     except OSError:

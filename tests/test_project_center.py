@@ -500,6 +500,23 @@ class LifecycleTest(CenterCase):
         wait_until(lambda: self.get(item["id"])["status"] == "awaiting_review")
         self.assertEqual(self.get(item["id"])["plan"].strip(), "1. The plan.")
 
+    def test_a_lone_surrogate_from_agy_never_reaches_the_project(self):
+        # agy review r1 Medium: JSON "\\ud800" decodes to a lone surrogate; it has no UTF-8 form.
+        self.profiles[0]["stdin"] = "agy-stream-json"
+        item = self.save()
+        self.center.call("plan", {"id": item["id"], "revision": item["revision"]})
+        wait_until(lambda: len(self.processes) == 1)
+        self.processes[0].finish('{"event": "result", "result": {"status": "SUCCESS", "response": "1. Plan \\ud800"}}\n', 0)
+        wait_until(lambda: self.get(item["id"])["status"] == "awaiting_review")
+        found = self.get(item["id"])
+        for key in ("plan", "output", "handoff"):
+            (found.get(key) or "").encode("utf-8")                        # no UnicodeEncodeError
+        self.assertEqual(found["plan"].strip(), "1. Plan ?")
+        self.approve(found)                                              # _digest and _save work
+        error = "".join(pc.agy_text(['{"event":"result","result":{"status":"ERROR","error":"x\\udfff"}}\n']))
+        self.assertEqual(error, "agy: x?\n")
+        pc._digest({"plan": "a\ud800"})                                  # robust on its own too
+
     def test_agy_text(self):
         events = ['{"event":"init"}\n{"event":"result","result":{"status":"SUC', 'CESS","response":"Hi"}}\nplain line\n',
                   '{"event":"result","result":{"status":"ERROR","error":{"message":"no quota"}}}']
@@ -1307,6 +1324,34 @@ class SupervisorBoundsTest(unittest.TestCase):
             self.assertFalse(thread.is_alive(), "the start blocked on a full pipe")
             self.assertEqual(outcome.get("code"), "project_agent_unavailable")
             self.assertLess(time.monotonic() - began, 12)
+
+    def test_a_lone_surrogate_in_the_input_is_sent_replaced(self):
+        # agy review r1 Medium: the start line once raised UnicodeEncodeError outside _send's try.
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = os.path.join(tmp, "run.lock")
+            open(lock, "w").close()
+            process = ps.run([sys.executable, "-c", "import sys; sys.stdout.write(sys.stdin.read())"], tmp,
+                             dict(os.environ), "in \ud800 put", lock, lambda p: True)
+            self.assertEqual(process.wait(), 0)
+            self.assertEqual("".join(process.output()), "in ? put")
+            process.stop()
+
+    def test_any_error_while_starting_withdraws_the_supervisor(self):
+        created = []
+        init = ps.SupervisedProcess.__init__
+
+        def remember(self, proc):
+            created.append(proc)
+            init(self, proc)
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = os.path.join(tmp, "run.lock")
+            open(lock, "w").close()
+            with mock.patch.object(ps.SupervisedProcess, "__init__", remember), \
+                    mock.patch.object(ps.SupervisedProcess, "_send", side_effect=RuntimeError("boom")), \
+                    self.assertRaises(ProjectError) as caught:
+                ps.run([sys.executable, "-c", "pass"], tmp, dict(os.environ), None, lock, lambda p: True)
+            self.assertEqual(caught.exception.code, "project_agent_unavailable")
+            self.assertIsNotNone(created[0].poll())                        # reaped, not leaked
 
     def test_concurrent_stops_reap_once(self):
         with tempfile.TemporaryDirectory() as tmp:
