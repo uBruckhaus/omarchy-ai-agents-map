@@ -731,9 +731,10 @@ class ModelsPage:
         ask = Gtk.Button(label=_("Asking…") if state.get("asking") else _("Ask"), valign=Gtk.Align.START)
         ask.add_css_class("am-small-btn")
         ask.add_css_class("am-primary")
-        note = Gtk.Label(label=_("{0} looks on the web for models that fit your question and this PC "
+        note = Gtk.Label(label=_("Sent to {0}. It looks on the web for models that fit your question and this PC "
                                  "(graphics card, memory, models you have). Uses its tokens; a minute or two.")
-                         .format(name), xalign=0, wrap=True, max_width_chars=1, hexpand=True)
+                         .format(name) + " " + ai_helper.forwarding_warning(name),
+                         xalign=0, wrap=True, max_width_chars=1, hexpand=True)
         note.add_css_class("am-agent-detail")
         row.append(note)
         row.append(ask)

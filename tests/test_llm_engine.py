@@ -32,7 +32,7 @@ LIBRARIES = {
     "skills_scan.py": "big data folders skipped by name",
     "previews.py": "made-up pictures for the add-on pages",
     "i18n.py": "translations", "edition.py": "editions",
-    "plugin_ai.py": "the vendored shared library (its API 2 helper catalog; this plugin calls only API 1)",
+    "plugin_ai.py": "the vendored shared library (its API 2/3 helper catalog; this plugin calls only API 1)",
 }
 
 

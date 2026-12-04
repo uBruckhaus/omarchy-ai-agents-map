@@ -46,6 +46,24 @@ class LocalHelperTest(unittest.TestCase):
             self.assertIn(flag, argv)
         self.assertEqual(output, "text")
 
+    def test_label_includes_model_server_address_when_known(self):
+        rt = types.SimpleNamespace(key="llamacpp", name="llama.cpp", installed=True, models=["gemma-4-26B"],
+                                   address="127.0.0.1:8080")
+        details = types.SimpleNamespace(providers=[types.SimpleNamespace(name="llama-local", local=True,
+                                                                         runtime="llama.cpp", port=8080)])
+        with mock.patch.object(local_helper, "advisers", return_value=["pi"]):
+            found = local_helper.candidates({"pi"}, [rt], details_for=lambda _a: details,
+                                            size_of=lambda _rt, _name: 16 * GB)
+        self.assertEqual(found[0].address, "127.0.0.1:8080")
+        self.assertIn("llama.cpp at 127.0.0.1:8080", local_helper.label(found[0], "llama.cpp"))
+        # Falls back to provider.port when runtime.address is empty (e.g. server not started yet)
+        rt_stopped = types.SimpleNamespace(key="llamacpp", name="llama.cpp", installed=True, models=["gemma-4-26B"],
+                                           address="")
+        with mock.patch.object(local_helper, "advisers", return_value=["pi"]):
+            stopped = local_helper.candidates({"pi"}, [rt_stopped], details_for=lambda _a: details,
+                                              size_of=lambda _rt, _name: 16 * GB)
+        self.assertEqual(stopped[0].address, "127.0.0.1:8080")
+
 
 if __name__ == "__main__":
     unittest.main()

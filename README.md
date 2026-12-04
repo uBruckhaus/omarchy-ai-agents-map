@@ -86,7 +86,9 @@ The same features as Maprisma 2.x, inside the plugin:
   with that agent's chip); **Show on map** in a project's Team graph and **Fix on map** on a problem
   switch to the AI Map, scroll to the box and mark it for a few seconds.
 - **Reports** (header): an opt-in local activity log (7 days by default), **Collect history** from the
-  agents' own session files, topic reports written by a helper of your choice, and a library of saved
+  agents' own session files, topic reports written by a helper of your choice (the log goes only to a
+  helper you approved for it by name, the local helper included; approvals from before 2.3.3 do not
+  carry over), and a library of saved
   reports. The same log switches are in Settings › Map.
 - **What is it doing?** in an agent's menu, its details and below its terminal: the phase, current
   work, files changed and what started it; a terminal shows the progress the agent reports itself.
@@ -896,11 +898,11 @@ the backup and Undo), and the agent is told the same context. A context you set 
 - **Token log**: each look-up's time, task, agent, result and token numbers (from the agent's own
   JSON output) in `~/.local/state/omarchy-plugin-ai/runs.json` (owner-only, at most 500 runs),
   shared with the author's other plugins that use the same `plugin_ai.py`; Smart Check shows it.
-  Since 2.3.3 the plugin carries the current shared `plugin_ai.py` (API 2, the same copy as the other
+  Since 2.3.3 the plugin carries the current shared `plugin_ai.py` (API 3, the same copy as the other
   plugins): costs in the log are finite numbers only, a look-up that runs out of time is stopped with
   its whole process group, hostile answers end the JSON search early, and the log's lock file must be
-  your own regular file. Its Ask AI part (other agents, local model servers) is not used by AI
-  Agents Map; nothing in the plugin calls it.
+  your own regular file. Its Ask AI part (other agents, model servers) is not used by AI Agents Map;
+  nothing in the plugin calls it.
 - **Install, update, uninstall an agent** (its card on the Agents column's page or its box's menu, after the dialog with the commands):
   `mise --yes use -g <tool>` / `mise --yes unuse -g <tool>` and `mise --yes uninstall --all <tool>`
   in a terminal you watch (the tool from the plugin's adapters, every word checked), or the system
@@ -971,8 +973,12 @@ the backup and Undo), and the agent is told the same context. A context you set 
   local LLMs with what can be done with them, the column's servers, skills or models by name, your
   action rules; never keys, settings values, environment variables or headers) go to the
   agent you choose, run in its no-tools mode (Claude Code and Codex: their `[rewrite]` mode as for
-  Skill updates, in a private working folder), or to the local helper (your own
-  local LLM on 127.0.0.1). The request is put in as data inside `<request>` tags. Its answer is one
+  Skill updates, in a private working folder), or to the local helper (an agent with a model of
+  your local LLM). Every AI send entry point (Ask AI, Provider Configuration, Smart Check, Performance
+  tips, Add MCP server, Add models, Skill updates, First agent test, Setup help, Agent look-up, and
+  Reports) always names the destination it sends to (including the model server's `host:port` when known)
+  and warns that any helper, the local helper included, may pass the question on to other services (for
+  example a cloud model), which AI Agents Map cannot check; nothing promises that it stays on this PC. The request is put in as data inside `<request>` tags. Its answer is one
   JSON object that is checked against the facts: only proposals for things that exist and are
   possible are shown, each opening the app's own page with its preview; nothing runs from the answer
   itself. An MCP or model search sends the search words to the MCP registry or Hugging Face as above.

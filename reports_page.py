@@ -167,7 +167,7 @@ class ReportsPage:
         self.reports_helper = None
         self.reports_query = ""
         self.reports_pulse = None
-        self.reports_local_topics = {}        # entry id -> topic the local LLM gave (Topic summaries by local LLM)
+        self.reports_local_topics = {}        # entry id -> topic the local helper gave (Topic summaries)
         self.reports_classifying = False
         self.reports_classify_after = 0.0
         self.reports_confirming = False
@@ -342,6 +342,49 @@ class ReportsPage:
         self.report_row(box, title, switch, hint)
         return switch
 
+    def summaries_label(self, candidate) -> str:
+        import local_helper
+        names = {r.key: r.name for r in getattr(getattr(self, "inventory", None), "runtimes", [])}
+        return local_helper.label(candidate, names.get(candidate.runtime, ""))
+
+    def summaries_row(self, box, add_row):
+        """Topic summaries by the local helper: on only with the switch and that helper approved for the
+        activity log by name (reports_ctl.approved); turning it on is that approval. Its name and the
+        forwarding warning are always shown. add_row(box, title, control, hint)."""
+        import ai_helper
+        candidate = self.local_ai_helper()
+        if candidate is None:
+            add_row(box, _("Topic summaries by the local helper"), Gtk.Switch(active=False, sensitive=False),
+                    _("No report helper is available."))
+            return None
+        name = self.summaries_label(candidate)
+        on = ai_core.setting("ai_activity_local_topics") is True and reports_ctl.approved(candidate)
+        switch = Gtk.Switch(active=on)
+        switch.connect("notify::active", lambda s, *_a: self.set_summaries(candidate, s.get_active()))
+        add_row(box, _("Topic summaries by the local helper"), switch,
+                _("{0} names the topics of entries that have none, from their project and file names; turning "
+                  "this on approves it for the activity log.").format(name) + " " + ai_helper.forwarding_warning(name))
+        return switch
+
+    def set_summaries(self, candidate, on: bool):
+        changes = {"ai_activity_local_topics": bool(on)}
+        if on:
+            changes[reports_ctl.APPROVED] = reports_ctl.with_approval(candidate, True)
+        self.save_setting(**changes)
+
+    def approve_report_helper(self, helper: dict, on: bool):
+        """The chosen topic-report helper approved (or no longer) for the activity log, by name."""
+        if reports_ctl.approved(helper["helper"]) == on:
+            return
+        self.save_setting(**{reports_ctl.APPROVED: reports_ctl.with_approval(helper["helper"], on)})
+
+        def again():
+            if self.reports_tab == "topics":
+                self.load_report_helpers()
+                self.fill_reports_topics()
+            return False
+        GLib.idle_add(again)
+
     def change_report_setting(self, key: str, value):
         if ai_core.setting(key) == value:
             return
@@ -354,7 +397,7 @@ class ReportsPage:
                     switch.set_sensitive(ai_core.setting("ai_activity_import") is True)
                 self.refresh_reports_log()
             elif self.reports_tab == "topics":
-                self.load_report_helpers()      # online helpers on or off: the list and the choice follow
+                self.load_report_helpers()      # the list, its approvals and the choice follow
                 self.fill_reports_topics()
             return False
         GLib.idle_add(again)
@@ -514,9 +557,7 @@ class ReportsPage:
         self.report_switch(body, _("Collect activity from agent history"), "ai_activity_import")
         self.reports_topic_switch = self.report_switch(body, _("Use the agent's request as topic"),
                                                        "ai_activity_import_topics", sensitive=importing)
-        ready = self.local_ai_helper() is not None
-        self.report_switch(body, _("Topic summaries by local LLM"), "ai_activity_local_topics",
-                           "" if ready else _("No report helper is available."), sensitive=ready)
+        self.summaries_row(body, self.report_row)
         box.append(card)
 
     def start_history(self, auto: bool = False):
@@ -656,7 +697,7 @@ class ReportsPage:
         self.fill_reports_footer()
 
     def local_topics(self, report: dict):
-        """Topic summaries by local LLM: topics classified earlier are shown; entries not asked yet are
+        """Topic summaries by the approved local helper: topics classified earlier are shown; entries not asked yet are
         classified in the background (reports_ctl.classify_topics), then the tab is shown again."""
         known = self.reports_local_topics
         for row in report["entries"]:
@@ -667,7 +708,7 @@ class ReportsPage:
             return
         candidate = self.local_ai_helper()
         fresh = [dict(r) for r in reports_ctl.topic_candidates(report["entries"]) if r["id"] not in known][:8]
-        if candidate is None or not fresh:
+        if candidate is None or not fresh or not reports_ctl.approved(candidate):
             return
         self.reports_classifying = True
 
@@ -742,9 +783,10 @@ class ReportsPage:
         installed = self.installed_commands()
         candidate = self.local_ai_helper()
         try:
-            self.reports_helpers = reports_ctl.report_helpers(installed, candidate)
+            self.reports_helpers = reports_ctl.report_helpers(
+                installed, candidate, self.summaries_label(candidate) if candidate is not None else "")
         except Exception:
-            self.reports_helpers = {"helpers": [], "chosen": None, "online_allowed": reports_ctl.online_allowed()}
+            self.reports_helpers = {"helpers": [], "chosen": None}
         chosen = self.reports_helper
         if not any(h["command"] == chosen for h in self.reports_helpers["helpers"]):
             self.reports_helper = self.reports_helpers["chosen"]
@@ -778,12 +820,22 @@ class ReportsPage:
             if self.reports_helper in commands:
                 drop.set_selected(commands.index(self.reports_helper))
             drop.set_sensitive(not running)
-            drop.connect("notify::selected", lambda d, *_a: setattr(self, "reports_helper", commands[d.get_selected()]))
+            def picked(d, *_a):
+                self.reports_helper = commands[d.get_selected()]
+                GLib.idle_add(lambda: self.fill_reports_topics() or False)   # its approval row follows
+            drop.connect("notify::selected", picked)
             self.report_row(body, _("Helper"), drop)
-        self.report_switch(body, _("Online helpers may write topic reports"), "ai_activity_log_online",
-                           _("Off: only a local helper is offered, and the log never leaves this PC."))
-        if self.reports_helpers is not None and not self.reports_helpers.get("online_allowed"):
-            self.card_text(body, _("Online helpers are off for activity reports."), "am-agent-detail")
+        helper = next((h for h in helpers if h["command"] == self.reports_helper), None)
+        if helper is not None:
+            import ai_helper
+            name = helper["name"]
+            approve = Gtk.Switch(active=bool(helper.get("approved")), sensitive=not running)
+            approve.connect("notify::active", lambda s, *_a, h=helper: self.approve_report_helper(h, s.get_active()))
+            self.report_row(body, _("Allow {0} to receive the activity log").format(name), approve,
+                            _("A report sends the matching log entries to {0}.").format(name) + " "
+                            + ai_helper.forwarding_warning(name))
+            if not helper.get("approved"):
+                self.card_text(body, reports_ctl.message("not_approved"), "am-agent-detail")
         if self.reports_helpers is not None and self.reports_helper is None:
             self.card_text(body, _("No report helper is available."), "am-agent-detail")
         box.append(card)
@@ -826,11 +878,10 @@ class ReportsPage:
         chosen = self.reports_range["topics"]
         if chosen:
             params.update(from_day=chosen[0], through_day=chosen[1])
-        local = helper["local"]
 
-        def gate():
-            if not local and not reports_ctl.online_allowed():
-                raise reports_ctl.ReportError("online_blocked")
+        def gate():                                # before the run and again right before the helper is asked
+            if not reports_ctl.approved(helper["helper"]):
+                raise reports_ctl.ReportError("not_approved")
         try:
             gate()
         except reports_ctl.ReportError as error:
@@ -1126,7 +1177,9 @@ class ReportsPage:
                 buttons.append(save)
             generate = self.action_button(_("Generate"), role="secondary" if self.reports_draft_id else "primary",
                                           on_click=self.generate_report)
-            generate.set_sensitive(not running and self.reports_helper is not None)
+            chosen_helper = next((h for h in (self.reports_helpers or {}).get("helpers", [])
+                                  if h["command"] == self.reports_helper), None)
+            generate.set_sensitive(not running and chosen_helper is not None and bool(chosen_helper.get("approved")))
             buttons.append(generate)
         elif tab == "library":
             opened = self.reports_opened

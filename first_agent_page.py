@@ -364,14 +364,14 @@ class FirstAgentPage:
             self.note(body, _("Your previous setup choice is no longer available. Choose another route or check its add-on."))
         card = self.info_card(_("Get one agent working"), "info")
         self.card_text(card.body, _("An agent is the program you talk to: it reads, writes and runs things for you. "
-                                    "It needs either an online account (a plan or an API key) or a model running "
-                                    "on this PC. Pick one way; AI Agents Map shows every step and asks before each one."))
+                                    "It needs either an online account (a plan or an API key) or a local LLM "
+                                    "program. Pick one way; AI Agents Map shows every step and asks before each one."))
         body.append(card)
         vram = self.first_hw[0].vram
         for kind, title, hint in (("online", _("With an online account"),
                                    _("The strongest models; needs a plan or an API key, which costs money.")),
-                                  ("local", _("On this PC"),
-                                   _("Free and private; needs a graphics card with enough memory for a good model."))):
+                                  ("local", _("With a local LLM program"),
+                                   _("No plan or API key; needs a graphics card with enough memory for a good model."))):
             routes = [r for r in catalog.routes if r.kind == kind]
             if not routes:
                 continue
@@ -470,8 +470,17 @@ class FirstAgentPage:
             steps += self.first_local_steps(route, name, installed)
         verified_list = self.first_progress().get("verified", [])
         verified = installed and isinstance(verified_list, list) and route.agent in verified_list
+        import ai_helper
+        dest = name
+        if route.runtime:
+            rt = next((r for r in self.inventory.runtimes if r.key == route.runtime), None)
+            rt_label = rt.name if rt else route.runtime
+            if rt and rt.address:
+                rt_label = f"{rt_label} at {rt.address}"
+            dest = f"{name} · {rt_label}"
         steps.append((_("A test question"), verified,
-                      _("{0} answers one short question, so you see that it works.").format(name),
+                      _("Sent to {0}. It answers one short question, so you see that it works.").format(dest)
+                      + " " + ai_helper.forwarding_warning(dest),
                       _("Send the test question"), lambda: self.first_test(route), ""))
         return steps
 
@@ -842,7 +851,7 @@ class FirstAgentPage:
         card = self.info_card(_("Set up your first agent") if route is None else
                               _("Finish setting up {0}").format(route.title), "info")
         self.card_text(card.body, _("No agent works on this PC yet. AI Agents Map guides you to one, online (a plan or "
-                                    "an API key) or on this PC (a local LLM), and asks before each step."))
+                                    "an API key) or with a local LLM program, and asks before each step."))
         line = Gtk.Box(spacing=ai_core.GAP_INLINE)
         line.append(self.action_button(_("Get started") if route is None else _("Continue"), role="primary",
                                        on_click=self.open_first_agent))

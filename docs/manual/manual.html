@@ -88,8 +88,8 @@
   <h2 id="key-ideas">Key ideas</h2>
   <dl>
     <dt>Agent</dt><dd>A program you talk to that writes code or does tasks, such as Claude Code.</dd>
-    <dt>LLM provider</dt><dd>Where an agent's model runs: a cloud service (Anthropic, OpenAI, …)
-      or a local LLM runtime on this computer (llama.cpp, Ollama, …).</dd>
+    <dt>LLM provider</dt><dd>Where an agent's model is served: a cloud service (Anthropic, OpenAI, …)
+      or a local LLM program (llama.cpp, Ollama, …).</dd>
     <dt>Model</dt><dd>The language model itself. Local models are files, usually in GGUF format.</dd>
     <dt>MCP server</dt><dd>A small program or web service that gives agents extra tools — reading
       files, searching the web, controlling a browser. MCP is the Model Context Protocol.</dd>
@@ -375,7 +375,7 @@
   <h2 id="smart-card">Ask AI</h2>
   <h3 id="ask-ai">One question about your whole setup</h3>
   <p>Open <b>Ask AI</b> (✦) in the header — from the Projects tab it switches to the AI Map first — and ask about your whole setup in your own words, for example “Which model fits this PC and works with my agent?” or “Why are answers slow on this PC?”. There is no category to choose: the helper decides with its first answer whether it answers directly, asks you back, looks something up on the web or proposes a step for agents, providers, models or MCP servers and skills. A few examples under the field fill it when you click them; <b>My suggestions</b> shows all saved questions (the built-in ones of every column and your own) to reuse, edit or remove, and <b>Save as suggestion</b> keeps the question in the field. <kbd>Enter</kbd> sends the question, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> inserts a new line, <kbd>Esc</kbd> goes back to the map. <b>Ask AI</b> in a box's menu on the map opens it with “Tell me about …” and that box's name in the field; nothing is sent until you click <b>Ask</b>. <b>Ask</b> stays off for an empty question and for one over 2,000 characters.</p>
-  <p>The header shows which helper will answer and whether it runs locally (<b>Local, no tokens</b>) or <b>Online · uses plan/tokens</b>, with a menu when more than one is ready. If the helper you chose is no longer ready, Ask AI asks you to choose another one instead of switching on its own; with no helper at all, the field and examples stay usable and <b>Get started</b> sets one up. While it works the window shows what it is doing (checking the AI Map, searching); <b>Cancel</b> or <kbd>Esc</kbd> stops it before its next step, and your question stays in the field.</p>
+  <p>The header shows which helper will answer and what it uses (<b>Through a model server</b> for the local helper, <b>Online · uses plan/tokens</b> for an agent), with a menu when more than one is ready. Under the question, always, the helper it is sent to and a warning: any helper, the local helper included, may pass your question on to other services (for example a cloud model), and AI Agents Map cannot check this. If the helper you chose is no longer ready, Ask AI asks you to choose another one instead of switching on its own; with no helper at all, the field and examples stay usable and <b>Get started</b> sets one up. While it works the window shows what it is doing (checking the AI Map, searching); <b>Cancel</b> or <kbd>Esc</kbd> stops it before its next step, and your question stays in the field.</p>
   <p>“Which agents need sign-in?”, “Which agents have updates?” and “Which MCP servers have updates?” are answered from what the map itself observed, without asking a helper; without a recent update check the answer says so. Other answers lead with the direct answer and the facts behind it; web answers show their sources as links. When the helper asks you back, pick one of its suggested replies or type your own answer. Under an answer you can ask a follow-up (“Why that one?”): it carries a short summary of the previous exchange, kept only in memory, to the same helper; if you switched helpers, tick <b>Share the previous exchange with …</b> to send it along. <b>New question</b> clears the exchange. If something fails, <b>Edit question</b> goes back to your draft and <b>Try again</b> sends it once more.</p>
   <p>Changes open the usual preview for your approval: the button names what it opens, such as <b>Review download</b>, <b>Review connection</b>, <b>Review configuration</b> or <b>Open Performance</b>. Steps your rules in <b>Settings › What may be done</b> refuse are left out, and every step is checked again when you open it.</p>
   <p><b>MCP servers and skills</b> — The helper can add an MCP server from the official registry, connect a server to an agent, or disconnect it. It can disconnect several or all servers in one step, with one preview and one Undo. You choose the agents, fill in what the server needs (keys stay on this PC and never reach the helper), and approve the normal review; then the change is made and the map shows it. It can also disconnect skill folders in the same step. It cannot add or update skills yet, update programs, or delete a server from the PC.</p>
@@ -661,7 +661,7 @@
       only suggested: install it from the local LLM's menu.</li>
   </ul>
   <p>For Ollama, its settings are for every model at once (its server's environment file).</p>
-  <p>A local LLM with settings the app can tune (llama.cpp, Ollama) has <b>Performance</b> in <b>Providers and models</b>. It shows the build it runs as, the GPU stacks on this PC and the video memory, then <b>Context per model</b>: each model’s size, its context now, what the card holds for it and what it was trained for. A model with more context than the card holds is marked, and so is one the card has room for; for llama.cpp, <b>Set to …</b> sets it. <b>Settings for every model</b> lists the engine’s settings with what each does; one with a list of values can be changed there. Every change is shown first and written with a backup, so <b>Undo</b> puts it back; it counts after the local LLM restarts. Under <b>Tips from an agent</b>, <b>Ask …</b> has the agent for AI checks look at these facts (names and numbers only, through the web alone): it suggests settings, contexts, another build or notes, each with why. The app keeps only what it can stand behind — an allowed value, a context the card holds, a build the local LLM has — and <b>Apply</b> goes through the same preview. Its tokens are the agent’s; the run is listed in the Smart Check. For llama.cpp, the app also measures each model on this card with the build its service runs (ROCm or Vulkan): after a download, when the build changes, and with <b>Measure and tune</b>. It tries batch sizes, keeps the fastest and gives the model the largest context the measured video memory leaves, with a q8_0 cache and flash attention unless you chose otherwise; agents connected to llama.cpp get the new context too. It waits while a model is loaded, and <b>Undo</b> puts the old settings back.</p>
+  <p>A local LLM with settings the app can tune (llama.cpp, Ollama) has <b>Performance</b> in <b>Providers and models</b>. It shows the build it runs as, the GPU stacks on this PC and the video memory, then <b>Context per model</b>: each model’s size, its context now, what the card holds for it and what it was trained for. A model with more context than the card holds is marked, and so is one the card has room for; for llama.cpp, <b>Set to …</b> sets it. <b>Settings for every model</b> lists the engine’s settings with what each does; one with a list of values can be changed there. Every change is shown first and written with a backup, so <b>Undo</b> puts it back; it counts after the local LLM restarts. Under <b>Tips from an agent</b>, <b>Ask …</b> sends these facts (names and numbers only) to the local helper or the agent for AI checks — the line beside it always names the destination (with the model server's address when known) and warns that it may pass the question on to other services: it suggests settings, contexts, another build or notes, each with why. The app keeps only what it can stand behind — an allowed value, a context the card holds, a build the local LLM has — and <b>Apply</b> goes through the same preview. Its tokens are the agent’s; the run is listed in the Smart Check. For llama.cpp, the app also measures each model on this card with the build its service runs (ROCm or Vulkan): after a download, when the build changes, and with <b>Measure and tune</b>. It tries batch sizes, keeps the fastest and gives the model the largest context the measured video memory leaves, with a q8_0 cache and flash attention unless you chose otherwise; agents connected to llama.cpp get the new context too. It waits while a model is loaded, and <b>Undo</b> puts the old settings back.</p>
 
   <h2 id="gpu">GPU memory and Free GPU memory</h2>
   <p>In the <b>GPU</b> card above the map, <b>GPU memory</b> shows how much is in use, split into local LLMs, desktop and
@@ -950,7 +950,7 @@
       <tr><td><b>3D map layout</b></td><td>On by default: the map stands on a faint floor grid, the cards are raised plinths with a tray for their boxes, the boxes are solid blocks (the agents' column stands out most; a box lifts while you hover, select or run it and lies flat while it is faded), the lines are floating cables with a shadow and a socket where they meet a box, and the light on a working agent's line is a shaded sphere. Only the look changes: clicks, drags and tooltips stay where they are. Off: the flat map.</td></tr>
       <tr><td><b>Map animations</b></td><td>Light runs along the lines on the map: <b>Agents and other programs</b> (a working agent's line, and a local LLM's line to a model another program uses), <b>Only my agents</b>, or <b>Off</b>. A small animated map under the setting shows what each choice moves.</td></tr>
       <tr><td><b>Usage statistics box</b></td><td>The numbers along a working agent's line (see <a href="#map">Working with the map</a>): on or off, which of <b>Tokens per second</b>, <b>Context size</b> and <b>Context used</b> it shows, and its <b>Text size</b> (7&nbsp;pt by default).</td></tr>
-      <tr><td><b>AI activity log</b> (Map)</td><td>The same settings as Reports › <b>Log</b>: <b>AI activity log</b> (off by default), <b>Keep log for (days)</b> (7 by default), <b>Collect activity from agent history</b> (on), <b>Use the agent's request as topic</b> (on; only while collecting) and <b>Topic summaries by local LLM</b> (only with a local helper). <b>Review activity log</b> opens Reports. See <a href="#reports-log">The activity log</a>.</td></tr>
+      <tr><td><b>AI activity log</b> (Map)</td><td>The same settings as Reports › <b>Log</b>: <b>AI activity log</b> (off by default), <b>Keep log for (days)</b> (7 by default), <b>Collect activity from agent history</b> (on), <b>Use the agent's request as topic</b> (on; only while collecting) and <b>Topic summaries by the local helper</b> (only with a local helper; turning it on approves that helper for the activity log). <b>Review activity log</b> opens Reports. See <a href="#reports-log">The activity log</a>.</td></tr>
       <tr><td><b>Subagents</b></td><td>For the <a href="#subagents">Subagents</a> page: how long finished subagents stay (<b>30 minutes</b> by default; 10, 30, 60 or 120) and how many at most (<b>10</b> by default; 5, 10, 20 or 40). Working ones are always shown.</td></tr>
       <tr><td><b>Costs</b></td><td><b>Currency</b>: US dollar, or Euro at the European Central Bank's daily reference rate (fetched once a day from ecb.europa.eu). <b>A day's limit</b> for an agent paid per token (<b>100</b> by default; 10 to 500). <b>Yellow from</b> and <b>Red from</b>: the share used at which a cost label or a battery turns yellow (75&nbsp;% by default) and red (90&nbsp;%). <b>Notify when red</b> (on by default): a desktop notification when an agent turns red — once for each limit until it resets, or once a day for a cost.</td></tr>
       <tr><td><b>Use dictation in Ask AI</b></td><td><b>Automatic</b>, <b>Omarchy dictation</b>, <b>Superwhisper</b> or <b>Off</b>: the microphone in Ask AI and on a provider's Configuration page (see <a href="#dictation">Dictation in Ask AI</a>).</td></tr>
@@ -1034,7 +1034,7 @@
   <p class="lead">Smart Check lets an installed online agent — Claude Code or Codex — look at this PC's
   AI setup, find updates for your MCP servers and do fixes for you, and shows what that cost in tokens.
   A <a href="#local-helper">local helper</a> — an agent with a model of your own local LLM — can take
-  the questions that need no web, on this PC and without tokens. Every run shows its progress in a box
+  the questions that need no web. Every run shows its progress in a box
   over the window and is kept in the <a href="#smart-protocol">Protocol</a>.
   In Help, <b>Usage · Smart Check</b> opens it.
   Settings › <b>Agent for AI checks</b> picks which one.</p>
@@ -1050,10 +1050,12 @@
   The same note heads Settings › <b>AI features</b>.</p></div>
 
   <h2 id="smart-summary">PC setup summary</h2>
-  <p><b>Check now</b> gives the agent a short text about the setup — the graphics card and memory, the
+  <p><b>Check now</b> sends a short text about the setup — the graphics card and memory, the
   agents with their models, the local LLMs, the MCP servers with their versions, the skills and what
-  <a href="#health">Problems and updates</a> found — and lets it look things up on the web. No keys, headers or
-  settings values are in it. It takes a minute or more in the background; the line under the button
+  <a href="#health">Problems and updates</a> found — to the local helper when one is set, or else to the
+  chosen online agent (which may look things up on the web). The line beside <b>Check now</b> always names the
+  destination (with the model server's address when known) and shows the forwarding warning. No keys, headers or
+  settings values are in it. It takes a minute or more in the background; the line also
   says how many tokens the last check used. The answer is a short summary and a list of findings:
   <b>!</b> problems, <b>·</b> tips and <b>✓</b> what is good. Answers that do not hold up are left out.</p>
   <p><b>Fix it with …</b> next to a problem or tip opens the agent in a terminal tab in the window with
@@ -1097,8 +1099,10 @@
   agent's MCP servers, connectors, plugins and hooks.</p>
 
   <h2 id="local-helper">The local helper</h2>
-  <p>An agent connected to a local LLM can answer AI help with one of that LLM's models: on this PC, with
-  no web, no tokens of a plan and nothing leaving the computer. It answers what needs no web: Smart
+  <p>An agent connected to a local LLM can answer AI help with one of that LLM's models, with no web and
+  no tools. AI Agents Map does not promise that a question stays on this PC: the local LLM program, or a
+  proxy behind its port, may pass it on to other services (for example a cloud model), and the app cannot
+  check this. It answers what needs no web: Smart
   Check's summary, which MCP server fits, and the tips on a local LLM's Performance card. Model advice
   and MCP server updates still go to the online agent, since they need the web.</p>
   <p>The app suggests one — the largest chat model your graphics card holds (speech, embedding and
@@ -1106,8 +1110,8 @@
   <b>Local helper</b> lists every agent and model that can be it, the suggested one first, and
   <b>Off</b>. Nothing is used until you choose it. Before it answers, the app starts the local LLM and
   loads the model (a step in the progress box). The helper runs with no tools, no MCP servers, no
-  extensions and no project files. Any agent whose add-on says how to ask it one question offline can
-  be the helper; Pi is the first.</p>
+  extensions and no project files. Any agent whose add-on says how to ask it one question with no tools
+  can be the helper; Pi is the first.</p>
 
   <h2 id="ai-checks-flutter">AI checks and the local helper</h2>
   <p>Settings › <b>AI features</b> has <b>Daily AI checks</b> (off by default) and, below it, the result of the last check with <b>Check now</b>, which asks at once, also while the daily checks are off. The check runs in the background when the window opens and is looked at every hour; the agent for AI checks is asked at most once a day (after a failed look-up, again after six hours). What it finds is listed in the MCP column’s status: <b>Release page</b> opens the release in the browser, <b>Do it with …</b> first shows the task as it will be sent and starts it in a terminal tab only after <b>Continue</b>, and <b>Use it…</b> opens what was found on this PC when the newer version is already here. Checked are only servers whose version the app can tell (see <a href="#smart-updates">Updates found</a>); other servers are not sent.</p>
@@ -1433,7 +1437,8 @@
   <p>Open <b>Reports</b> from the header (the document symbol); <b>Back</b>, <kbd>Esc</kbd> or <kbd>Backspace</kbd> return to the tab you came from. The same log settings are in Settings › <b>Map</b> › <b>AI activity log</b>. The <b>Log</b> tab has the log’s settings at the top:
   <b>AI activity log</b> (off by default), <b>Keep log for (days)</b> (one week by default, today included),
   <b>Collect activity from agent history</b>, <b>Use the agent’s request as topic</b> and <b>Topic summaries by
-  local LLM</b> (only with a local helper set up). While the log is on and the window is open, each span of
+  the local helper</b> (only with a local helper set up; the switch names it and shows the forwarding warning,
+  and turning it on approves that helper for the activity log). While the log is on and the window is open, each span of
   work of an agent (and of the one running local LLM while it generates) becomes one entry when it ends: when,
   which agent, the project folder’s name, the names of the files changed meanwhile and, where its session tells
   them, the tokens used. File contents, paths, keys and secrets are never stored. The entries are kept in
@@ -1463,9 +1468,11 @@
   <p>On <b>Topic reports</b>, choose a date range, optionally a project, an agent or runtime and a focus (“what
   should the report look at?”), and the helper, then <b>Generate</b>. The helper gets only the log’s entries —
   agent, model, project name, topic, times, durations, token counts and the number of files — never paths or
-  file contents, and a request topic only while that switch is on. A local helper always may; an online helper
-  only when <b>Online helpers may write topic reports</b> is on (off by default) and only one that can answer
-  without any tools. While it works you can <b>Cancel report</b>; leaving the page asks first. The draft shows
+  file contents, and a request topic only while that switch is on. The log goes only to a helper you approved
+  for it by name: <b>Allow … to receive the activity log</b> under the chosen helper (off for every helper, the
+  local helper included, until you turn it on; approvals from versions before 2.3.3 do not carry over). The row
+  says where the entries go and that the helper may pass them on to other services (for example a cloud model),
+  which AI Agents Map cannot check. An online helper must also be one that can answer without any tools. While it works you can <b>Cancel report</b>; leaving the page asks first. The draft shows
   each topic as a card with its agents, projects, spans, time and tokens, then the summary. Edit its title,
   then <b>Copy</b>, <b>Export</b> (TXT, Markdown, JSON) or <b>Save to library</b>.</p>
 
@@ -1581,7 +1588,8 @@
   <h2 id="provider-configuration-ai">Ask AI and web guidance</h2>
   <p>Choose a helper and optionally describe what matters most, then click <b>Ask AI</b>.
   The page collects fresh facts and makes one proposal call. <b>Search the web for guidance</b>
-  is available for helpers with web research; local helpers use the supplied facts offline.
+  is available for helpers with web research; the local helper uses only the supplied facts. The helper and
+  the forwarding warning are shown under it before you ask.
   The helper sees bounded hardware, model metadata and verified settings, without file paths
   or Strata presets. The same validator checks its proposal; invalid answers are never retried.
   <b>From Ask AI</b> marks the filled draft; editing a value makes it manual. Review, warnings,

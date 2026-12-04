@@ -143,7 +143,8 @@ class AskAiPage:
         title = Gtk.Label(label=_("Ask AI").upper(), xalign=0, hexpand=True)
         title.add_css_class("am-section-title")
         header.append(title)
-        # The helper and what it costs (Maprisma: "Local, no tokens" or "Online · uses plan/tokens").
+        # The helper and what it uses (a model server, or an online plan/tokens); never a promise
+        # that a question stays on this PC: the forwarding warning below the question says why.
         self.ask_cost = Gtk.Label(xalign=1)
         self.ask_cost.add_css_class("am-hint")
         header.append(self.ask_cost)
@@ -189,6 +190,10 @@ class AskAiPage:
                                    visible=False)
         self.ask_limit.add_css_class("am-problem")
         page.append(self.ask_limit)
+        # Where the question goes, always shown while a helper is chosen (not a hint one can close).
+        self.ask_warning = Gtk.Label(xalign=0, wrap=True, visible=False)
+        self.ask_warning.add_css_class("am-hint")
+        page.append(self.ask_warning)
         # Without a ready helper the field and the examples stay usable (Maprisma 078).
         self.ask_helper_note = Gtk.Box(spacing=8, visible=False)
         self.ask_helper_text = Gtk.Label(xalign=0, wrap=True, hexpand=True)
@@ -243,7 +248,8 @@ class AskAiPage:
             found = local_helper.candidates(installed, self.inventory.runtimes)
             local = local_helper.chosen(found, ai_core.setting("ai_local_helper"))
             if local is not None:
-                label = local_helper.label(local)
+                names = {r.key: r.name for r in self.inventory.runtimes}
+                label = local_helper.label(local, names.get(local.runtime, ""))
         except Exception:
             local = None
         return smart_card.helpers(installed, local, label)
@@ -338,11 +344,18 @@ class AskAiPage:
     def update_ask_cost(self):
         helper = self.current_helper()
         helpers = getattr(self, "ask_helper_list", [])
+        warning = getattr(self, "ask_warning", None)
         if helper is None:
             self.ask_cost.set_label("")
+            if warning is not None:
+                warning.set_visible(False)
         else:
-            cost = _("Local, no tokens") if helper.local else _("Online · uses plan/tokens")
+            import ai_helper
+            cost = _("Through a model server") if helper.local else _("Online · uses plan/tokens")
             self.ask_cost.set_label(cost if self.ask_helper_box.get_visible() else f"{helper.name} · {cost}")
+            if warning is not None:
+                warning.set_label(_("Sent to {0}.").format(helper.name) + " " + ai_helper.forwarding_warning(helper.name))
+                warning.set_visible(True)
         if not helpers:
             note = _("No AI helper is set up yet.")
         elif helper is None:

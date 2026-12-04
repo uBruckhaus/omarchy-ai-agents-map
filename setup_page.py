@@ -221,7 +221,7 @@ class SetupPage:
         for key, title, hint, group, more in (
                 ("agents", _("AI agents"), _("The coding agents you work with in a terminal."),
                  [a for a in ordered if a.kind == "agent"], _("More agents")),
-                ("local", _("Local LLMs"), _("Programs that run language models on this PC."),
+                ("local", _("Local LLMs"), _("Model servers and local LLM programs."),
                  [a for a in ordered if a.kind == "provider"], _("More local LLMs")),
                 ("online", _("Online providers"), _("The models your agents use on the web."), online, "")):
             if not group:
@@ -945,7 +945,7 @@ class SetupPage:
         dialog = Adw.AlertDialog(heading=_("Get help from {0}").format(name),
                                  body=_("{0} starts in a tab with your request. It tells you its plan and asks "
                                         "before each step that changes the system; it never needs your API keys "
-                                        "in the chat.").format(name))
+                                        "in the chat.").format(name) + " " + ai_helper.forwarding_warning(name))
         rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         rows.add_css_class("boxed-list")
         kind = Adw.ComboRow(title=_("What"), model=Gtk.StringList.new([_(t) for _k, t in ai_setup_help.KINDS]),

@@ -207,6 +207,15 @@ class McpPages:
                 button.connect("clicked", lambda _b, f=file: self.update_skill(server, f))
                 line.append(button)
             body.append(line)
+        writers = skill_update.writers(self.installed_commands())
+        if writers and any(skill_update.own_skill_file(f) is not None for f in folders):
+            import ai_helper
+            who = " / ".join(agent_name(c) for c in writers)
+            note = Gtk.Label(label=_("Update skill sends the skill file and server tools to {0}; uses its tokens.")
+                             .format(who) + " " + ai_helper.forwarding_warning(who),
+                             xalign=0, wrap=True, max_width_chars=1)
+            note.add_css_class("am-agent-detail")
+            body.append(note)
 
     def installed_commands(self) -> list:
         return [a.command for a in self.agent_list if a.installed]
@@ -1336,7 +1345,9 @@ class McpPages:
         if not helpers and local is None:
             return
         agent = local.agent if local is not None else ai_helper.chosen(installed)
-        name = local_helper.label(local) if local is not None else ai_helper.name_of(agent)
+        names = {r.key: r.name for r in getattr(getattr(self, "inventory", None), "runtimes", [])}
+        name = local_helper.label(local, names.get(local.runtime, "")) if local is not None \
+            else ai_helper.name_of(agent)
         state = self.mcp_ask_state
         group = self.group_card(box, "mcp-ask", _("Ask an agent"), "am-smartcheck-symbolic",
                                 _("Not sure which server? Ask {0}").format(name))
@@ -1374,9 +1385,11 @@ class McpPages:
         ask = Gtk.Button(label=_("Asking…") if state.get("asking") else _("Ask"), valign=Gtk.Align.START)
         ask.add_css_class("am-small-btn")
         ask.add_css_class("am-primary")
-        note = Gtk.Label(label=_("{0} picks servers for your request from the registry list on this PC (no web "
-                                 "search; it sees your request and the servers' public texts). Uses its tokens; "
-                                 "a minute or two.").format(name),
+        cost = _("Through a model server; a minute or two.") if local is not None \
+            else _("Uses its tokens; a minute or two.")
+        note = Gtk.Label(label=_("Sent to {0}. It picks servers for your request from the saved registry list "
+                                 "(it sees your request and the servers' public texts). {1} {2}")
+                         .format(name, cost, ai_helper.forwarding_warning(name)),
                          xalign=0, wrap=True, max_width_chars=1, hexpand=True)
         note.add_css_class("am-agent-detail")
         row.append(note)

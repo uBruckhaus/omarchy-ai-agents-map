@@ -188,13 +188,17 @@ class LlmHelpPage(ProviderConfigPage):
         online = ai_helper.chosen({a.command for a in self.agent_list if a.installed})
         if local is None and online is None:
             return
-        name = local_helper.label(local) if local is not None else ai_helper.name_of(online)
+        names = {r.key: r.name for r in getattr(getattr(self, "inventory", None), "runtimes", [])}
+        name = local_helper.label(local, names.get(local.runtime, "")) if local is not None \
+            else ai_helper.name_of(online)
         self.settings_heading(slot, _("Tips from an agent"))
         line = Gtk.Box(spacing=8)
         ask = self.action_button(_("Ask {0}").format(name), role="primary")
         ask.connect("clicked", lambda _b: self.ask_tuning(rt, engine, facts, slot))
         line.append(ask)
-        hint = Gtk.Label(label=_("It sees the facts above (names and numbers only); you choose what to apply."),
+        hint = Gtk.Label(label=_("Sent to {0}. It sees the facts above (names and numbers only); "
+                                 "you choose what to apply.").format(name) + " "
+                         + ai_helper.forwarding_warning(name),
                          xalign=0, wrap=True, hexpand=True)
         hint.add_css_class("am-agent-detail")
         line.append(hint)

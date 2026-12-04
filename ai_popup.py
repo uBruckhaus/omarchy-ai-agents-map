@@ -4275,8 +4275,11 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         """A new agent: what the web look-up found, and Look up again."""
         _label, value, _tip = self.research_row(agent)
         label = _("Look up again on the web") if agent_profiles.load(agent.command) else _("Look up on the web…")
+        found = ai_helper.in_order({a.command for a in self.agent_list if a.installed})
+        who = " / ".join(ai_helper.name_of(c) for c in found) if found else _("Claude Code or Codex")
         return [self.menu_note(value),
-                self.menu_note(_("An installed agent (Claude Code, else Codex) does it and uses its tokens.")),
+                self.menu_note(_("Sent to {0}; uses its tokens.").format(who) + " "
+                               + ai_helper.forwarding_warning(who)),
                 self.menu_item(label, popover, lambda: self.start_research(agent),
                                enabled=agent.command not in self.researching)]
 

@@ -792,11 +792,15 @@ class SettingsPages:
                               lambda on: self.save_setting(ai_activity_import_topics=bool(on)))
         row.set_sensitive(ai_core.setting("ai_activity_import") is True)
         topics.append(row)
-        if callable(getattr(self, "local_ai_helper", None)) and self.local_ai_helper() is not None:
-            self.switch_row(group, _("Topic summaries by local LLM"),
-                            _("A local LLM names the topics of entries that have none; nothing leaves this PC."),
-                            ai_core.setting("ai_activity_local_topics") is True,
-                            lambda on: self.save_setting(ai_activity_local_topics=bool(on)))
+        if callable(getattr(self, "summaries_row", None)) and self.local_ai_helper() is not None:
+            def add_row(_box, title, switch, hint):     # the whole hint stays visible (its forwarding warning)
+                row = Adw.SwitchRow(title=title, subtitle=hint, active=switch.get_active(), use_markup=False)
+                row.set_title_lines(0)
+                row.set_subtitle_lines(0)
+                self.wrap_preference_labels(row)
+                row.connect("notify::active", lambda r, *_: self.settings_ready and switch.set_active(r.get_active()))
+                group.add(row)
+            self.summaries_row(None, add_row)
         if hasattr(self, "open_reports"):
             self.button_row(group, _("Reports"), _("The log, topic reports and the report library."),
                             _("Review activity log"), lambda: self.open_reports("log"))
@@ -917,12 +921,15 @@ class SettingsPages:
         labels = [_("Off")] + [local_helper.label(c, names.get(c.runtime, "")) +
                                (" " + _("(suggested)") if c == suggested else "") for c in found]
         current = local_helper.chosen(found, ai_core.setting("ai_local_helper"))
-        row = self.combo_row(group, _("Local helper"),
-                             _("An agent with a model of your local LLM answers the AI help that needs no web "
-                               "(Smart Check, which MCP server fits, help with local LLMs) on this PC, without "
-                               "tokens. Suggested: the largest chat model your graphics card holds."),
+        hint = _("An agent with a model of your local LLM program answers the AI help that needs no "
+                 "web (Smart Check, which MCP server fits, help with local LLMs). It may pass a "
+                 "question on to other services (for example a cloud model); AI Agents Map cannot "
+                 "check this. Suggested: the largest chat model your graphics card holds.")
+        row = self.combo_row(group, _("Local helper"), hint,
                              labels if found else [_("None set up")], found.index(current) + 1 if current else 0,
                              lambda i: self.save_setting(ai_local_helper=found[i - 1].key if i > 0 and found else {}))
+        row.set_subtitle(hint)          # always show the forwarding warning in full (never tooltip-only)
+        row.set_tooltip_text(None)
         row.set_sensitive(bool(found))
         return row
 

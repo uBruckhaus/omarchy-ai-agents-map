@@ -13,7 +13,7 @@ Prices: a model name beginning -> (provider, input, output, cache read, cache wr
 million tokens, the order agents' session files count tokens in; where a provider has no price of its
 own for cache writes they cost what input does. From the providers' own pages on the dates in AS_OF;
 where a price has tiers (long prompts, peak hours) the one most requests pay: an estimate. A model that
-is not here (a local LLM's) costs nothing.
+is not here (a model server's, e.g. llama-server's) is counted at no cost.
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ def parts(tokens: dict) -> dict:
 
 def priced(tokens: dict) -> float | None:
     """{model: [input, output, cache read, cache write]} in US dollars; None when no model has a price
-    (a local LLM's tokens cost nothing and leave it None)."""
+    (a model not in PRICES, e.g. a model server's, is counted at no cost and leaves it None)."""
     found = parts(tokens)
     return sum(sum(money) for _provider, money in found.values()) if found else None
 

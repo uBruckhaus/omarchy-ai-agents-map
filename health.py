@@ -234,16 +234,16 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
                                         ", ".join(ready)))
     if runtimes and installed and not local_agents:
         area.findings.append(Finding("hint", _("No agent uses your local LLMs yet"),
-                                     _("Draw a line on the map from an agent to {0}: it then works offline and free "
-                                       "of charge as well.").format(runtimes[0].name)))
+                                     _("Draw a line on the map from an agent to {0}: it can then also use the models "
+                                       "{0} serves.").format(runtimes[0].name)))
     areas.append(area)
 
     # Local LLMs and models ----------------------------------------------------------------------
     area = Area("local", _("Local LLMs and models"), "\U000f0b79")
     if not runtimes:
         area.findings.append(Finding("hint", _("No local LLM installed"),
-                                     _("Optional: a local LLM (llama.cpp or Ollama) runs models on this PC, private "
-                                       "and without costs. Right-click llama.cpp on the map → Install."),
+                                     _("Optional: a local LLM program (llama.cpp or Ollama) runs models on your graphics "
+                                       "card. Right-click llama.cpp on the map → Install."),
                                      ("install", first_local_llm()), "providers"))
     for rt in runtimes:
         checks = runtime_checks.get(rt.key, [])
@@ -340,8 +340,8 @@ def check(agent_list, details: dict, inventory, built, pc: PC, agent_checks: dic
     if not installed:
         use.steps.append(Finding("warn", _("Install an agent"), desktop.text("install_agent_short")))
     elif not runtimes:
-        use.steps.append(Finding("hint", _("Quick answers offline"),
-                                 _("A small local model (2–4 GB) answers simple questions without internet or costs."),
+        use.steps.append(Finding("hint", _("Quick answers from a small model"),
+                                 _("A small model (2–4 GB) in a local LLM program answers simple questions."),
                                  ("install", first_local_llm()), "providers"))
     uses.append(use)
 

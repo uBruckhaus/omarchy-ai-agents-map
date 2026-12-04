@@ -107,8 +107,9 @@ class SmartCheckPage:
         if suggested is None:
             return
         names = {r.key: r.name for r in self.inventory.runtimes}
-        text = _("{0} could answer Smart Check and the AI help that needs no web on this PC, without tokens.").format(
-            local_helper.label(suggested, names.get(suggested.runtime, "")))
+        label = local_helper.label(suggested, names.get(suggested.runtime, ""))
+        text = _("{0} could answer Smart Check and the AI help that needs no web.").format(label) + " " \
+            + ai_helper.forwarding_warning(label)
         card = self.note_card(body, "info", text, _("A local helper"))
 
         def use(_button):
@@ -200,13 +201,21 @@ class SmartCheckPage:
         button.set_sensitive(not self.smart_analyzing)
         button.connect("clicked", lambda *_: self.run_smart_analysis())
         row.append(button)
+        import local_helper
+        local = self.local_ai_helper()
+        names = {r.key: r.name for r in getattr(getattr(self, "inventory", None), "runtimes", [])}
+        target = local_helper.label(local, names.get(local.runtime, "")) if local is not None \
+            else ai_helper.name_of(agent)
         previous = next((r for r in reversed(runs) if r.get("task") == "setup-analysis"
                          and r.get("plugin") == ai_helper.plugin_id()), None)
         cost = plugin_ai.tokens_of(previous) if previous else None
-        hint = _("{0} reads a summary of the setup (names, versions, models; no keys or settings) and may look "
-                 "things up on the web. A few minutes.").format(ai_helper.name_of(agent))
+        hint = (_("Sent to {0}. It reads a summary of the setup (names, versions, models; no keys or settings).")
+                if local is not None else
+                _("Sent to {0}. It reads a summary of the setup (names, versions, models; no keys or settings) "
+                  "and may look things up on the web. A few minutes.")).format(target)
         if cost:
             hint += " " + _("Last time: {0} tokens.").format(short_number(cost))
+        hint += " " + ai_helper.forwarding_warning(target)
         label = Gtk.Label(label=hint, xalign=0, wrap=True, max_width_chars=1, hexpand=True)
         label.add_css_class("am-agent-detail")
         row.append(label)
@@ -271,8 +280,10 @@ class SmartCheckPage:
         check.set_sensitive(not self.ai_checking_mcp)
         check.connect("clicked", lambda *_: self.ai_check_mcp_updates(force=True))
         row.append(check)
+        agent_name = ai_helper.name_of(agent)
         note = Gtk.Label(label=_("Once a day while Settings › Daily AI checks is on; Check now asks {0} at once.")
-                         .format(ai_helper.name_of(agent)), xalign=0, wrap=True, max_width_chars=1, hexpand=True)
+                         .format(agent_name) + " " + ai_helper.forwarding_warning(agent_name),
+                         xalign=0, wrap=True, max_width_chars=1, hexpand=True)
         note.add_css_class("am-agent-detail")
         row.append(note)
         group.append(row)

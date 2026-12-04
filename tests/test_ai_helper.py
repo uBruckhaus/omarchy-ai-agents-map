@@ -82,17 +82,17 @@ class AiHelperTest(unittest.TestCase):
 
 
 class SharedLibraryTest(unittest.TestCase):
-    """plugin_ai is vendored whole (API 2); the plugin reads the shared log and calls API 1 only."""
+    """plugin_ai is vendored whole (API 3); the plugin reads the shared log and calls API 1 only."""
 
     ROOT = Path(__file__).resolve().parent.parent
 
-    def test_an_api_2_log_reads_as_before(self):
+    def test_an_api_3_log_reads_as_before(self):
         import datetime as dt
         import smart_check
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "runs.json"
             now = dt.datetime(2026, 12, 4, 12, 0)
-            log.write_text(json.dumps({"api": 2, "runs": [
+            log.write_text(json.dumps({"api": 3, "runs": [
                 {"when": "2026-12-04T10:00:00", "plugin": "chords", "task": "song-lookup", "agent": "pi",
                  "kind": "ask", "ok": True, "input": 100, "cached": 0, "output": 20, "cost": 0.5},
                 {"when": "2026-12-04T09:00:00+00:00", "plugin": "ai-agents-map", "task": "smart-check",
@@ -108,30 +108,77 @@ class SharedLibraryTest(unittest.TestCase):
             self.assertEqual({(c.plugin, c.task) for c in smart_check.categories(found, now=now)},
                              {("chords", "song-lookup"), ("ai-agents-map", "smart-check")})
 
+    @staticmethod
+    def library_uses(tree) -> tuple[set, list]:
+        """(names of plugin_ai a module uses, ways of reaching it that hide the name). Tracks every
+        `import plugin_ai [as x]`; `from plugin_ai import *`, the module object used other than as
+        `x.name` (getattr/vars/hasattr, passed on, assigned, x.__dict__), and "plugin_ai" as a call's
+        argument or a subscript (import_module, __import__, sys.modules) are refused: they could
+        reach any name."""
+        import ast
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        aliases, used, hidden = set(), set(), []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "plugin_ai":
+                        aliases.add(alias.asname or "plugin_ai")
+            elif isinstance(node, ast.ImportFrom) and node.module == "plugin_ai":
+                for alias in node.names:
+                    if alias.name == "*":
+                        hidden.append(f"line {node.lineno}: from plugin_ai import *")
+                    used.add(alias.name)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in aliases and not isinstance(node.ctx, ast.Store):
+                parent = parents.get(node)
+                if isinstance(parent, ast.Attribute) and parent.value is node and not parent.attr.startswith("__"):
+                    used.add(parent.attr)
+                else:
+                    hidden.append(f"line {node.lineno}: {node.id} used as a module object")
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                parent = parents.get(node)
+                if node.value == "plugin_ai" and (isinstance(parent, (ast.Call, ast.Subscript, ast.keyword))):
+                    hidden.append(f"line {node.lineno}: 'plugin_ai' named in a string")   # import_module, sys.modules
+                elif node.value.startswith("plugin_ai."):            # mock.patch("plugin_ai.look_up_argv")
+                    used.add(node.value.split(".")[1])
+        return used, hidden
+
     def test_the_plugin_calls_only_api_1(self):
         import ast
         source = (self.ROOT / "plugin_ai.py").read_text(encoding="utf-8")
         split = next(i for i, line in enumerate(source.splitlines(), 1) if line.startswith("# === API 2"))
-        api_2 = set()
+        later = set()        # API 2 and API 3: everything below the API 2 line
         for node in ast.parse(source).body:
             if node.lineno > split:
                 if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-                    api_2.add(node.name)
+                    later.add(node.name)
                 elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                    api_2 |= {t.id for t in targets if isinstance(t, ast.Name)}
-        self.assertIn("ask", api_2)
+                    later |= {t.id for t in targets if isinstance(t, ast.Name)}
+        self.assertTrue({"ask", "helpers", "release_local", "destination", "forwarding_warning"} <= later)
         for path in sorted(self.ROOT.glob("**/*.py")):
             if path.name == "plugin_ai.py" or "__pycache__" in path.parts:
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
-                    and isinstance(n.value, ast.Name) and n.value.id == "plugin_ai"}
-            used |= {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "plugin_ai"
-                     for a in n.names}
+            used, hidden = self.library_uses(ast.parse(path.read_text(encoding="utf-8")))
             with self.subTest(module=str(path.relative_to(self.ROOT))):
-                self.assertEqual(sorted(used & api_2), [])
+                self.assertEqual(hidden, [])
+                self.assertEqual(sorted(used & later), [])
 
+    def test_the_guard_sees_hidden_uses(self):
+        import ast
+        for code in ("import plugin_ai as p\np.ask('x', 'q')", "from plugin_ai import *",
+                     "import plugin_ai\ngetattr(plugin_ai, 'ask')", "import plugin_ai\nx = plugin_ai",
+                     "import importlib\nimportlib.import_module('plugin_ai')",
+                     "import sys\nsys.modules['plugin_ai'].ask", "__import__('plugin_ai').ask", "from plugin_ai import ask as a",
+                     "import plugin_ai\nplugin_ai.__dict__['ask']"):
+            with self.subTest(code=code):
+                used, hidden = self.library_uses(ast.parse(code))
+                self.assertTrue(hidden or "ask" in used)
+
+    def test_forwarding_warning_names_helper_and_cannot_check(self):
+        warning = ai_helper.forwarding_warning("Pi · llama.cpp at 127.0.0.1:8080 · gemma")
+        self.assertIn("Pi · llama.cpp at 127.0.0.1:8080 · gemma", warning)
+        self.assertIn("cannot check this", warning)
 
 if __name__ == "__main__":
     unittest.main()

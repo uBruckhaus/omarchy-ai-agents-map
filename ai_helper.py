@@ -29,6 +29,17 @@ def plugin_id() -> str:
     return identity.short_name()
 
 
+# --- where a question goes ----------------------------------------------------------------------
+
+def forwarding_warning(helper_name: str) -> str:
+    """Shown, always, wherever a question or data is sent to a helper: no helper is promised to keep
+    it on this PC (an agent talks to its provider; a model server, or a proxy behind its port, may
+    pass it on to a cloud model), and the app cannot check that."""
+    from i18n import _
+    return _("{0} may pass your question on to other services (for example a cloud model); "
+             "AI Agents Map cannot check this.").format(helper_name)
+
+
 # --- which agent ---------------------------------------------------------------------------------
 
 def helpers(installed) -> list[str]:
@@ -116,8 +127,8 @@ def look_up(command: str, task: str, prompt: str, schema: dict, run=_bounded, re
 
 
 def advise(candidate, task: str, prompt: str, schema: dict | None = None, result_of=None, run=_bounded) -> str:
-    """One question to the local helper (local_helper.Candidate): its model answers offline, the
-    prompt on stdin; the run goes into the shared log and the protocol like a look-up. `schema` is not
+    """One question to the local helper (local_helper.Candidate): the agent's advise form (no tools,
+    no web search of its own; where its provider sends the question is up to that provider), the prompt on stdin; the run goes into the shared log and the protocol like a look-up. `schema` is not
     given to it (no agent takes one offline): the prompts say which JSON to answer with."""
     import agent_profiles
     import local_helper

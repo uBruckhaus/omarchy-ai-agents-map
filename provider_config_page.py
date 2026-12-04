@@ -571,7 +571,9 @@ class ProviderConfigPage:
             web.set_sensitive(helper.web and not helper.local)
             if not helper.web or helper.local:
                 web.set_active(False)
-            cost.set_label(_('Local, no tokens') if helper.local else _('Uses plan/tokens'))
+            import ai_helper
+            cost.set_label((_('Through a model server') if helper.local else _('Uses plan/tokens')) + ' · '
+                           + _('Sent to {0}.').format(helper.name) + ' ' + ai_helper.forwarding_warning(helper.name))
         picker.connect('notify::selected', helper_changed)
         web.connect('toggled', lambda w: setattr(draft, 'web', w.get_active()))
         helper_changed()

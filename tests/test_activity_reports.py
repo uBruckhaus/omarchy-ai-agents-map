@@ -57,6 +57,17 @@ def settings(**values):
     return Settings(base)
 
 
+def pi_helper(model="gemma"):
+    import local_helper
+    return local_helper.Candidate("pi", "llama-local", "llamacpp", model)
+
+
+def summaries_on(*approved):
+    """ai_core.setting with Topic summaries on and these helpers approved for the activity log."""
+    ids = [reports_ctl.consent_id(h) for h in approved]
+    return lambda k: True if k == "ai_activity_local_topics" else ids if k == reports_ctl.APPROVED else False
+
+
 class TempCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -759,10 +770,10 @@ class GenerateTest(TempCase):
         self.assertEqual(caught.exception.code, "no_entries")
 
         def gate():
-            raise reports_ctl.ReportError("online_blocked")
+            raise reports_ctl.ReportError("not_approved")
         with self.assertRaises(reports_ctl.ReportError) as caught:
             reports_ctl.generate_topic_report(self.log, {"helper": "claude"}, self.ask("{}"), before_run=gate, now=self.now)
-        self.assertEqual(caught.exception.code, "online_blocked")
+        self.assertEqual(caught.exception.code, "not_approved")
         self.assertEqual(self.prompts, [])
         self.settings["ai_activity_log"] = False
         with self.assertRaises(reports_ctl.ReportError) as caught:
@@ -821,10 +832,10 @@ class PageLogicTest(TempCase):
 
     def test_local_topics_classified_off_the_page(self):
         import ai_core
-        candidate = object()
+        candidate = pi_helper()
         report = {"entries": [{"id": "a", "topic": None, "project": "app", "files": ["x.py"]},
                               {"id": "b", "topic": "Fix login", "project": "app", "files": []}]}
-        with mock.patch.object(ai_core, "setting", side_effect=lambda k: k == "ai_activity_local_topics"), \
+        with mock.patch.object(ai_core, "setting", side_effect=summaries_on(candidate)), \
                 mock.patch("local_helper.advise_argv", return_value=(["helper"], "text")):
             out = reports_ctl.classify_topics(report, candidate,
                                               run=lambda argv, **kw: (b'["testing"]', True))
@@ -1066,16 +1077,19 @@ class RoundOneTest(TempCase):
         self.assertIsInstance(got[1], ZeroDivisionError)
         self.assertEqual(len(got), 2)
 
-    def test_online_switch_reloads_helpers(self):
+    def test_approval_reloads_helpers(self):
         import reports_page
+        import smart_card
         page = reports_page.ReportsPage()
         page.reports_tab = "topics"
         page.save_setting = mock.Mock()
         page.load_report_helpers = mock.Mock()
         page.fill_reports_topics = mock.Mock()
-        with mock.patch.object(reports_page.ai_core, "setting", return_value=False), \
+        helper = {"command": "claude", "helper": smart_card.Helper("claude", "Claude Code")}
+        with mock.patch.object(reports_page.ai_core, "setting", return_value=[]), \
                 mock.patch.object(reports_page.GLib, "idle_add", side_effect=lambda f, *a: f(*a)):
-            page.change_report_setting("ai_activity_log_online", True)
+            page.approve_report_helper(helper, True)
+        page.save_setting.assert_called_once_with(ai_activity_log_helpers=["claude"])
         page.load_report_helpers.assert_called_once()
         page.fill_reports_topics.assert_called_once()
 
@@ -1198,14 +1212,15 @@ class RoundTwoTest(TempCase):
         def run(argv, **kw):
             asked.append(json.loads(kw["stdin"].decode().split("\n", 1)[1]))
             return b'["testing", null, "editing", "testing", "testing", "testing", "testing", "testing"]', True
-        with mock.patch.object(ai_core, "setting", side_effect=lambda k: k == "ai_activity_local_topics"), \
+        helper = pi_helper()
+        with mock.patch.object(ai_core, "setting", side_effect=summaries_on(helper)), \
                 mock.patch("local_helper.advise_argv", return_value=(["helper"], "text")):
-            answers = reports_ctl.classify_entries(rows, object(), run=run)
+            answers = reports_ctl.classify_entries(rows, helper, run=run)
             self.assertEqual(len(asked[0]), 8)
             self.assertEqual(set(answers), {f"r{i}" for i in range(8)})
             self.assertIsNone(answers["r1"])
-            self.assertIsNone(reports_ctl.classify_entries(rows, object(), run=lambda a, **k: (b"", False)))
-            self.assertIsNone(reports_ctl.classify_entries(rows, object(), run=lambda a, **k: (b'["x"]', True)))
+            self.assertIsNone(reports_ctl.classify_entries(rows, helper, run=lambda a, **k: (b"", False)))
+            self.assertIsNone(reports_ctl.classify_entries(rows, helper, run=lambda a, **k: (b'["x"]', True)))
         with mock.patch.object(ai_core, "read_bounded_output", return_value=(b"[]", True)) as bounded, \
                 mock.patch.dict(os.environ, {}, clear=False):
             reports_ctl._isolated_run(["x"], timeout=1)
@@ -1222,6 +1237,7 @@ class RoundTwoTest(TempCase):
         report = {"entries": [{"id": f"r{i}", "topic": None, "project": "app", "files": []} for i in range(12)]}
         results = iter([{"r0": "testing", "r1": None}, None])
         with mock.patch.object(reports_page.ai_core, "setting", side_effect=lambda k: k == "ai_activity_local_topics"), \
+                mock.patch.object(reports_page.reports_ctl, "approved", return_value=True), \
                 mock.patch.object(reports_page.reports_ctl, "classify_entries", side_effect=lambda *a: next(results)), \
                 mock.patch.object(reports_page.GLib, "idle_add", side_effect=lambda f, *a: f(*a)), \
                 mock.patch.object(reports_page.threading, "Thread",
@@ -1916,7 +1932,9 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(settings_schema.value({"ai_activity_log_days": 2}, "ai_activity_log_days"), 2)
         self.assertIs(settings_schema.value({}, "ai_activity_log"), False)
         self.assertIs(settings_schema.value({}, "ai_activity_import"), True)
-        self.assertIs(settings_schema.value({}, "ai_activity_log_online"), False)
+        self.assertEqual(settings_schema.value({}, "ai_activity_log_helpers"), [])
+        self.assertNotIn("ai_activity_log_online", settings_schema.SCHEMA)       # 2.3.3: retired, never carried over
+        self.assertEqual(settings_schema.migrate({"ai_activity_log_online": True}), {"ai_activity_log_online": None})
         self.assertEqual(settings_schema.value({"ai_activity_log_days": True}, "ai_activity_log_days"), 7)
 
 
@@ -2442,3 +2460,59 @@ class RoundTwentySixTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoLocalPrivilegeTest(unittest.TestCase):
+    """2.3.3: no helper is trusted for being local; the activity log goes only to a helper the user
+    approved by name (reports_ctl.consent_id / approved), the local helper included."""
+
+    def test_consent_ids_name_the_helper(self):
+        import smart_card
+        self.assertEqual(reports_ctl.consent_id(smart_card.Helper("claude", "Claude Code")), "claude")
+        local = smart_card.Helper("local-helper", "Pi · llama.cpp · gemma", local=True, candidate=pi_helper())
+        self.assertEqual(reports_ctl.consent_id(local), "local-helper:pi:llama-local:gemma")
+        self.assertEqual(reports_ctl.consent_id(pi_helper()), reports_ctl.consent_id(local))
+        self.assertNotEqual(reports_ctl.consent_id(pi_helper("qwen")), reports_ctl.consent_id(local))
+
+    def test_an_unapproved_local_helper_gets_nothing(self):
+        import ai_core
+        import ai_helper
+        import smart_card
+        local = smart_card.Helper("local-helper", "Pi", local=True, candidate=pi_helper())
+        with mock.patch.object(ai_core, "setting", side_effect=summaries_on()), \
+                mock.patch.object(ai_helper, "advise") as advise:
+            with self.assertRaises(reports_ctl.ReportError) as caught:
+                reports_ctl.ask_with(local, "the log")
+            self.assertEqual(caught.exception.code, "not_approved")
+            run = mock.Mock()
+            self.assertIsNone(reports_ctl.classify_entries([{"id": "a", "topic": None, "project": "p", "files": []}],
+                                                           pi_helper(), run=run))
+        advise.assert_not_called()
+        run.assert_not_called()
+        with mock.patch.object(ai_core, "setting", side_effect=summaries_on(local)), \
+                mock.patch.object(ai_helper, "advise", return_value="ok") as advise:
+            self.assertEqual(reports_ctl.ask_with(local, "the log"), "ok")
+        advise.assert_called_once()
+
+    def test_every_no_tools_helper_is_offered_with_its_approval(self):
+        import ai_core
+        import harnesses
+        import smart_card
+        found = [smart_card.Helper("local-helper", "Pi", local=True, candidate=pi_helper()),
+                 smart_card.Helper("claude", "Claude Code"), smart_card.Helper("codex", "Codex")]
+        tools = {"claude": mock.Mock(rewrite=("claude", "--tools", "")), "codex": mock.Mock(rewrite=("codex",))}
+        with mock.patch.object(smart_card, "helpers", return_value=found), \
+                mock.patch.object(harnesses, "get", side_effect=tools.get), \
+                mock.patch.object(ai_core, "setting", side_effect=lambda k: ["claude"] if k == reports_ctl.APPROVED else None):
+            out = reports_ctl.report_helpers(set())
+        self.assertEqual([(h["command"], h["approved"]) for h in out["helpers"]],
+                         [("local-helper", False), ("claude", True)])
+        self.assertNotIn("online_allowed", out)
+
+    def test_approval_list_is_kept_small_and_revocable(self):
+        import ai_core
+        import smart_card
+        claude = smart_card.Helper("claude", "Claude Code")
+        with mock.patch.object(ai_core, "setting", side_effect=lambda k: ["codex", "claude"]):
+            self.assertEqual(reports_ctl.with_approval(claude, False), ["codex"])
+            self.assertEqual(reports_ctl.with_approval(claude, True), ["codex", "claude"])

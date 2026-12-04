@@ -161,9 +161,11 @@ SCHEMA: dict[str, Setting] = {
                                     "Reports › Log: Keep log for (days), including today"),
     "ai_activity_import": Setting(True, _bool, "Reports › Log: Collect activity from agent history"),
     "ai_activity_import_topics": Setting(True, _bool, "Reports › Log: Use the agent's request as topic"),
-    "ai_activity_local_topics": Setting(False, _bool, "Reports › Log: Topic summaries by local LLM"),
-    "ai_activity_log_online": Setting(False, _bool, "Reports › Topic reports: online helpers may write topic reports "
-                                      "(Maprisma's Ask AI data rule maprisma.activity_log_online)"),
+    "ai_activity_local_topics": Setting(False, _bool, "Reports › Log: Topic summaries by the local helper "
+                                        "(only once that helper is approved in ai_activity_log_helpers)"),
+    "ai_activity_log_helpers": Setting([], lambda v: _texts(v) and len(v) <= 32 and all(0 < len(x) <= 400 for x in v),
+                                       "Reports: the helpers approved by name to receive the activity log "
+                                       "(reports_ctl.consent_id); none by default"),
     "usage_box": Setting(True, _bool, "Settings › Usage statistics box: shown on a working agent's line"),
     "usage_box_items": Setting(list(USAGE_BOX_ITEMS), lambda v: _texts(v) and set(v) <= set(USAGE_BOX_ITEMS),
                                "Settings › Usage statistics box: what it shows (usage_box.ITEMS)"),
@@ -234,6 +236,7 @@ RETIRED = ("plugin_migration",                 # the old plugin import (the laun
            "sidebar", "sidebar_width",            # the list beside the map
            "health_line",                         # the health check's line (now the header's !)
            "chess_window",                        # where chess opened (chess moved to AI Playground)
+           "ai_activity_log_online",              # 2.3.3: no "local" privilege; approvals per helper instead
            # AI Playground's (a plugin of its own now, with its own settings)
            "chess_thinking", "chess_strength", "chess_rival_strength", "chess_board", "chess_pieces",
            "chess_coordinates", "playground_tab", "playground_agents", "duel_scores")

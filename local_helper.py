@@ -1,6 +1,8 @@
-"""The local helper: an agent connected to a local LLM that answers AI help questions with one of that
-LLM's models, on this PC, without the web and without tokens of a plan. Any agent whose adapter has
-an advise fact (one question, offline, no tools, the model given by options) can be it; which agent,
+"""The local helper: an agent connected to a local LLM program that answers AI help questions with one
+of that program's models, without the web and without tokens of a plan. Nothing promises that a
+question stays on this PC (the program, or a proxy behind its port, may pass it on to a cloud
+model); the UI names the helper and shows ai_helper.forwarding_warning() wherever it sends. Any agent whose adapter has
+an advise fact (one question, no tools, the model given by options) can be it; which agent,
 provider and model is the user's choice (Settings › AI features), and the app suggests one: the
 largest model the graphics card holds that is a chat model (not speech, embeddings or images).
 
@@ -28,6 +30,7 @@ class Candidate:
     runtime: str            # the local LLM's key ("llamacpp")
     model: str              # the model as the local LLM names it
     size: int = 0           # its file, bytes (0: not known)
+    address: str = ""       # host:port the model server listens on, when known
 
     @property
     def key(self) -> dict:
@@ -67,7 +70,9 @@ def candidates(installed, runtimes, details_for=None, size_of=None) -> list[Cand
                     size = size_of(rt, name) if size_of else llm_engine.of(rt).model_size(rt, name)
                 except (OSError, ValueError):
                     size = 0
-                found.append(Candidate(agent, provider.name, rt.key, name, size))
+                address = getattr(rt, "address", "") or (
+                    f"127.0.0.1:{provider.port}" if getattr(provider, "port", None) else "")
+                found.append(Candidate(agent, provider.name, rt.key, name, size, address))
     return found
 
 
@@ -104,5 +109,7 @@ def advise_argv(candidate: Candidate) -> tuple[list[str], str]:
 
 def label(candidate: Candidate, runtime_name: str = "") -> str:
     import ai_helper
-    return " · ".join(filter(None, [ai_helper.name_of(candidate.agent), runtime_name or candidate.provider,
-                                    candidate.model]))
+    server = runtime_name or candidate.provider
+    if candidate.address:
+        server = f"{server} at {candidate.address}"
+    return " · ".join(filter(None, [ai_helper.name_of(candidate.agent), server, candidate.model]))
