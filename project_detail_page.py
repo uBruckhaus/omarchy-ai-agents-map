@@ -697,7 +697,9 @@ class ProjectDetail:
     def render_setup(self):
         ctrl = self.ctrl
         project = ctrl.project or {}
-        key = json.dumps([ctrl.phase, ctrl.busy, ctrl.running, ctrl.setup_helper, (project or {}).get("id"),
+        host_runtimes = getattr(getattr(self.host, "inventory", None), "runtimes", ())
+        key = json.dumps([ctrl.phase, ctrl.busy, ctrl.running, ctrl.setup_helper,
+                          ctrl.setup_destination(project, host_runtimes), (project or {}).get("id"),
                           [p.get("id") for p in ctrl.setup_helpers()],
                           project.get("setup_proposal"), project.get("setup_error"), project.get("setup_output"),
                           project.get("status"), project.get("phase")], sort_keys=True, default=str)
@@ -740,6 +742,12 @@ class ProjectDetail:
             line.append(dropdown([(h.get("id"), str(h.get("name") or h.get("id")), True) for h in helpers],
                                  ctrl.setup_helper, ctrl.set_setup_agent, not ctrl.busy and not ctrl.running))
             box.append(line)
+            dest = ctrl.setup_destination(project, getattr(getattr(self.host, "inventory", None), "runtimes", ()))
+            if dest:
+                import ai_helper
+                box.append(parts.label(
+                    _("Sent to {0}.").format(dest) + " " + ai_helper.forwarding_warning(dest),
+                    ("am-project-small", "am-project-dim"), wrap=True))
         propose = Gtk.Button(label=_("Propose AI setup"), halign=Gtk.Align.START)
         propose.add_css_class("am-primary")
         propose.set_sensitive(not ctrl.busy and not ctrl.running and not protected and bool(helpers))

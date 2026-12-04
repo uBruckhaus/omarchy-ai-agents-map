@@ -165,16 +165,24 @@ class SmartCheckPage:
         group.append(folder)
 
     def fill_smart_hero(self, body, agent, analysis):
+        import local_helper
         name = ai_helper.name_of(agent)
+        local = self.local_ai_helper()
+        names = {r.key: r.name for r in getattr(getattr(self, "inventory", None), "runtimes", [])}
+        summary_who = local_helper.label(local, names.get(local.runtime, "")) if local is not None else name
         if self.smart_analyzing:
-            state, sentence = "", _("{0} is checking this PC's AI setup…").format(name)
+            state, sentence = "", _("{0} is checking this PC's AI setup…").format(summary_who)
         elif analysis is None:
-            state, sentence = "", _("Not checked yet: Check now lets {0} look at this PC's AI setup.").format(name)
+            state, sentence = "", _("Not checked yet: Check now lets {0} look at this PC's AI setup.").format(summary_who)
         else:
             problems = analysis.count("problem")
             state = "warn" if problems else "ok"
             sentence = analysis.summary
-        line = _("Smart Check uses {0} (Settings › Agent for AI checks); its look-ups use its tokens.").format(name)
+        if local is not None:
+            line = _("PC setup summary uses {0} (Settings › Local helper); update checks use {1} "
+                     "(Settings › Agent for AI checks, uses its tokens).").format(summary_who, name)
+        else:
+            line = _("Smart Check uses {0} (Settings › Agent for AI checks); its look-ups use its tokens.").format(name)
         if analysis is not None and not self.smart_analyzing:
             line = _("Checked {0} by {1}").format(self.smart_when(analysis.when), ai_helper.name_of(analysis.agent)) \
                 + " · " + line

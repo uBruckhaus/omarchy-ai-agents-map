@@ -1045,20 +1045,34 @@ class SettingsPages:
         # Its own group after General's rows, with the disclaimer on top.
         ai = Adw.PreferencesGroup(title=GLib.markup_escape_text(_("AI features")),
                                   description=GLib.markup_escape_text(self.own_risk_text()))
-        self.switch_row(ai, _("Daily AI checks"),
-                        _("Once a day, an installed agent looks on the web for new versions of your MCP servers "
-                          "and shows them as hints, with “Do it with …” to let it do the update. This uses the "
-                          "agent's tokens or plan limits; its detail page shows how many."),
-                        bool(ai_core.setting("ai_checks")),
-                        lambda on: (self.save_setting(ai_checks=on), self.ai_check_mcp_updates()))
         helpers = ai_helper.helpers({a.command for a in self.agent_list if a.installed})
         chosen = ai_helper.chosen({a.command for a in self.agent_list if a.installed})
+
+        def daily_checks_hint(agent_cmd: str | None) -> str:
+            who = ai_helper.name_of(agent_cmd) if agent_cmd else _("Claude Code or Codex")
+            return (_("Once a day (and when turned on), sends your installed MCP server versions to {0} to "
+                      "look on the web for newer versions and show them as hints, with “Do it with …” to "
+                      "let it do the update. This uses {0}'s tokens or plan limits; its detail page shows "
+                      "how many.").format(who) + " " + ai_helper.forwarding_warning(who))
+
+        daily_hint = daily_checks_hint(chosen)
+        daily_row = self.switch_row(ai, _("Daily AI checks"), daily_hint,
+                                    bool(ai_core.setting("ai_checks")),
+                                    lambda on: (self.save_setting(ai_checks=on), self.ai_check_mcp_updates()))
+        daily_row.set_subtitle(daily_hint)    # always show destination and forwarding warning (never tooltip-only)
+        daily_row.set_tooltip_text(None)
+
+        def on_checks_agent(i):
+            if not helpers:
+                return
+            self.save_setting(ai_checks_agent=helpers[i])
+            daily_row.set_subtitle(daily_checks_hint(helpers[i]))
+
         row = self.combo_row(ai, _("Agent for AI checks"),
                              _("Does the daily AI checks, looks up new agents and takes “Do it with …” tasks. "
                                "Its tokens are used for them."),
                              [ai_helper.name_of(c) for c in helpers] or [_("None installed")],
-                             helpers.index(chosen) if chosen in helpers else 0,
-                             lambda i: helpers and self.save_setting(ai_checks_agent=helpers[i]))
+                             helpers.index(chosen) if chosen in helpers else 0, on_checks_agent)
         row.set_sensitive(bool(helpers))
         self.local_helper_row(ai)
         self.switch_row(group, _("Keep the MCP server list"),

@@ -115,3 +115,9 @@ class CatalogTextsTest(unittest.TestCase):
         import i18n
         for route in fa.load().routes:
             self.assertEqual(i18n._(route.access), route.access, route.id)
+
+    def test_no_route_promises_locality(self):
+        for route in fa.load().routes:
+            lower = route.access.lower()
+            for banned in ("nothing leaves", "never leaves", "stays on this", "runs on this pc"):
+                self.assertNotIn(banned, lower, f"{route.id}: {route.access}")

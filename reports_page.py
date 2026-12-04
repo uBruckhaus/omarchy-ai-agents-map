@@ -358,25 +358,42 @@ class ReportsPage:
                     _("No report helper is available."))
             return None
         name = self.summaries_label(candidate)
-        on = ai_core.setting("ai_activity_local_topics") is True and reports_ctl.approved(candidate)
+        on = reports_ctl.topics_approved(candidate)
         switch = Gtk.Switch(active=on)
         switch.connect("notify::active", lambda s, *_a: self.set_summaries(candidate, s.get_active()))
         add_row(box, _("Topic summaries by the local helper"), switch,
                 _("{0} names the topics of entries that have none, from their project and file names; turning "
-                  "this on approves it for the activity log.").format(name) + " " + ai_helper.forwarding_warning(name))
+                  "this on approves it for Topic summaries and the activity log.").format(name) + " "
+                + ai_helper.forwarding_warning(name))
         return switch
 
     def set_summaries(self, candidate, on: bool):
-        changes = {"ai_activity_local_topics": bool(on)}
+        key = reports_ctl.consent_id(candidate)
+        changes = {reports_ctl.TOPICS_HELPER: key if on else ""}
         if on:
             changes[reports_ctl.APPROVED] = reports_ctl.with_approval(candidate, True)
         self.save_setting(**changes)
 
+        def again():
+            if getattr(self, "page_name", lambda: "")() == "reports":
+                if self.reports_tab == "log":
+                    self.refresh_reports_log()
+                elif self.reports_tab == "topics":
+                    self.load_report_helpers()
+                    self.fill_reports_topics()
+            return False
+        GLib.idle_add(again)
+
     def approve_report_helper(self, helper: dict, on: bool):
-        """The chosen topic-report helper approved (or no longer) for the activity log, by name."""
+        """The chosen topic-report helper approved (or no longer) for the activity log, by name.
+        Revoking also clears Topic summaries for that helper so re-approving it later on Topic
+        reports never silently resumes background Topic summaries."""
         if reports_ctl.approved(helper["helper"]) == on:
             return
-        self.save_setting(**{reports_ctl.APPROVED: reports_ctl.with_approval(helper["helper"], on)})
+        changes = {reports_ctl.APPROVED: reports_ctl.with_approval(helper["helper"], on)}
+        if not on and ai_core.setting(reports_ctl.TOPICS_HELPER) == reports_ctl.consent_id(helper["helper"]):
+            changes[reports_ctl.TOPICS_HELPER] = ""
+        self.save_setting(**changes)
 
         def again():
             if self.reports_tab == "topics":
@@ -703,12 +720,12 @@ class ReportsPage:
         for row in report["entries"]:
             if known.get(row["id"]) and (row["topic"] is None or row["topic"] in activity_log.HEURISTIC):
                 row["topic"] = known[row["id"]]
-        if ai_core.setting("ai_activity_local_topics") is not True or self.reports_classifying \
+        candidate = self.local_ai_helper()
+        if not reports_ctl.topics_approved(candidate) or self.reports_classifying \
                 or time.monotonic() < self.reports_classify_after:
             return
-        candidate = self.local_ai_helper()
         fresh = [dict(r) for r in reports_ctl.topic_candidates(report["entries"]) if r["id"] not in known][:8]
-        if candidate is None or not fresh or not reports_ctl.approved(candidate):
+        if not fresh:
             return
         self.reports_classifying = True
 

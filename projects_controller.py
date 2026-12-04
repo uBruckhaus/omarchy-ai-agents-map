@@ -184,6 +184,37 @@ class ProjectsController:
     def agent_name(self, agent: str) -> str:
         return str((self.profile(agent) or {}).get("name") or agent)
 
+    def setup_destination(self, project: dict | None = None, host_runtimes=()) -> str:
+        """Human-readable destination for Propose AI setup: the chosen helper name, plus any
+        inherited runtime (with host:port when known), provider and model from the phase's team."""
+        chosen = self.setup_helper
+        if not chosen:
+            return ""
+        project = project if isinstance(project, dict) else (self.project if isinstance(self.project, dict) else {})
+        current = (project.get("plan_team") if self.phase == "plan" and isinstance(project.get("plan_team"), list)
+                   else project.get("team") or [])
+        previous = next((m for m in current if isinstance(m, dict) and m.get("agent") == chosen), None) or {}
+        runtime_key = previous.get("runtime") if isinstance(previous.get("runtime"), str) else ""
+        provider_name = previous.get("provider") if isinstance(previous.get("provider"), str) else ""
+        model_name = previous.get("model") if isinstance(previous.get("model"), str) else ""
+        if not runtime_key and provider_name:
+            for rt in self.runtimes:
+                binding = (rt.get("bindings") or {}).get(chosen) if isinstance(rt, dict) else None
+                if isinstance(binding, dict) and binding.get("provider") == provider_name:
+                    runtime_key = str(rt.get("key") or "")
+                    break
+        server = ""
+        if runtime_key:
+            rt_name = next((str(rt.get("name") or "") for rt in self.runtimes
+                            if isinstance(rt, dict) and rt.get("key") == runtime_key), "")
+            host_rt = next((r for r in (host_runtimes or ()) if getattr(r, "key", "") == runtime_key), None)
+            rt_name = rt_name or getattr(host_rt, "name", "") or runtime_key
+            address = getattr(host_rt, "address", "") or ""
+            server = f"{rt_name} at {address}" if address else rt_name
+        elif provider_name:
+            server = provider_name
+        return " · ".join(filter(None, [self.agent_name(chosen), server, model_name]))
+
     # --- filters, view, agent ------------------------------------------------------------------------
 
     def set_filter(self, code):

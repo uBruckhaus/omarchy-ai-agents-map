@@ -26,7 +26,7 @@ own = "~/.lmstudio/skills"
 in_app = "Settings › Connected apps"
 
 [access]
-how = "Nothing: it runs models on this computer"
+how = "Nothing: it uses LM Studio's model server"
 local_ok = true
 
 [details]                              # always LM Studio's engine and models

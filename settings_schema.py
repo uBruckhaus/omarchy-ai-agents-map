@@ -161,8 +161,9 @@ SCHEMA: dict[str, Setting] = {
                                     "Reports › Log: Keep log for (days), including today"),
     "ai_activity_import": Setting(True, _bool, "Reports › Log: Collect activity from agent history"),
     "ai_activity_import_topics": Setting(True, _bool, "Reports › Log: Use the agent's request as topic"),
-    "ai_activity_local_topics": Setting(False, _bool, "Reports › Log: Topic summaries by the local helper "
-                                        "(only once that helper is approved in ai_activity_log_helpers)"),
+    "ai_activity_topics_helper": Setting("", lambda v: isinstance(v, str) and len(v) <= 400,
+                                         "Reports › Log: the helper consent_id approved for Topic summaries "
+                                         "(empty: off; never carried over from pre-2.3.3 ai_activity_local_topics)"),
     "ai_activity_log_helpers": Setting([], lambda v: _texts(v) and len(v) <= 32 and all(0 < len(x) <= 400 for x in v),
                                        "Reports: the helpers approved by name to receive the activity log "
                                        "(reports_ctl.consent_id); none by default"),
@@ -237,6 +238,7 @@ RETIRED = ("plugin_migration",                 # the old plugin import (the laun
            "health_line",                         # the health check's line (now the header's !)
            "chess_window",                        # where chess opened (chess moved to AI Playground)
            "ai_activity_log_online",              # 2.3.3: no "local" privilege; approvals per helper instead
+           "ai_activity_local_topics",            # 2.3.3: replaced by ai_activity_topics_helper (no carry-over)
            # AI Playground's (a plugin of its own now, with its own settings)
            "chess_thinking", "chess_strength", "chess_rival_strength", "chess_board", "chess_pieces",
            "chess_coordinates", "playground_tab", "playground_agents", "duel_scores")

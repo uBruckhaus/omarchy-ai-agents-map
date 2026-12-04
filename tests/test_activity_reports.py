@@ -57,15 +57,17 @@ def settings(**values):
     return Settings(base)
 
 
-def pi_helper(model="gemma"):
+def pi_helper(model="gemma", address=""):
     import local_helper
-    return local_helper.Candidate("pi", "llama-local", "llamacpp", model)
+    return local_helper.Candidate("pi", "llama-local", "llamacpp", model, 0, address)
 
 
 def summaries_on(*approved):
-    """ai_core.setting with Topic summaries on and these helpers approved for the activity log."""
+    """ai_core.setting with Topic summaries explicitly approved for the first helper and all given
+    helpers approved for the activity log."""
     ids = [reports_ctl.consent_id(h) for h in approved]
-    return lambda k: True if k == "ai_activity_local_topics" else ids if k == reports_ctl.APPROVED else False
+    topics = ids[0] if ids else ""
+    return lambda k: topics if k == reports_ctl.TOPICS_HELPER else ids if k == reports_ctl.APPROVED else False
 
 
 class TempCase(unittest.TestCase):
@@ -1232,12 +1234,12 @@ class RoundTwoTest(TempCase):
         import reports_page
         page = reports_page.ReportsPage()
         page.reports_local_topics, page.reports_classifying, page.reports_classify_after = {}, False, 0.0
-        page.local_ai_helper = lambda: object()
+        helper = pi_helper()
+        page.local_ai_helper = lambda: helper
         page.history_changed = mock.Mock()
         report = {"entries": [{"id": f"r{i}", "topic": None, "project": "app", "files": []} for i in range(12)]}
         results = iter([{"r0": "testing", "r1": None}, None])
-        with mock.patch.object(reports_page.ai_core, "setting", side_effect=lambda k: k == "ai_activity_local_topics"), \
-                mock.patch.object(reports_page.reports_ctl, "approved", return_value=True), \
+        with mock.patch.object(reports_page.ai_core, "setting", side_effect=summaries_on(helper)), \
                 mock.patch.object(reports_page.reports_ctl, "classify_entries", side_effect=lambda *a: next(results)), \
                 mock.patch.object(reports_page.GLib, "idle_add", side_effect=lambda f, *a: f(*a)), \
                 mock.patch.object(reports_page.threading, "Thread",
@@ -1933,8 +1935,11 @@ class SchemaTest(unittest.TestCase):
         self.assertIs(settings_schema.value({}, "ai_activity_log"), False)
         self.assertIs(settings_schema.value({}, "ai_activity_import"), True)
         self.assertEqual(settings_schema.value({}, "ai_activity_log_helpers"), [])
+        self.assertEqual(settings_schema.value({}, "ai_activity_topics_helper"), "")
         self.assertNotIn("ai_activity_log_online", settings_schema.SCHEMA)       # 2.3.3: retired, never carried over
-        self.assertEqual(settings_schema.migrate({"ai_activity_log_online": True}), {"ai_activity_log_online": None})
+        self.assertNotIn("ai_activity_local_topics", settings_schema.SCHEMA)     # 2.3.3: retired, never carried over
+        self.assertEqual(settings_schema.migrate({"ai_activity_log_online": True, "ai_activity_local_topics": True}),
+                         {"ai_activity_log_online": None, "ai_activity_local_topics": None})
         self.assertEqual(settings_schema.value({"ai_activity_log_days": True}, "ai_activity_log_days"), 7)
 
 
@@ -2473,6 +2478,53 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         self.assertEqual(reports_ctl.consent_id(local), "local-helper:pi:llama-local:gemma")
         self.assertEqual(reports_ctl.consent_id(pi_helper()), reports_ctl.consent_id(local))
         self.assertNotEqual(reports_ctl.consent_id(pi_helper("qwen")), reports_ctl.consent_id(local))
+        # Address is included when known, so repointing to another host:port requires re-approval.
+        at_8080 = pi_helper(address="127.0.0.1:8080")
+        at_9090 = pi_helper(address="127.0.0.1:9090")
+        self.assertEqual(reports_ctl.consent_id(at_8080), "local-helper:pi:llama-local:127.0.0.1:8080:gemma")
+        self.assertNotEqual(reports_ctl.consent_id(at_8080), reports_ctl.consent_id(at_9090))
+
+    def test_revoking_on_topic_reports_clears_topic_summaries(self):
+        import reports_page
+        import smart_card
+        candidate = pi_helper(address="127.0.0.1:8080")
+        key = reports_ctl.consent_id(candidate)
+        helper = {"command": "local-helper",
+                  "helper": smart_card.Helper("local-helper", "Pi", local=True, candidate=candidate)}
+        page = reports_page.ReportsPage()
+        page.reports_tab = "topics"
+        page.save_setting = mock.Mock()
+        page.load_report_helpers = mock.Mock()
+        page.fill_reports_topics = mock.Mock()
+        state = {reports_ctl.APPROVED: [key], reports_ctl.TOPICS_HELPER: key}
+        with mock.patch.object(reports_page.ai_core, "setting", side_effect=state.get), \
+                mock.patch.object(reports_page.GLib, "idle_add", side_effect=lambda f, *a: f(*a)):
+            page.approve_report_helper(helper, False)
+        page.save_setting.assert_called_once_with(ai_activity_log_helpers=[], ai_activity_topics_helper="")
+        # Re-approving only for Topic reports must NOT re-enable background Topic summaries.
+        state = {reports_ctl.APPROVED: [key], reports_ctl.TOPICS_HELPER: ""}
+        with mock.patch.object(reports_page.ai_core, "setting", side_effect=state.get):
+            self.assertTrue(reports_ctl.approved(candidate))
+            self.assertFalse(reports_ctl.topics_approved(candidate))
+            run = mock.Mock()
+            self.assertIsNone(reports_ctl.classify_entries([{"id": "a", "topic": None, "project": "p", "files": []}],
+                                                           candidate, run=run))
+        run.assert_not_called()
+
+    def test_set_summaries_saves_consent_and_refreshes(self):
+        import reports_page
+        candidate = pi_helper(address="127.0.0.1:8080")
+        key = reports_ctl.consent_id(candidate)
+        page = reports_page.ReportsPage()
+        page.page_name = lambda: "reports"
+        page.reports_tab = "log"
+        page.save_setting = mock.Mock()
+        page.refresh_reports_log = mock.Mock()
+        with mock.patch.object(reports_page.ai_core, "setting", return_value=[]), \
+                mock.patch.object(reports_page.GLib, "idle_add", side_effect=lambda f, *a: f(*a)):
+            page.set_summaries(candidate, True)
+        page.save_setting.assert_called_once_with(ai_activity_topics_helper=key, ai_activity_log_helpers=[key])
+        page.refresh_reports_log.assert_called_once()
 
     def test_an_unapproved_local_helper_gets_nothing(self):
         import ai_core

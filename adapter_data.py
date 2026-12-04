@@ -478,7 +478,10 @@ def _access(facts: dict):
         from agent_status import Access
         from signin import KeyStep, Login
         key = facts.get("key")
-        return Access(_(facts["how"]), facts.get("login", ""), tuple(facts.get("files", ())),
+        how = facts["how"]
+        if how == "Nothing: it runs models on this computer":
+            how = "Nothing: it uses LM Studio's model server"
+        return Access(_(how), facts.get("login", ""), tuple(facts.get("files", ())),
                       tuple(facts.get("env", ())), local_ok=facts.get("local_ok", False),
                       per_token=facts.get("per_token", False),
                       extra_file=facts.get("extra_file", ""), extra_key=facts.get("extra_key", ""),

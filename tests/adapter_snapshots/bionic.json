@@ -66,7 +66,7 @@
  "extra_dir_option": "",
  "asks_setting": "",
  "access": {
-  "how": "Nothing: it runs models on this computer",
+  "how": "Nothing: it uses LM Studio's model server",
   "login": "",
   "files": [],
   "env": [],

@@ -178,8 +178,8 @@ class SetupPage:
         hero.append(title)
         text = _("Pick the AI agents and local LLMs you use. The ones found on this PC are already ticked: "
                  "one click on Switch on puts them on your map.") if found else \
-            _("No AI agent was found on this PC yet. The guide gets one working step by step, online or on this "
-              "PC; or pick add-ons below if you know what you want.")
+            _("No AI agent was found on this PC yet. The guide gets one working step by step, online or with a "
+              "local LLM program; or pick add-ons below if you know what you want.")
         line = Gtk.Label(label=text, wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=60)
         line.add_css_class("am-hint")
         hero.append(line)

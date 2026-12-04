@@ -974,9 +974,10 @@ the backup and Undo), and the agent is told the same context. A context you set 
   action rules; never keys, settings values, environment variables or headers) go to the
   agent you choose, run in its no-tools mode (Claude Code and Codex: their `[rewrite]` mode as for
   Skill updates, in a private working folder), or to the local helper (an agent with a model of
-  your local LLM). Every AI send entry point (Ask AI, Provider Configuration, Smart Check, Performance
-  tips, Add MCP server, Add models, Skill updates, First agent test, Setup help, Agent look-up, and
-  Reports) always names the destination it sends to (including the model server's `host:port` when known)
+  your local LLM). Every AI send entry point (Ask AI, Provider Configuration, Projects › AI Setup,
+  Smart Check, Settings › Daily AI checks, Performance tips, Add MCP server, Add models, Skill
+  updates, First agent test, Setup help, Agent look-up, and Reports) always names the destination it
+  sends to (including the model server's `host:port` when known)
   and warns that any helper, the local helper included, may pass the question on to other services (for
   example a cloud model), which AI Agents Map cannot check; nothing promises that it stays on this PC. The request is put in as data inside `<request>` tags. Its answer is one
   JSON object that is checked against the facts: only proposals for things that exist and are

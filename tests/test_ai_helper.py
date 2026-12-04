@@ -180,5 +180,33 @@ class SharedLibraryTest(unittest.TestCase):
         self.assertIn("Pi · llama.cpp at 127.0.0.1:8080 · gemma", warning)
         self.assertIn("cannot check this", warning)
 
+    def test_bionic_access_text_has_no_locality_promise(self):
+        import adapter_data
+        import agent_status
+        how = agent_status.access_table()["bionic"].how
+        self.assertNotIn("on this computer", how.lower())
+        # Even the legacy signed add-on string is normalized at runtime.
+        normalized = adapter_data._access({"how": "Nothing: it runs models on this computer"})()
+        self.assertNotIn("on this computer", normalized.how.lower())
+
+    def test_projects_setup_destination_names_inherited_runtime_address(self):
+        import types
+        import projects_controller
+        ctrl = projects_controller.ProjectsController(lambda *a: {}, lambda *a: None, lambda *a: None)
+        ctrl.profiles = [{"id": "pi", "name": "Pi", "setup_argv": ["pi", "-p"]},
+                         {"id": "claude", "name": "Claude Code", "setup_argv": ["claude", "-p"]}]
+        ctrl.runtimes = [{"key": "llamacpp", "name": "llama.cpp",
+                          "bindings": {"pi": {"provider": "llama-local", "models": ["gemma"]}}}]
+        ctrl.setup_agent = "pi"
+        host_rt = types.SimpleNamespace(key="llamacpp", name="llama.cpp", address="127.0.0.1:8080")
+        project = {"team": [{"agent": "pi", "role": "lead", "runtime": "llamacpp",
+                             "provider": "llama-local", "model": "gemma"}]}
+        self.assertEqual(ctrl.setup_destination(project, [host_rt]), "Pi · llama.cpp at 127.0.0.1:8080 · gemma")
+        # Also resolves runtime address when only provider is set on the team member.
+        project_provider = {"team": [{"agent": "pi", "role": "lead", "provider": "llama-local", "model": "gemma"}]}
+        self.assertEqual(ctrl.setup_destination(project_provider, [host_rt]), "Pi · llama.cpp at 127.0.0.1:8080 · gemma")
+        ctrl.setup_agent = "claude"
+        self.assertEqual(ctrl.setup_destination(project, [host_rt]), "Claude Code")
+
 if __name__ == "__main__":
     unittest.main()
