@@ -736,7 +736,11 @@ MAX_LOCAL_REPLY = 2 * MAX_ANSWER     # one HTTP reply of a local server, headers
 CONNECT_TIMEOUT = 0.5                # loopback connect
 PROBE_TIMEOUT = 1.5                  # one probe of a local server (its model list), all of it
 START_WAIT = 60.0                    # how long a local server ask() started may take to listen
-LOCAL_HOSTS = ("127.0.0.1", "::1")
+# The one address every local model server is reached at: discovery, the destination shown, every
+# request and the consent given for a helper all mean this endpoint (no IPv6 fallback: a separate
+# listener on [::1] with the same port would be a different recipient than the one shown).
+LOCAL_HOST = "127.0.0.1"
+LOCAL_HOSTS = (LOCAL_HOST,)          # the old name: one address since the endpoint fix
 # The local servers ask() talks to itself, by id prefix ("llama:<model>" …): their only ports.
 LOCAL_PORTS = {"llama": 8080, "ollama": 11434, "lmstudio": 1234}
 LOCAL_NAMES = {"llama": "llama-server", "ollama": "Ollama", "lmstudio": "LM Studio"}
@@ -1089,25 +1093,21 @@ def _unchunk(body: bytes, max_chunks: int = 4096) -> bytes | None:
 
 
 def _connect(port: int, timeout: float) -> socket.socket:
-    error = None
-    for host in LOCAL_HOSTS:
-        sock = None
-        try:
-            sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(timeout)
-            sock.connect((host, port))
-            return sock
-        except OSError as e:
-            if sock is not None:
-                sock.close()
-            error = e
-    raise AskError(f"the model server on port {port} does not answer") from error
+    """A connection to LOCAL_HOST:port, the endpoint destination() names; nothing else is tried."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout)
+        sock.connect((LOCAL_HOST, port))
+        return sock
+    except OSError as e:
+        sock.close()
+        raise AskError(f"the model server at {LOCAL_HOST}:{port} does not answer") from e
 
 
 def local_http(method: str, port: int, path: str, body=None, *, timeout: float = PROBE_TIMEOUT, cancel=None,
                max_bytes: int = MAX_LOCAL_REPLY) -> tuple[int, object]:
     """(HTTP status, JSON reply or None) of one request to a local model server: only to 127.0.0.1
-    or ::1, only on the ports in LOCAL_PORTS, only when port_is_trusted(); no proxy (a plain socket),
+    (LOCAL_HOST, the address destination() names), only on the ports in LOCAL_PORTS, only when port_is_trusted(); no proxy (a plain socket),
     bounded in time and size; cancel (an Event or callable) closes the request."""
     if port not in LOCAL_PORTS.values() or not path.startswith("/"):
         raise AskError("not a model server port")
@@ -1344,7 +1344,7 @@ def destination(helper, *, address: bool = True, at: str = "{name} at {address}"
     kind = _local_id(hid)[0] if isinstance(hid, str) else None
     if not address or not kind:
         return name
-    return at.format(name=name, address=f"127.0.0.1:{LOCAL_PORTS[kind]}")
+    return at.format(name=name, address=f"{LOCAL_HOST}:{LOCAL_PORTS[kind]}")
 
 
 def forwarding_warning(helper, app: str = "this plugin", *, text: str = FORWARDING_WARNING) -> str:
