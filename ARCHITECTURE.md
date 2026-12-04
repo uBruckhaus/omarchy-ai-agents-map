@@ -85,6 +85,7 @@ For a complete audit, these are all the `subprocess` / `exec` calls outside `tes
 | --- | --- |
 | `ai_core.py` `read_bounded_output` | almost every short-lived child (see the table above) |
 | `plugin_ai.py` `run_bounded` | AI look-ups, capped, own session |
+| `plugin_ai.py` API 2 (`ask` → `_run_helper`; `ask` → `_prepare_local` → `_start_server`: `systemctl --user start`; `helpers`, `ask`, `release_local` → `local_http`: loopback sockets) | vendored with the shared library (one copy for all plugins), **never called by this plugin**: no module, entry point or IPC uses an API 2 name (`tests/test_ai_helper.py` `test_the_plugin_calls_only_api_1`) |
 | `install_ctl.py` `download` | `curl … -- <url>` writing into an already opened `.part` file descriptor |
 | `mcp_tools.py` `_Stdio` | an MCP server's own command when the user clicks **Test** or asks for its tools; own process group, stopped afterwards |
 | `desktop_omarchy.py` `open_terminal`, `run_in_terminal`, `run_steps_in_terminal`, focus helpers | the terminal launcher (argv; the command line inside it is shlex-quoted), `hyprctl dispatch`, `omarchy-agent-usage-update <agent>` |

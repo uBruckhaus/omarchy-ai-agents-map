@@ -81,5 +81,57 @@ class AiHelperTest(unittest.TestCase):
             self.assertIn(str(path), ai_helper.task_instruction("secret task"))
 
 
+class SharedLibraryTest(unittest.TestCase):
+    """plugin_ai is vendored whole (API 2); the plugin reads the shared log and calls API 1 only."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def test_an_api_2_log_reads_as_before(self):
+        import datetime as dt
+        import smart_check
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "runs.json"
+            now = dt.datetime(2026, 12, 4, 12, 0)
+            log.write_text(json.dumps({"api": 2, "runs": [
+                {"when": "2026-12-04T10:00:00", "plugin": "chords", "task": "song-lookup", "agent": "pi",
+                 "kind": "ask", "ok": True, "input": 100, "cached": 0, "output": 20, "cost": 0.5},
+                {"when": "2026-12-04T09:00:00+00:00", "plugin": "ai-agents-map", "task": "smart-check",
+                 "agent": "claude", "kind": "look-up", "ok": True, "input": 10, "cached": 5, "output": 5,
+                 "cost": float("nan")},
+                "not a run"]}))
+            os.chmod(log, 0o600)
+            found = plugin_ai.runs(log)
+            self.assertEqual(len(found), 2)
+            totals = plugin_ai.totals(found, now=now)
+            self.assertEqual((totals.runs, totals.tokens, totals.cost), (2, 140, 0.5))   # NaN cost dropped
+            self.assertEqual(dict(plugin_ai.per_day(found, days=1, now=now))[now.date()], 140)
+            self.assertEqual({(c.plugin, c.task) for c in smart_check.categories(found, now=now)},
+                             {("chords", "song-lookup"), ("ai-agents-map", "smart-check")})
+
+    def test_the_plugin_calls_only_api_1(self):
+        import ast
+        source = (self.ROOT / "plugin_ai.py").read_text(encoding="utf-8")
+        split = next(i for i, line in enumerate(source.splitlines(), 1) if line.startswith("# === API 2"))
+        api_2 = set()
+        for node in ast.parse(source).body:
+            if node.lineno > split:
+                if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                    api_2.add(node.name)
+                elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    api_2 |= {t.id for t in targets if isinstance(t, ast.Name)}
+        self.assertIn("ask", api_2)
+        for path in sorted(self.ROOT.glob("**/*.py")):
+            if path.name == "plugin_ai.py" or "__pycache__" in path.parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                    and isinstance(n.value, ast.Name) and n.value.id == "plugin_ai"}
+            used |= {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "plugin_ai"
+                     for a in n.names}
+            with self.subTest(module=str(path.relative_to(self.ROOT))):
+                self.assertEqual(sorted(used & api_2), [])
+
+
 if __name__ == "__main__":
     unittest.main()

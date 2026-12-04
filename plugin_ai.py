@@ -1,22 +1,41 @@
 # Vendored from ~/Projects/omarchy-plugin-ai (vendor.py): do not edit here.
-"""plugin_ai: let an installed online agent (Claude Code, Codex) do small jobs for a plugin, and keep
-one log of those jobs and their tokens for all of Uwe Bruckhaus's plugins.
+"""plugin_ai: let an installed AI agent (Claude Code, Codex, pi, Hermes, Copilot …) or a local LLM
+(llama-server, Ollama, LM Studio) do small jobs for a plugin, and keep one log of those jobs and
+their tokens for all of Uwe Bruckhaus's plugins.
 
 Shared, vendored copy: the source is ~/Projects/omarchy-plugin-ai/plugin_ai.py; `vendor.py <plugin
 folder>` copies it into a plugin. Python standard library only, no GTK: a plugin's helper script,
-its QML backend or its GTK popup can all use it. API version in API; bump it when the API changes.
+its QML backend or its GTK popup can all use it. API version in API; bump it when the API changes
+(new functions only: what API 1 offered stays as it was).
 
 What a plugin can do with it:
-- available() / choose(preferred): the installed agents that can do look-ups;
-- look_up(agent, prompt, schema, plugin=, task=): one web look-up (the web and nothing else: no
-  shell, no files), the answer as text, with its tokens recorded;
-- task_argv(agent, prompt): the agent started with a first prompt, for a terminal the user watches
-  (it asks before each step itself); record_task() notes that it was started;
+- API 1, online agents with web look-ups (Claude Code, Codex):
+  - available() / choose(preferred): the installed agents that can do look-ups;
+  - look_up(agent, prompt, schema, plugin=, task=): one web look-up (the web and nothing else: no
+    shell, no files), the answer as text, with its tokens recorded;
+  - task_argv(agent, prompt): the agent started with a first prompt, for a terminal the user watches
+    (it asks before each step itself); record_task() notes that it was started;
+- API 2, Ask AI with every helper on this PC (the Maprisma helper catalog and local models):
+  - helpers(): every installed agent (claude, codex, agy, cursor-agent, copilot, grok, hermes, omp,
+    openclaw, pi) and every model of a loopback server (llama-server :8080, Ollama :11434, LM Studio
+    :1234), each with ready/note, kind ("agent"/"local"/"ollama"), tokens ("plan"/"free") and local;
+  - is_local(helper_id): only llama-server and LM Studio models count as local. Ollama does not (it
+    can forward a question to a cloud model under the same name), AI agents never do (pi and Hermes
+    included, whatever model they are set up with);
+  - choose_helper(preferred): the preferred helper when it is ready, else None (never another one);
+    helper_tier() / automatic_order() / automatic_helper(): one optional "local first" order
+    (llama-server and LM Studio, then Ollama, AI agents last) for plugins without their own;
+  - ask(helper_id, prompt, schema=, plugin=, task=, require_local=): one answer without tools
+    (web=True: web search for the agents that can), cancellable; a local server gets exactly one
+    request (no retry, no second weaker request) over loopback HTTP only, after checking that the
+    listening socket belongs to this user or a system service; Ollama is never started for an ask;
+    release_local() unloads the local models an ask loaded itself;
 - runs() / totals() / per_day(): what was done, its results and tokens (Smart Check in AI Agents
   Map shows all plugins' runs).
 
-Nothing an agent answers is ever run by this module: a plugin checks the answer (first_json(), its
-own rules) before it shows or uses it.
+Nothing an agent or a model answers is ever run by this module: a plugin checks the answer
+(first_json(), its own rules) before it shows or uses it. Agents start from an argv list (never a
+shell), with a minimal environment (no other provider's key, no agent-session variables).
 """
 
 from __future__ import annotations
@@ -24,16 +43,22 @@ from __future__ import annotations
 import datetime as dt
 import fcntl
 import json
+import math
 import os
+import re
+import selectors
 import shutil
+import signal
+import socket
 import stat
 import subprocess
 import tempfile
+import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-API = 1
+API = 2
 MAX_RUNS = 500
 MAX_ANSWER = 512 * 1024
 MAX_LOG = 2 * 1024 * 1024        # the run log (500 short runs are far below this)
@@ -111,6 +136,17 @@ def _int(value) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
+def _cost(value) -> float | None:
+    """A cost in USD as a finite float >= 0, else None (NaN, infinity, huge ints, bools, text)."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
 def parse_output(kind: str, text: str) -> tuple[str, Usage | None]:
     """(answer text, token use or None) from what the agent printed."""
     if kind == "claude-json":
@@ -118,7 +154,7 @@ def parse_output(kind: str, text: str) -> tuple[str, Usage | None]:
         for chunk in [text.strip()] + text.strip().splitlines()[::-1]:
             try:
                 value = json.loads(chunk)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(value, dict) and value.get("type") == "result":
                 data = value
@@ -132,13 +168,13 @@ def parse_output(kind: str, text: str) -> tuple[str, Usage | None]:
         return str(data.get("result") or ""), Usage(
             input=_int(used.get("input_tokens")) + _int(used.get("cache_creation_input_tokens")),
             cached=_int(used.get("cache_read_input_tokens")), output=_int(used.get("output_tokens")),
-            cost=float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None)
+            cost=_cost(cost))
     if kind == "codex-jsonl":
         answer, usage, seen = "", Usage(), False
         for line in text.splitlines():
             try:
                 event = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(event, dict):
                 continue
@@ -190,7 +226,10 @@ def run_bounded(argv: list[str], max_bytes: int = MAX_ANSWER, timeout: float = T
         return bytes(out), proc.returncode == 0
     finally:
         if proc.poll() is None:
-            proc.kill()
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)   # its own session: the whole group
+            except OSError:
+                proc.kill()
             proc.wait()
         proc.stdout.close()
 
@@ -234,15 +273,27 @@ def look_up(agent: str, prompt: str, schema: dict, *, plugin: str, task: str, fa
                             result_of=result_of)
 
 
+FIRST_JSON_TRIES = 256   # "{" positions first_json() tries at most (each try may read the whole text)
+
+
 def first_json(text: str, key: str) -> dict:
-    """The first JSON object in text that has `key` (agents wrap JSON in prose or code fences)."""
+    """The first JSON object in text that has `key` (agents wrap JSON in prose or code fences).
+
+    Bounded for hostile replies: at most FIRST_JSON_TRIES starting points, and JSON nested too deeply
+    for the decoder (RecursionError) ends the search; both raise ValueError like any other reply
+    without a usable answer."""
     decoder = json.JSONDecoder()
     start = text.find("{")
-    while start != -1:
+    tries = 0
+    while start != -1 and tries < FIRST_JSON_TRIES:
+        tries += 1
         try:
             value, _end = decoder.raw_decode(text, start)
             if isinstance(value, dict) and key in value:
                 return value
+        except RecursionError:
+            # every "{" inside is nested just as deeply: retrying each of them is quadratic
+            break
         except ValueError:
             pass
         start = text.find("{", start + 1)
@@ -280,7 +331,7 @@ def read_json(path, max_bytes: int = MAX_LOG):
             return None
         data = os.read(fd, max_bytes + 1)
         return None if len(data) > max_bytes else json.loads(data.decode("utf-8", "replace"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     finally:
         os.close(fd)
@@ -301,20 +352,32 @@ def record(plugin: str, task: str, agent: str, usage: Usage | None, ok: bool, re
     if result:
         entry["result"] = " ".join(str(result).split())[:160]
     if usage is not None:
-        entry.update(input=usage.input, cached=usage.cached, output=usage.output)
-        if usage.cost is not None:
-            entry["cost"] = round(usage.cost, 4)
+        entry.update(input=_int(usage.input), cached=_int(usage.cached), output=_int(usage.output))
+        cost = _cost(usage.cost)     # never NaN/inf in the shared log (it would poison every total)
+        if cost is not None:
+            entry["cost"] = round(cost, 4)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        lock = os.open(path.with_suffix(".lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        lock = os.open(path.with_suffix(".lock"),
+                       os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
         try:
+            info = os.fstat(lock)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                return                       # a FIFO, device or someone else's file: no log entry
             fcntl.flock(lock, fcntl.LOCK_EX)
             kept = (runs(path) + [entry])[-MAX_RUNS:]
             fd, tmp = tempfile.mkstemp(prefix=".runs-", dir=str(path.parent))
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                os.fchmod(handle.fileno(), 0o600)
-                json.dump({"api": API, "runs": kept}, handle, indent=1)
-            os.replace(tmp, path)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    os.fchmod(handle.fileno(), 0o600)
+                    json.dump({"api": API, "runs": kept}, handle, indent=1)
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
         finally:
             os.close(lock)
     except OSError:
@@ -366,8 +429,9 @@ def totals(all_runs: list[dict], days: int = 30, now: dt.datetime | None = None,
             continue
         result.tokens += tokens
         result.tokens_today += tokens if when.date() == now.date() else 0
-        if isinstance(run.get("cost"), (int, float)):
-            result.cost += float(run["cost"])
+        cost = _cost(run.get("cost"))
+        if cost is not None:
+            result.cost += cost
         for table, key in ((result.by_agent, run.get("agent")), (result.by_plugin, run.get("plugin")),
                            (result.by_task, (run.get("plugin"), run.get("task")))):
             table[key] = table.get(key, 0) + tokens
@@ -383,3 +447,1025 @@ def per_day(all_runs: list[dict], days: int = 14, now: dt.datetime | None = None
         if when is not None and tokens and when.date() in sums and all(run.get(k) == v for k, v in match.items()):
             sums[when.date()] += tokens
     return sorted(sums.items())
+
+
+# === API 2: Ask AI with any installed agent or a local LLM ======================================
+#
+# A port of Maprisma's helper catalog (maprisma_core_kit helpers_shipped.g.dart / helpers_catalog.dart)
+# and of Maprisma Chords' ask_ai.dart: one-shot asks without tools, sign-in recognised per helper,
+# direct local servers, the port owner check and the unloading of models an ask loaded itself.
+
+ARGV_PROMPT_MAX = 128 * 1024 - 1     # Linux MAX_ARG_STRLEN: the longest prompt one argument carries
+MAX_PROMPT = 1024 * 1024             # the longest prompt ask() sends at all (stdin or HTTP)
+MAX_LOCAL_REPLY = 2 * MAX_ANSWER     # one HTTP reply of a local server, headers included
+CONNECT_TIMEOUT = 0.5                # loopback connect
+PROBE_TIMEOUT = 1.5                  # one probe of a local server (its model list), all of it
+START_WAIT = 60.0                    # how long a local server ask() started may take to listen
+LOCAL_HOSTS = ("127.0.0.1", "::1")
+# The local servers ask() talks to itself, by id prefix ("llama:<model>" …): their only ports.
+LOCAL_PORTS = {"llama": 8080, "ollama": 11434, "lmstudio": 1234}
+LOCAL_NAMES = {"llama": "llama-server", "ollama": "Ollama", "lmstudio": "LM Studio"}
+LOCAL_TITLES = {"llama": "Local LLM", "ollama": "Ollama", "lmstudio": "LM Studio"}
+LOCAL_UNITS = {"llama": "llama-server.service", "ollama": "ollama.service"}    # systemd --user
+LOCAL_COMMANDS = {"llama": "llama-server", "ollama": "ollama", "lmstudio": "lms"}
+# The only servers whose models count as local (is_local()): every model they run runs on this PC.
+# Ollama is not one of them: /api/chat takes a bare model name with no local-only switch, and Ollama
+# forwards its cloud models ("…-cloud", or one made FROM one) to ollama.com, so no check before the
+# send can promise where the send goes.
+LOCAL_SERVER_KINDS = ("llama", "lmstudio")
+# Ollama's note in helpers() ({app}: helpers(app=…), else "this plugin"): never "nothing leaves this PC".
+OLLAMA_NOTE = "Ollama can forward a question to a cloud model, so {app} does not promise that it stays on this PC."
+PROC_NET = ("/proc/net/tcp", "/proc/net/tcp6")
+UNIT_DIRS = ("/etc/systemd/user", "/usr/lib/systemd/user")   # besides ~/.config/systemd/user
+SYSTEM_UID_MAX = 999
+MAX_LOCAL_MODELS = 40
+MAX_SOCKETS = 200000
+AGENT_FILE_MAX = 256 * 1024 * 1024   # prlimit --fsize for an agent (it has no tools, but still)
+
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,160}$")
+_NOT_CHAT = re.compile(r"tts|whisper|embed|rerank|tokenizer|mmproj|clip|vae|diffusion|flux|sdxl|"
+                       r"stable-?diffusion|speech|asr|vision-encoder", re.IGNORECASE)
+_REMOTE_TAG = re.compile(r"[:-]cloud$", re.IGNORECASE)   # Ollama's cloud models ("gpt-oss:120b-cloud")
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_THINK = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL)
+
+# Codex features switched off for an ask (shell, browser, apps … : it only reads the question).
+CODEX_OFF = ("shell_tool", "unified_exec", "shell_snapshot", "code_mode_host", "view_image", "image_generation",
+             "browser_use", "computer_use", "multi_agent", "sleep_tool", "goals", "tool_suggest", "apps",
+             "plugins", "hooks")
+
+# The variables every helper gets (besides HOME): nothing of the session it was started from.
+PASSED_ENV = ("PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LC_CTYPE", "TERM", "USER", "LOGNAME", "TZ",
+              "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "no_proxy",
+              "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+              "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "MISE_DATA_DIR")
+
+
+class AskError(RuntimeError):
+    """Why ask() gave no answer: a short text for the user."""
+
+
+@dataclass(frozen=True)
+class HelperFacts:
+    name: str
+    argv: tuple                  # the one-shot ask without tools; "{prompt}" where it goes unless stdin
+    stdin: bool = False          # the prompt goes to its stdin (no argv length limit)
+    output: str = "text"         # how the answer (and its tokens) come back (OUTPUTS)
+    files: tuple = ()            # sign-in files below HOME: one there = signed in
+    account: tuple = ()          # (variable, file): the sign-in file below the account folder it names
+    keys: tuple = ()             # its provider's API key variables: one set = signed in; no other key reaches it
+    passed: tuple = ()           # other variables it needs (its account folder, the session bus for a keyring)
+    login: str = ""              # how the user signs in
+    note: str = ""
+    web: tuple = ()              # ((argv part, replacement), …) for web search/fetch (web=True)
+    schema: tuple = ()           # argv for a JSON schema file "{schema}", put before a final "-"
+    signed_in: bool = False      # installed counts as signed in (its sign-in is not visible from here)
+    verified: bool = False       # its one-shot mode was tried with Ask AI
+
+
+_KEYRING = ("DBUS_SESSION_BUS_ADDRESS",)
+
+# The helpers with a one-shot ask, in the Maprisma catalog's order (gemini, opencode and goose have
+# none there: they are left out). Claude Code, Codex, Hermes and pi have their own strict argv.
+HELPERS = {
+    "claude": HelperFacts(
+        "Claude Code",
+        ("claude", "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
+         "--output-format", "json", "--settings", '{"disableAllHooks": true}'),
+        stdin=True, output="claude-json", files=(".claude/.credentials.json",),
+        account=(("CLAUDE_CONFIG_DIR", ".credentials.json"),), keys=("ANTHROPIC_API_KEY",),
+        passed=("CLAUDE_CONFIG_DIR", "OMARCHY_AGENT_CLAUDE_HOME"), login="claude auth login",
+        note="No tools: it only reads the question.",
+        web=((("--tools", ""), ("--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch")),),
+        verified=True),
+    "codex": HelperFacts(
+        "Codex",
+        ("codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
+         "--ignore-rules", "-c", 'web_search="disabled"', *[a for f in CODEX_OFF for a in ("--disable", f)],
+         "--json", "-"),
+        stdin=True, output="codex-jsonl", files=(".codex/auth.json",), account=(("CODEX_HOME", "auth.json"),),
+        keys=("OPENAI_API_KEY", "CODEX_API_KEY"), passed=("CODEX_HOME", "OMARCHY_AGENT_CODEX_HOME"),
+        login="codex login", note="Read-only sandbox without shell, web, MCP or your Codex settings.",
+        web=((("exec",), ("--search", "exec")), (("-c", 'web_search="disabled"'), ())),
+        schema=("--output-schema", "{schema}"), verified=True),
+    "agy": HelperFacts(
+        # agy's -p takes the next word as the prompt: options first (the catalog's order fails).
+        "Antigravity CLI", ("agy", "--output-format", "text", "--mode=plan", "--sandbox", "-p", "{prompt}"),
+        keys=("GEMINI_API_KEY", "GOOGLE_API_KEY"), passed=_KEYRING, login="agy", signed_in=True,
+        note="Plan mode in its sandbox."),
+    "cursor-agent": HelperFacts(
+        "Cursor CLI",
+        ("cursor-agent", "-p", "--mode", "ask", "--sandbox", "enabled", "--output-format", "text", "{prompt}"),
+        keys=("CURSOR_API_KEY",), passed=_KEYRING, login="cursor-agent login", signed_in=True,
+        note="Ask mode in its sandbox."),
+    "copilot": HelperFacts(
+        "GitHub Copilot",
+        ("copilot", "-p", "{prompt}", "-s", "--no-ask-user", "--deny-tool=shell", "--deny-tool=write",
+         "--deny-tool=url", "--deny-tool=memory"),
+        keys=("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"), passed=_KEYRING, login="copilot",
+        signed_in=True, note="Shell, file writes, web and memory denied."),
+    "grok": HelperFacts(
+        "Grok",
+        ("grok", "--no-auto-update", "-p", "{prompt}", "--output-format", "plain", "--permission-mode", "dontAsk",
+         "--sandbox", "read-only"),
+        keys=("XAI_API_KEY", "GROK_API_KEY"), passed=("GROK_HOME", "OMARCHY_AGENT_GROK_HOME"), login="grok",
+        signed_in=True, note="Read-only sandbox."),
+    "hermes": HelperFacts(
+        "Hermes", ("hermes", "chat", "--query-file", "-", "--oneshot", "-t", "todo", "--ignore-rules"),
+        stdin=True, files=(".hermes/auth.json",), keys=("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"),
+        login="hermes", note="In-memory task list only: no files, terminal, web or MCP.", verified=True),
+    "omp": HelperFacts(
+        "Oh My Pi", ("omp", "-p", "--no-tools", "--no-extensions", "{prompt}"),
+        keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"), login="omp",
+        signed_in=True, note="No tools or extensions."),
+    "openclaw": HelperFacts(
+        "OpenClaw", ("openclaw", "agent", "exec", "--config-override", '{"tools":{"deny":["*"]}}', "{prompt}"),
+        keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"), login="openclaw", signed_in=True,
+        note="Every tool denied."),
+    "pi": HelperFacts(
+        "pi", ("pi", "-p", "--no-session", "--no-tools", "--no-mcp", "--no-extensions", "--no-context-files",
+               "--no-approve"),
+        stdin=True, files=(".pi/agent/auth.json",), keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"),
+        login="pi", note="No tools, MCP servers, extensions or project files.", verified=True),
+}
+
+
+@dataclass(frozen=True)
+class Helper:
+    """One helper Ask AI can use on this PC (helpers())."""
+    id: str                  # "claude", "pi", "llama:<model>", "lmstudio:<model>", "ollama:<model>" …
+    name: str
+    kind: str                # "agent" | "local" (llama-server, LM Studio) | "ollama"
+    tokens: str              # "plan": tokens or plan limits somewhere; "free": a model on this PC (local only)
+    ready: bool              # can answer now (signed in, or a local model that is there)
+    note: str = ""           # what it may do, or why it is not ready
+    web: bool = False        # ask(web=True) gives it web search/fetch
+    login: str = ""          # how to sign in (agents)
+    verified: bool = True    # its one-shot mode was tried with Ask AI
+    local: bool = False      # is_local(id): a llama-server / LM Studio model (never an agent, never Ollama)
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class LocalModel:
+    provider: str            # the server kind ("llama", "ollama", "lmstudio")
+    model: str
+    host: str
+    port: int
+
+
+# --- finding helpers -----------------------------------------------------------------------------
+
+def _home_env(home, env) -> tuple[str, dict]:
+    env = dict(os.environ if env is None else env)
+    return str(home or env.get("HOME") or Path.home()), env
+
+
+def _is_program(path) -> bool:
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def _mise_shims(home: str, env: dict) -> str:
+    data = env.get("MISE_DATA_DIR") or ""
+    if data.startswith("/"):
+        return os.path.join(data, "shims")
+    xdg = env.get("XDG_DATA_HOME") or ""
+    return os.path.join(xdg if xdg.startswith("/") else os.path.join(home, ".local/share"), "mise", "shims")
+
+
+def find_command(command: str, *, home=None, env=None) -> str | None:
+    """The program for `command`: on PATH, in ~/.local/bin, in ~/.npm-global/bin, or the one mise's
+    shim stands for (`mise which`; only when the shim is there: nothing is ever installed)."""
+    home, env = _home_env(home, env)
+    if not re.match(r"^[A-Za-z0-9_+][A-Za-z0-9._+-]{0,63}$", command or ""):
+        return None
+    found = shutil.which(command, path=env.get("PATH") or os.defpath)
+    if found:
+        return found
+    for folder in (".local/bin", ".npm-global/bin"):
+        candidate = os.path.join(home, folder, command)
+        if _is_program(candidate):
+            return candidate
+    if command == "mise":
+        return None
+    if not os.path.lexists(os.path.join(_mise_shims(home, env), command)):
+        return None
+    mise = find_command("mise", home=home, env=env)
+    if mise is None:
+        return None
+    try:
+        out, ok = run_bounded([mise, "which", command], max_bytes=4096, timeout=5, env=_helper_env(None, env, home))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    line = out.decode("utf-8", "replace").strip().splitlines()[0] if ok and out.strip() else ""
+    return line if line.startswith("/") and _is_program(line) else None
+
+
+def _read_own(path, max_bytes: int = 1024 * 1024) -> bytes | None:
+    """A regular file of this account's own (never through a link), at most max_bytes."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > max_bytes:
+            return None
+        data = os.read(fd, max_bytes + 1)
+        return None if len(data) > max_bytes else data
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def pi_model(home=None) -> str | None:
+    """pi's default model name (for the helper's label only) from ~/.pi/agent/settings.json.
+    pi is an agent: whatever endpoint it uses, it never counts as local (is_local())."""
+    data = _read_own(os.path.join(str(home or Path.home()), ".pi/agent/settings.json"))
+    try:
+        raw = json.loads(data.decode("utf-8", "replace")) if data is not None else None
+    except (ValueError, RecursionError):
+        raw = None
+    model = raw.get("defaultModel") if isinstance(raw, dict) else None
+    return model if isinstance(model, str) and _NAME.match(model) else None
+
+
+def hermes_model(home=None) -> str | None:
+    """Hermes' default model name (model.default, for the helper's label only) from
+    ~/.hermes/config.yaml. Hermes is an agent: it never counts as local (is_local())."""
+    data = _read_own(os.path.join(str(home or Path.home()), ".hermes/config.yaml"))
+    if data is None:
+        return None
+    model = None
+    path = []
+    for raw in data.decode("utf-8", "replace").split("\n"):
+        line = raw.replace("\t", "        ")
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = re.match(r"""^(\s*)["']?([A-Za-z0-9_.-]+)["']?:\s*(.*?)\s*$""", line)
+        if not match:
+            continue
+        indent, key, value = len(match[1]), match[2], match[3]
+        if value and value[0] in "\"'":
+            close = value.find(value[0], 1)
+            value = value[1:close] if close > 0 else value[1:]
+        elif " #" in value:
+            value = value[:value.index(" #")].rstrip()
+        while path and path[-1][0] >= indent:
+            path.pop()
+        parents = [k for _, k in path]
+        if parents == ["model"] and key == "default":
+            model = value
+        path.append((indent, key))
+    return model if model and _NAME.match(model) else None
+
+
+def _signed_in(facts: HelperFacts, home: str, env: dict) -> bool:
+    if facts.signed_in or any(env.get(k) for k in facts.keys):
+        return True
+    places = [os.path.join(home, f) for f in facts.files]
+    places += [os.path.join(env[var], name) for var, name in facts.account if (env.get(var) or "").startswith("/")]
+    return any(os.path.lexists(p) for p in places)
+
+
+# --- who listens on a local port -----------------------------------------------------------------
+
+def listeners(port: int, files=None) -> list[int] | None:
+    """The owners (uids) of the TCP sockets listening on `port` (IPv4 and IPv6, any address), from
+    /proc/net/tcp(6) (the kernel's socket owner, as netlink sock_diag reports it). None: unreadable."""
+    found = []
+    for n, name in enumerate(PROC_NET if files is None else files):
+        try:
+            with open(name, encoding="ascii", errors="replace") as handle:
+                next(handle, None)
+                for count, line in enumerate(handle):
+                    if count > MAX_SOCKETS:
+                        return None
+                    parts = line.split()
+                    if len(parts) < 8 or parts[3] != "0A":      # 0A: LISTEN
+                        continue
+                    if int(parts[1].rsplit(":", 1)[1], 16) == port:
+                        found.append(int(parts[7]))
+        except FileNotFoundError:
+            if n == 0:
+                return None          # no /proc/net/tcp: cannot tell (tcp6 is missing without IPv6)
+        except (OSError, ValueError, IndexError):
+            return None
+    return found
+
+
+def port_is_trusted(port: int, *, files=None, uid: int | None = None) -> bool | None:
+    """True: every socket listening on `port` belongs to this user or a system service (uid ≤ 999);
+    None: nothing listens there; False: someone else's, or it cannot be told."""
+    found = listeners(port, files)
+    if found is None:
+        return False
+    if not found:
+        return None
+    mine = os.getuid() if uid is None else uid
+    return all(owner == mine or owner <= SYSTEM_UID_MAX for owner in found)
+
+
+# --- loopback HTTP to a local model server -------------------------------------------------------
+
+def _stopper(cancel):
+    if cancel is None:
+        return lambda: False
+    if hasattr(cancel, "is_set"):
+        return cancel.is_set
+    if callable(cancel):
+        return lambda: bool(cancel())
+    raise TypeError("cancel: a threading.Event or a callable")
+
+
+def _unchunk(body: bytes, max_chunks: int = 4096) -> bytes | None:
+    out, pos = bytearray(), 0
+    for _ in range(max_chunks):
+        end = body.find(b"\r\n", pos)
+        if end < 0:
+            return None
+        try:
+            size = int(body[pos:end].split(b";")[0].strip(), 16)
+        except ValueError:
+            return None
+        if size == 0:
+            return bytes(out)
+        start = end + 2
+        if size < 0 or len(body) < start + size + 2:
+            return None
+        out += body[start:start + size]
+        pos = start + size + 2
+    return None
+
+
+def _connect(port: int, timeout: float) -> socket.socket:
+    error = None
+    for host in LOCAL_HOSTS:
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(timeout)
+            sock.connect((host, port))
+            return sock
+        except OSError as e:
+            if sock is not None:
+                sock.close()
+            error = e
+    raise AskError(f"the local model server on port {port} does not answer") from error
+
+
+def local_http(method: str, port: int, path: str, body=None, *, timeout: float = PROBE_TIMEOUT, cancel=None,
+               max_bytes: int = MAX_LOCAL_REPLY) -> tuple[int, object]:
+    """(HTTP status, JSON reply or None) of one request to a local model server: only to 127.0.0.1
+    or ::1, only on the ports in LOCAL_PORTS, only when port_is_trusted(); no proxy (a plain socket),
+    bounded in time and size; cancel (an Event or callable) closes the request."""
+    if port not in LOCAL_PORTS.values() or not path.startswith("/"):
+        raise AskError("not a local model server")
+    if port_is_trusted(port) is not True:
+        raise AskError(f"port {port} is not your model server")
+    stopped = _stopper(cancel)
+    data = json.dumps(body).encode() if body is not None else b""
+    head = (f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\n"
+            f"User-Agent: plugin-ai\r\nConnection: close\r\n"
+            + (f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n" if body is not None else "")
+            + "\r\n").encode()
+    deadline = time.monotonic() + timeout
+    sock = _connect(port, min(CONNECT_TIMEOUT, timeout))
+    reply = bytearray()
+    try:
+        sock.settimeout(max(0.1, min(5.0, timeout)))
+        sock.sendall(head + data)
+        sock.settimeout(0.2)
+        while True:
+            if stopped():
+                raise AskError("cancelled")
+            if time.monotonic() > deadline:
+                raise AskError("no answer in time")
+            try:
+                chunk = sock.recv(65536)
+            except socket.timeout:
+                continue
+            if not chunk:
+                break
+            reply += chunk
+            if len(reply) > max_bytes:
+                raise AskError("the answer is too long")
+    except OSError as error:
+        raise AskError(f"the local model server on port {port} failed: {error.strerror or error}") from error
+    finally:
+        sock.close()
+    split = reply.find(b"\r\n\r\n")
+    if split < 0:
+        raise AskError("no valid reply from the local model server")
+    lines = reply[:split].decode("latin-1").split("\r\n")
+    status = lines[0].split(" ")
+    # ASCII digits only ("²".isdigit() is True, int("²") fails); a bad reply is an AskError, never more
+    if len(status) < 2 or not status[0].startswith("HTTP/1.") or not re.fullmatch(r"[0-9]{3}", status[1]):
+        raise AskError("no valid reply from the local model server")
+    headers = {k.strip().lower(): v.strip() for k, _, v in (h.partition(":") for h in lines[1:])}
+    payload = bytes(reply[split + 4:])
+    if "chunked" in headers.get("transfer-encoding", "").lower():
+        payload = _unchunk(payload)
+        if payload is None:
+            raise AskError("no valid reply from the local model server")
+    elif re.fullmatch(r"[0-9]{1,12}", headers.get("content-length", "")):
+        payload = payload[:int(headers["content-length"])]
+    try:
+        value = json.loads(payload.decode("utf-8", "replace")) if payload.strip() else None
+    except (ValueError, RecursionError):
+        value = None
+    return int(status[1]), value
+
+
+def _ok(code: int) -> bool:
+    """A 2xx status (local_http() takes any 3-digit one; 1xx and 3xx are no answer)."""
+    return 200 <= code < 300
+
+
+def _server_models(kind: str, port: int, cancel=None) -> list[str]:
+    """The chat models a running local server offers (its model list). Ollama's cloud models
+    (remote_host/remote_model, a "cloud" tag) are left out: a best-effort filter only, never the
+    reason Ollama would count as local (it does not, is_local())."""
+    code, data = local_http("GET", port, "/api/tags" if kind == "ollama" else "/v1/models", cancel=cancel)
+    if not _ok(code) or not isinstance(data, dict):
+        return []
+    items = data.get("models") if kind == "ollama" else data.get("data")
+    out = []
+    for item in items if isinstance(items, list) else ():
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("model") or "") if kind == "ollama" else str(item.get("id") or "")
+        name = name.strip()
+        if kind == "ollama" and (item.get("remote_host") or item.get("remote_model") or _REMOTE_TAG.search(name)):
+            continue
+        if _NAME.match(name) and not _NOT_CHAT.search(name) and name not in out:
+            out.append(name)
+    return out[:MAX_LOCAL_MODELS]
+
+
+def _kind_of_port(port: int) -> str | None:
+    return next((k for k, p in LOCAL_PORTS.items() if p == port), None)
+
+
+def _local_installed(kind: str, home: str, env: dict) -> bool:
+    if find_command(LOCAL_COMMANDS[kind], home=home, env=env) or (
+            kind == "lmstudio" and _is_program(os.path.join(home, ".lmstudio/bin/lms"))):
+        return True
+    unit = LOCAL_UNITS.get(kind)
+    return bool(unit) and _unit_file(unit, home, env)
+
+
+def _unit_file(unit: str, home: str, env: dict) -> bool:
+    config = env.get("XDG_CONFIG_HOME") or ""
+    folders = [os.path.join(config if config.startswith("/") else os.path.join(home, ".config"), "systemd/user"),
+               *UNIT_DIRS]
+    return any(os.path.exists(os.path.join(f, unit)) for f in folders)
+
+
+# --- every helper on this PC ---------------------------------------------------------------------
+
+def helpers(*, home=None, env=None, probe_local=True, app: str = "") -> list[Helper]:
+    """Every installed helper in a stable order: the agents in the catalog's order, then the models
+    of the loopback servers (llama-server, Ollama, LM Studio). probe_local: also ask the local
+    servers on loopback which models they have (short timeouts; nothing else is contacted).
+    A server that is installed but not running is listed as "<kind>:" with ready=False.
+    Only llama-server and LM Studio models are kind "local", tokens "free", local=True. Ollama's are
+    kind "ollama", tokens "plan", local=False, with OLLAMA_NOTE (app: the plugin's name in it).
+    pi and Hermes are agents like any other (their default model only names them)."""
+    home, env = _home_env(home, env)
+    found = {c: find_command(c, home=home, env=env) for c in {f.argv[0] for f in HELPERS.values()}}
+    labels = {"pi": pi_model(home) if found.get("pi") else None,
+              "hermes": hermes_model(home) if found.get("hermes") else None}
+
+    out = []
+    for hid, facts in HELPERS.items():
+        if not found.get(facts.argv[0]):
+            continue
+        name = f"{facts.name} · {labels[hid]}" if labels.get(hid) else facts.name
+        signed = _signed_in(facts, home, env)
+        ready, note = signed, facts.note
+        if not signed:
+            note = f"Not signed in: run `{facts.login}` in a terminal." if facts.login else "Not signed in."
+        if not facts.verified and ready:
+            note = f"{note} Not tried with Ask AI yet."
+        out.append(Helper(hid, name, "agent", "plan", ready, note.strip(), bool(facts.web), facts.login,
+                          facts.verified))
+    if probe_local:
+        seen = set()
+        for kind, port in LOCAL_PORTS.items():
+            trusted, name = port_is_trusted(port), LOCAL_NAMES[kind]
+            local = kind in LOCAL_SERVER_KINDS
+            entry_kind, tokens = ("local", "free") if local else ("ollama", "plan")
+            if trusted is True:
+                try:
+                    models = _server_models(kind, port)
+                except (AskError, ValueError, RecursionError):
+                    models = []
+                where = f"127.0.0.1:{port}"
+                for model in models:
+                    if (port, model) in seen:
+                        continue
+                    seen.add((port, model))
+                    note = (f"Local model ({name}, {where}): no tokens, nothing leaves this PC." if local
+                            else OLLAMA_NOTE.format(app=app or "this plugin"))
+                    out.append(Helper(f"{kind}:{model}", f"{LOCAL_TITLES[kind]} · {model}", entry_kind, tokens, True,
+                                      note, local=local))
+                if not models:
+                    out.append(Helper(f"{kind}:", name, entry_kind, tokens, False,
+                                      f"{name} is running without a chat model.", local=local))
+            elif trusted is False:
+                out.append(Helper(f"{kind}:", name, entry_kind, tokens, False,
+                                  f"Port {port} belongs to another user's program: not used.", local=local))
+            elif _local_installed(kind, home, env):
+                out.append(Helper(f"{kind}:", name, entry_kind, tokens, False, f"{name} is installed but not running.",
+                                  local=local))
+    return out
+
+
+def _helper_field(item, name: str, default=None):
+    return item.get(name, default) if isinstance(item, dict) else getattr(item, name, default)
+
+
+def helper_ready(item) -> bool:
+    """Whether a Helper (or a helpers() dict: "ready", else "signed_in") can answer now."""
+    if isinstance(item, dict):
+        return item.get("ready", item.get("signed_in")) is True
+    return getattr(item, "ready", False) is True
+
+
+def choose_helper(preferred: str = "", *, home=None, env=None, probe_local=True, found=None) -> str | None:
+    """The preferred helper when it is ready, None when it is not (never another helper instead);
+    with no preference the first ready agent, else the first ready local model, in helpers()' order
+    (found: a helpers() list already made). A plugin that wants local models first uses
+    automatic_helper() instead; one with its own order keeps it."""
+    found = helpers(home=home, env=env, probe_local=probe_local) if found is None else found
+    ready = [h for h in found if helper_ready(h)]
+    preferred = (preferred or "").strip()
+    if preferred:
+        return preferred if any(_helper_field(h, "id") == preferred for h in ready) else None
+    agent = next((_helper_field(h, "id") for h in ready if helper_tier(_helper_field(h, "id")) == 2), None)
+    return agent or (_helper_field(ready[0], "id") if ready else None)
+
+
+def _local_id(helper_id: str) -> tuple[str | None, str]:
+    kind, sep, model = helper_id.partition(":")
+    return (kind, model) if sep and kind in LOCAL_PORTS else (None, "")
+
+
+def is_local(helper_id: str, *, home=None) -> bool:
+    """Whether the helper is a llama-server or LM Studio model that ask() itself talks to over
+    loopback HTTP: the only helpers whose question stays on this PC. Ollama is not (it can forward
+    a question to a cloud model, and its chat request names the model only); agents (pi, Hermes …)
+    never are, whatever model they are set up with. home: unused (API 2 signature)."""
+    return isinstance(helper_id, str) and _local_id(helper_id)[0] in LOCAL_SERVER_KINDS
+
+
+def helper_tier(helper_id) -> int:
+    """The tier of the optional "local first" order, by the id alone: 0 llama-server / LM Studio,
+    1 Ollama, 2 an AI agent (anything else)."""
+    kind = _local_id(helper_id)[0] if isinstance(helper_id, str) else None
+    return 0 if kind in LOCAL_SERVER_KINDS else 1 if kind == "ollama" else 2
+
+
+def automatic_order(items) -> list:
+    """Helpers (Helper objects or dicts with a str "id") in the "local first" order: llama-server and
+    LM Studio, then Ollama, AI agents last; stable within a tier. Nothing in this module uses it on
+    its own: helpers() and choose_helper() keep their order, a plugin opts in."""
+    return sorted((h for h in items or () if isinstance(_helper_field(h, "id"), str)),
+                  key=lambda h: helper_tier(_helper_field(h, "id")))
+
+
+def automatic_helper(items):
+    """The first ready helper in automatic_order(items), None when none is ready (no other fallback)."""
+    return next((h for h in automatic_order(items) if helper_ready(h)), None)
+
+
+# --- local models an ask loaded itself -----------------------------------------------------------
+
+_OWNED: dict = {}            # "port|model" -> (kind, port, model): loaded by an ask, not before it
+_OWNED_LOCK = threading.Lock()
+
+
+def _loaded(kind: str, port: int, model: str) -> bool | None:
+    """Whether the server has `model` in memory (llama-server's router, Ollama); None: cannot tell."""
+    try:
+        if kind == "llama":
+            code, data = local_http("GET", port, "/models")
+            entries = data.get("data") if isinstance(data, dict) and _ok(code) else None
+            if not isinstance(entries, list) or not any(isinstance(e, dict) and "status" in e for e in entries):
+                return None
+            entry = next((e for e in entries if isinstance(e, dict) and e.get("id") == model), None)
+            status = entry.get("status") if entry else None
+            value = status.get("value") if isinstance(status, dict) else status
+            return value in ("loaded", "loading", "sleeping") if isinstance(value, str) else None
+        if kind == "ollama":
+            code, data = local_http("GET", port, "/api/ps")
+            if not _ok(code) or not isinstance(data, dict) or not isinstance(data.get("models"), list):
+                return None
+            names = {str(e.get("name") or e.get("model") or "") for e in data["models"] if isinstance(e, dict)}
+            return model in names or f"{model}:latest" in names
+    except AskError:
+        return None
+    return None
+
+
+def _service_env(env: dict) -> dict:
+    return {k: env[k] for k in ("PATH", "HOME", "LANG", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if env.get(k)}
+
+
+def _start_server(kind: str, port: int, env: dict, stopped) -> None:
+    unit = LOCAL_UNITS.get(kind)
+    systemctl = shutil.which("systemctl", path=env.get("PATH") or os.defpath)
+    home = env.get("HOME") or str(Path.home())
+    # only a user unit that exists (as documented); nothing else is ever started
+    if not unit or not systemctl or not _unit_file(unit, home, env):
+        raise AskError(f"{LOCAL_NAMES.get(kind, 'the local model server')} is not running")
+    try:
+        _out, ok = run_bounded([systemctl, "--user", "start", "--no-block", unit], max_bytes=4096, timeout=10,
+                               env=_service_env(env))
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if not ok:
+        raise AskError(f"could not start {unit}")
+    end = time.monotonic() + START_WAIT
+    while time.monotonic() < end:
+        if stopped():
+            raise AskError("cancelled")
+        trusted = port_is_trusted(port)
+        if trusted:
+            return
+        if trusted is False:
+            raise AskError(f"port {port} is not your model server")
+        time.sleep(0.25)
+    raise AskError(f"{unit} did not answer")
+
+
+def _prepare_local(m: LocalModel, env: dict, stopped, start: bool = True) -> bool | None:
+    """Make sure the model's server listens (starting its unit if needed; start=False: never, a server
+    that is down is an error); whether the model was loaded before (False: this ask loads it)."""
+    trusted, kind = port_is_trusted(m.port), _kind_of_port(m.port)
+    if trusted is False:
+        raise AskError(f"port {m.port} is not your model server")
+    if trusted:
+        return _loaded(kind, m.port, m.model) if kind else None
+    if kind is None or not start:
+        raise AskError(f"{LOCAL_NAMES.get(kind) or f'the local model server ({m.provider})'} is not running")
+    _start_server(kind, m.port, env, stopped)
+    return False
+
+
+def _remember(m: LocalModel, before: bool | None) -> None:
+    kind = _kind_of_port(m.port)
+    if before is not False or kind not in LOCAL_UNITS:
+        return
+    if _loaded(kind, m.port, m.model):
+        with _OWNED_LOCK:
+            _OWNED[f"{m.port}|{m.model}"] = (kind, m.port, m.model)
+
+
+def owned_local() -> list[str]:
+    """The local models ("port|model") that asks loaded and that are still loaded."""
+    with _OWNED_LOCK:
+        return list(_OWNED)
+
+
+def release_local(keep: str | None = None) -> list[str]:
+    """Unload the local models an ask loaded itself (never one that was loaded before it); keep: a
+    "port|model" to leave loaded. The ones unloaded."""
+    with _OWNED_LOCK:
+        todo = [(k, v) for k, v in _OWNED.items() if k != keep]
+    done = []
+    for key, (kind, port, model) in todo:
+        try:
+            if kind == "llama":
+                code, _ = local_http("POST", port, "/models/unload", {"model": model}, timeout=10)
+            else:
+                code, _ = local_http("POST", port, "/api/generate", {"model": model, "prompt": "", "keep_alive": 0},
+                                     timeout=10)
+        except AskError:
+            continue
+        if _ok(code):
+            with _OWNED_LOCK:
+                _OWNED.pop(key, None)
+            done.append(key)
+    return done
+
+
+# --- one ask -------------------------------------------------------------------------------------
+
+def _helper_env(facts: HelperFacts | None, env: dict, home: str) -> dict:
+    """A minimal environment: the locale, PATH, proxies, the XDG folders, HOME and only this
+    helper's own key and account variables (never an agent session's variables)."""
+    out = {k: env[k] for k in PASSED_ENV if env.get(k)}
+    out["HOME"] = home
+    out["NO_COLOR"] = "1"
+    for k in (facts.keys + facts.passed) if facts else ():
+        if env.get(k):
+            out[k] = env[k]
+    for k in list(out):
+        if k in SESSION_VARS or k.startswith("CLAUDE_CODE_"):
+            del out[k]
+    return out
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def _run_helper(argv: list, data: bytes | None, *, env: dict, cwd: str, timeout: float, stopped,
+                max_bytes: int = MAX_ANSWER) -> tuple[bytes, bytes, int]:
+    """argv (no shell) in its own process group, `data` on stdin; (stdout, stderr tail, exit code).
+    Cancel, the deadline or too much output kill the whole group (AskError)."""
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env,
+                                start_new_session=True, close_fds=True)
+    except OSError as error:
+        raise AskError(f"could not start {os.path.basename(argv[0])}: {error.strerror or error}") from error
+    out, err, err_total = bytearray(), bytearray(), 0
+    pending = memoryview(data) if data else None
+    sel = selectors.DefaultSelector()
+    try:
+        for stream in (proc.stdout, proc.stderr):
+            os.set_blocking(stream.fileno(), False)
+            sel.register(stream, selectors.EVENT_READ)
+        if proc.stdin is not None:
+            if pending:
+                os.set_blocking(proc.stdin.fileno(), False)
+                sel.register(proc.stdin, selectors.EVENT_WRITE)
+            else:
+                proc.stdin.close()
+        deadline, drain_until = time.monotonic() + timeout, None
+        while sel.get_map():
+            if stopped():
+                raise AskError("cancelled")
+            now = time.monotonic()
+            if now > deadline:
+                raise AskError("no answer in time")
+            if drain_until is not None and now > drain_until:
+                break
+            for key, _events in sel.select(0.05):
+                stream = key.fileobj
+                if stream is proc.stdin:
+                    try:
+                        pending = pending[os.write(stream.fileno(), pending[:65536]):]
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        pending = None
+                    if not pending:
+                        sel.unregister(stream)
+                        stream.close()
+                    continue
+                try:
+                    chunk = os.read(stream.fileno(), 65536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    sel.unregister(stream)
+                    continue
+                if stream is proc.stdout:
+                    if len(out) + len(chunk) > max_bytes:
+                        raise AskError("the answer is too long")
+                    out += chunk
+                else:
+                    err_total += len(chunk)
+                    if err_total > 2 * max_bytes:
+                        raise AskError("the answer is too long")
+                    err = (err + chunk)[-4096:]
+            if drain_until is None and proc.poll() is not None:
+                _kill_group(proc)                    # what it left behind
+                drain_until = time.monotonic() + 2
+        while proc.poll() is None:                   # its output closed, it still runs
+            if stopped():
+                raise AskError("cancelled")
+            if time.monotonic() > deadline:
+                raise AskError("no answer in time")
+            time.sleep(0.05)
+        return bytes(out), bytes(err), proc.returncode
+    finally:
+        _kill_group(proc)
+        sel.close()
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        proc.wait()
+
+
+def _schema_hint(schema) -> str:
+    return ("Answer with one JSON object that matches this JSON schema, and nothing else:\n"
+            + json.dumps(schema, separators=(",", ":")))
+
+
+def _replace(parts: list, old: tuple, new: tuple) -> list:
+    for i in range(len(parts) - len(old) + 1):
+        if tuple(parts[i:i + len(old)]) == old:
+            return parts[:i] + list(new) + parts[i + len(old):]
+    return parts
+
+
+def ask_argv(helper_id: str, program: str, prompt: str, *, web: bool = False,
+             schema_file: str | None = None) -> tuple[list[str], bytes | None]:
+    """(argv, stdin) for one ask by a catalog helper: no shell; NULs dropped; a prompt in argv that
+    starts with "-" gets a space so it is never an option; ARGV_PROMPT_MAX guarded."""
+    facts = HELPERS[helper_id]
+    parts = list(facts.argv[1:])
+    if web:
+        for old, new in facts.web:
+            parts = _replace(parts, old, new)
+    if schema_file and facts.schema:
+        schema = [schema_file if a == "{schema}" else a for a in facts.schema]
+        parts = parts[:-1] + schema + parts[-1:] if parts and parts[-1] == "-" else parts + schema
+    clean = prompt.replace("\x00", "")
+    if facts.stdin:
+        return [program] + [a for a in parts if a != "{prompt}"], clean.encode()
+    lone = f" {clean}" if clean.startswith("-") else clean
+    if len(lone.encode()) > ARGV_PROMPT_MAX:          # with the space it may get: what argv carries
+        raise AskError("the question is too long for this helper")
+    return [program] + [lone if a == "{prompt}" else a.replace("{prompt}", clean) for a in parts], None
+
+
+# ask(require_local=True) to anything that is not is_local(): an agent or Ollama.
+LOCAL_DRIFT_ERROR = "this helper is not a local model server"
+
+
+def _ask_agent(helper_id, prompt, schema, timeout, web, stopped, home, env) -> tuple[str, Usage | None]:
+    facts = HELPERS.get(helper_id)
+    if facts is None:
+        raise AskError("unknown helper")
+    program = find_command(facts.argv[0], home=home, env=env)
+    if program is None:
+        raise AskError("not installed")
+    text = f"{prompt}\n\n{_schema_hint(schema)}" if schema is not None else prompt
+    with tempfile.TemporaryDirectory(prefix="plugin-ai-ask-", ignore_cleanup_errors=True) as work:
+        schema_file = None
+        if schema is not None and facts.schema:
+            schema_file = os.path.join(work, "schema.json")
+            with open(schema_file, "w", encoding="utf-8") as handle:
+                json.dump(schema, handle)
+        argv, data = ask_argv(helper_id, program, text, web=web and bool(facts.web), schema_file=schema_file)
+        prlimit = shutil.which("prlimit", path=env.get("PATH") or os.defpath)
+        if prlimit:
+            argv = [prlimit, f"--fsize={AGENT_FILE_MAX}:{AGENT_FILE_MAX}", "--"] + argv
+        child_env = _helper_env(facts, env, home)
+        out, err, code = _run_helper(argv, data, env=child_env, cwd=work, timeout=timeout, stopped=stopped)
+    if stopped():
+        raise AskError("cancelled")
+    raw = out.decode("utf-8", "replace")
+    tail = _ANSI.sub("", err.decode("utf-8", "replace")).strip()[-400:]
+    if code and facts.output == "text":
+        # Plain text has no result record to tell an answer from the CLI's own error or usage text
+        # (sign-in, rate limit, unknown flag …): a failed exit is a failed ask, never an answer.
+        said = tail or " ".join(_ANSI.sub("", raw).split())[-400:]
+        raise AskError(f"exit {code}: {said}" if said else f"exit {code}")
+    try:
+        answer, usage = parse_output(facts.output, raw)
+    except RuntimeError as error:                    # the agent's own error (not signed in, limits …)
+        raise AskError(str(error)) from error
+    except ValueError as error:
+        raise AskError(tail or (f"exit {code}" if code else str(error))) from error
+    answer = _ANSI.sub("", answer).strip()
+    if not answer:      # (structured output: a result record with a non-zero exit still counts)
+        raise AskError(tail or (f"exit {code}" if code else "empty answer"))
+    return answer, usage
+
+
+def _schema_name(schema) -> str:
+    title = schema.get("title") if isinstance(schema, dict) else None
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", title if isinstance(title, str) else "").strip("_")[:64]
+    return name or "answer"
+
+
+def _server_body(kind, model, messages, schema) -> tuple[str, dict]:
+    """(path, body) of one chat request. With a schema: temperature 0 and the server's structured
+    output (Ollama `format: <schema>`, llama.cpp / LM Studio `response_format: json_schema`, strict)."""
+    temperature = 0 if schema is not None else 0.2
+    if kind == "ollama":
+        body = {"model": model, "stream": False, "messages": messages, "options": {"temperature": temperature}}
+        if schema is not None:
+            body["format"] = schema
+        return "/api/chat", body
+    body = {"model": model, "stream": False, "temperature": temperature, "messages": messages}
+    if schema is not None:
+        body["response_format"] = {"type": "json_schema",
+                                   "json_schema": {"name": _schema_name(schema), "schema": schema, "strict": True}}
+    return "/v1/chat/completions", body
+
+
+def _ask_server(kind, model, prompt, schema, timeout, stopped, env) -> tuple[str, Usage | None]:
+    if not _NAME.match(model or ""):
+        raise AskError("unknown local model")
+    port = LOCAL_PORTS[kind]
+    local = LocalModel(kind, model, "127.0.0.1", port)
+    messages = ([{"role": "system", "content": _schema_hint(schema)}] if schema is not None else []) + [
+        {"role": "user", "content": prompt}]
+    path, body = _server_body(kind, model, messages, schema)   # with a schema: structured output
+    deadline = time.monotonic() + timeout
+    # Never starts ollama.service for an ask: Ollama that is down is an error ("Ollama is not running").
+    before = _prepare_local(local, env, stopped, start=kind != "ollama")
+    try:
+        if kind == "ollama" and not {model, f"{model}:latest"} & set(_server_models(kind, port, cancel=stopped)):
+            # best effort only (Ollama is never local): a model it lists as a cloud one is not asked
+            raise AskError("Ollama: not a model on this PC (cloud models are not used)")
+        if stopped():
+            raise AskError("cancelled")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise AskError("no answer in time")
+        # Exactly one request: any failure (also 503 "still loading", or 400 for a schema the server
+        # does not take) is an error, never a second or weaker request.
+        code, data = local_http("POST", port, path, body, timeout=left, cancel=stopped)
+    finally:
+        _remember(local, before)
+    if stopped():
+        raise AskError("cancelled")
+    if code == 503:
+        raise AskError(f"{LOCAL_NAMES[kind]} is still loading the model: ask again in a moment")
+    if not _ok(code) or not isinstance(data, dict):
+        error = data.get("error") if isinstance(data, dict) else None
+        message = error.get("message") if isinstance(error, dict) else error
+        raise AskError(f"{LOCAL_NAMES[kind]}: {str(message or f'HTTP {code}')[:200]}")
+    content, usage = None, None
+    if kind == "ollama":
+        message = data.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if "prompt_eval_count" in data or "eval_count" in data:
+            usage = Usage(_int(data.get("prompt_eval_count")), 0, _int(data.get("eval_count")), cost=0.0)
+    else:
+        choices = data.get("choices")
+        message = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(
+            choices[0], dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        used = data.get("usage")
+        if isinstance(used, dict):
+            details = used.get("prompt_tokens_details")
+            cached = _int(details.get("cached_tokens")) if isinstance(details, dict) else 0
+            usage = Usage(max(0, _int(used.get("prompt_tokens")) - cached), cached, _int(used.get("completion_tokens")),
+                          cost=0.0)
+    if not isinstance(content, str) or not _THINK.sub("", content).strip():
+        raise AskError(f"{LOCAL_NAMES[kind]} gave an empty answer")
+    return _THINK.sub("", content).strip(), usage
+
+
+def ask(helper_id: str, prompt: str, *, schema: dict | None = None, plugin: str, task: str,
+        timeout: float = TIMEOUT, web: bool = False, cancel=None, result_of=None, home=None,
+        env=None, require_local: bool = False) -> str:
+    """One answer as text from any helper id of helpers(): an agent through its one-shot argv
+    without tools (web=True: web search/fetch for the agents that can, Helper.web), a local model
+    through its server's chat completion (loopback only). schema: the answer should be one JSON
+    object matching it (said in the prompt; Codex also gets it as --output-schema; local servers get it
+    as structured output at temperature 0 in their one request: a server that refuses it is an error).
+    The run and its tokens go into the shared log (local models: cost 0); result_of(answer) -> short
+    text, as in look_up (its error is raised as it is). cancel: a threading.Event or a callable; set,
+    the agent's process group is killed or the HTTP request closed. require_local: only is_local()
+    helpers (llama-server, LM Studio) may answer; an agent or Ollama raises
+    AskError(LOCAL_DRIFT_ERROR) before anything runs. Raises AskError."""
+    if not isinstance(helper_id, str) or not _ID.match(helper_id):
+        raise AskError("unknown helper")
+    home, env = _home_env(home, env)
+    stopped = _stopper(cancel)
+    usage, ok, result = None, False, ""
+    try:
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise AskError("empty question")
+        prompt = prompt.replace("\x00", "")
+        if len(prompt.encode()) > MAX_PROMPT:
+            raise AskError("the question is too long")
+        if stopped():
+            raise AskError("cancelled")
+        kind, model = _local_id(helper_id)
+        if require_local and not is_local(helper_id):
+            raise AskError(LOCAL_DRIFT_ERROR)
+        try:
+            if kind:
+                answer, usage = _ask_server(kind, model, prompt, schema, timeout, stopped, env)
+            else:
+                answer, usage = _ask_agent(helper_id, prompt, schema, timeout, web, stopped, home, env)
+        except AskError:
+            raise
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            raise AskError(str(error)[:400] or type(error).__name__) from error
+        ok = True
+        if result_of is not None:
+            try:
+                result = str(result_of(answer) or "")
+            except Exception as error:      # the answer did not hold up: the run counts as failed
+                ok, result = False, str(error)[:120]
+                raise
+        return answer
+    except Exception as error:
+        result = result or str(error)[:120]
+        raise
+    finally:
+        record(plugin, task, helper_id, usage, ok, result)

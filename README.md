@@ -896,6 +896,11 @@ the backup and Undo), and the agent is told the same context. A context you set 
 - **Token log**: each look-up's time, task, agent, result and token numbers (from the agent's own
   JSON output) in `~/.local/state/omarchy-plugin-ai/runs.json` (owner-only, at most 500 runs),
   shared with the author's other plugins that use the same `plugin_ai.py`; Smart Check shows it.
+  Since 2.3.3 the plugin carries the current shared `plugin_ai.py` (API 2, the same copy as the other
+  plugins): costs in the log are finite numbers only, a look-up that runs out of time is stopped with
+  its whole process group, hostile answers end the JSON search early, and the log's lock file must be
+  your own regular file. Its Ask AI part (other agents, local model servers) is not used by AI
+  Agents Map; nothing in the plugin calls it.
 - **Install, update, uninstall an agent** (its card on the Agents column's page or its box's menu, after the dialog with the commands):
   `mise --yes use -g <tool>` / `mise --yes unuse -g <tool>` and `mise --yes uninstall --all <tool>`
   in a terminal you watch (the tool from the plugin's adapters, every word checked), or the system
