@@ -201,7 +201,8 @@ def research_command(researcher: str, prompt: str, schema_file: Path) -> list[st
 
 def research_input(researcher: str, prompt: str) -> bytes:
     """The prompt for the look-up's stdin (NULs dropped): always, never in argv (2.3.5)."""
-    return prompt.replace("\x00", "").encode("utf-8", "replace")
+    import ai_helper
+    return ai_helper.encode_prompt_stdin(prompt)
 
 
 def first_json(text: str):

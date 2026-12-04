@@ -277,8 +277,9 @@ class FirstAgentTest(unittest.TestCase):
         self.assertFalse(any(first_agent.TEST_PROMPT in a for a in hermes))
 
 
-class StdinWriterTest(unittest.TestCase):
-    """agy review r1 Low: read_bounded_output closes the program's stdin also after a broken pipe."""
+class StdinWriterTest(Home):
+    """agy review r1 Low: read_bounded_output closes the program's stdin also after a broken pipe,
+    and all stdin prompt writers drop NULs and replace lone surrogates instead of raising UnicodeEncodeError."""
 
     def test_stdin_is_closed_when_the_program_ends_early(self):
         import subprocess
@@ -296,6 +297,46 @@ class StdinWriterTest(unittest.TestCase):
         while not made[0].stdin.closed and time.monotonic() < end:
             time.sleep(0.02)
         self.assertTrue(made[0].stdin.closed)
+
+    def test_all_stdin_writers_drop_nuls_and_replace_lone_surrogates(self):
+        import local_helper
+        import provider_config
+        import skill_update
+        import smart_card
+        dirty = "hello\x00world\ud800end"
+        expected = b"helloworld?end"
+        seen = []
+
+        def fake_run(argv, **kwargs):
+            seen.append(kwargs.get("stdin"))
+            return b"---\nname: demo\n---\nbody\n", True
+
+        with mock.patch.object(agent_profiles, "WORK_DIR", self.home / "work"), \
+                mock.patch.object(skill_update, "WORK_DIR", self.home / "work"), \
+                mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"):
+            # 1. ai_helper.advise
+            cand = local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma")
+            ai_helper.advise(cand, "test", dirty, run=fake_run)
+            self.assertEqual(seen[-1], expected)
+
+            # 2. smart_card.run_rewrite
+            smart_card.run_rewrite("claude", dirty, run=fake_run)
+            self.assertEqual(seen[-1], expected)
+
+            # 3. provider_config._ask_without_tools
+            with mock.patch.object(ai_helper, "_bounded", side_effect=fake_run):
+                provider_config._ask_without_tools("claude", dirty)
+            self.assertEqual(seen[-1], expected)
+
+            # 4. skill_update.rewrite
+            skill_dir = self.home / "skill"
+            skill_dir.mkdir()
+            skill_file = skill_dir / "SKILL.md"
+            skill_file.write_text("---\nname: demo\n---\nbody\n")
+            tools = {"status": "ok", "server": "srv", "tools": [{"name": "t", "description": dirty}]}
+            skill_update.rewrite(skill_file, "srv", tools, {"claude"}, run=fake_run)
+            self.assertNotIn(b"\x00", seen[-1])
+            self.assertIn(b"helloworld?end", seen[-1])
 
 
 if __name__ == "__main__":

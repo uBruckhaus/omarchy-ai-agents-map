@@ -178,6 +178,12 @@ def _scrub(text: str) -> str:
     return text.encode("utf-8", "replace").decode("utf-8")
 
 
+def _clean_text(text: str) -> str:
+    """text without NULs and lone surrogates (e.g. a non-UTF-8 file name decoded with surrogateescape),
+    so it always encodes as UTF-8 (each surrogate becomes "?")."""
+    return text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+
+
 def parse_output(kind: str, text: str) -> tuple[str, Usage | None]:
     """(answer text, token use or None) from what the agent printed; answer and error text never hold
     a lone surrogate."""
@@ -1608,12 +1614,6 @@ def ask_argv(helper_id: str, program: str, prompt: str, *, web: bool = False,
     if any("{prompt}" in a for a in parts):
         raise AskError("helper must read prompt from stdin")
     return [program] + parts, stdin_bytes(facts.stdin_format, _clean_text(prompt))
-
-
-def _clean_text(text: str) -> str:
-    """text without NULs and lone surrogates (e.g. a non-UTF-8 file name decoded with surrogateescape),
-    so it always encodes as UTF-8 (each surrogate becomes "?")."""
-    return text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
 
 
 def stdin_bytes(fmt: str, prompt: str) -> bytes:

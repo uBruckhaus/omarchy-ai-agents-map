@@ -124,6 +124,11 @@ def look_up(command: str, task: str, prompt: str, schema: dict, run=_bounded, re
     return answer
 
 
+def encode_prompt_stdin(prompt: str) -> bytes:
+    """Encode prompt text for a helper's stdin: drop NULs and replace lone surrogates."""
+    return prompt.replace("\x00", "").encode("utf-8", "replace")
+
+
 def advise(candidate, task: str, prompt: str, schema: dict | None = None, result_of=None, run=_bounded) -> str:
     """One question to the local helper (local_helper.Candidate): the agent's advise form (no tools,
     no web search of its own; where its provider sends the question is up to that provider), the prompt on stdin; the run goes into the shared log and the protocol like a look-up. `schema` is not
@@ -136,7 +141,7 @@ def advise(candidate, task: str, prompt: str, schema: dict | None = None, result
     entry = getattr(_watch, "entry", None)
     try:
         answer = plugin_ai.look_up_argv(argv, output, plugin=plugin_id(), task=task, agent=candidate.agent,
-                                        run=functools.partial(run, stdin=prompt.encode("utf-8")), cwd=str(work),
+                                        run=functools.partial(run, stdin=encode_prompt_stdin(prompt)), cwd=str(work),
                                         result_of=result_of)
     except Exception as error:
         if entry is not None:

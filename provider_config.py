@@ -1261,7 +1261,7 @@ def _ask_without_tools(command, prompt):
     with tempfile.TemporaryDirectory(prefix='provider-config-', dir=agent_profiles.WORK_DIR) as work:
         answer_file = Path(work) / 'answer.txt'
         out, ok = ai_helper._bounded(skill_update.writer_command(command, answer_file), max_bytes=512 * 1024,
-                                     timeout=600, stdin=prompt.encode('utf-8'), cwd=work)
+                                     timeout=600, stdin=ai_helper.encode_prompt_stdin(prompt), cwd=work)
         text = out.decode('utf-8', 'replace')
         if skill_update.answers_in_file(command):
             text = skill_update._read_answer(answer_file) or text

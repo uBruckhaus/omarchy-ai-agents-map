@@ -225,8 +225,11 @@ def rewrite(skill_file: Path, server: str, tools: dict, installed, run=_bounded)
     found = writers(installed)
     if not found:
         raise RuntimeError("no agent that can write it")
-    prompt = PROMPT.format(server=server, version=tools.get("server") or server, name=name, skill=old,
-                           tools=tools_text(tools)).encode("utf-8")
+    import ai_helper
+    prompt = ai_helper.encode_prompt_stdin(
+        PROMPT.format(server=server, version=tools.get("server") or server, name=name, skill=old,
+                      tools=tools_text(tools))
+    )
     WORK_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     answer_file = WORK_DIR / "answer.md"
     errors = []

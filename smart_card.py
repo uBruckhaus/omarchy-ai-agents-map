@@ -857,7 +857,7 @@ def run_rewrite(command: str, prompt: str, run=None) -> str:
     run = run or ai_helper._bounded
     try:
         out, ok = run(skill_update.writer_command(command, answer_file), max_bytes=MAX_OUTPUT, timeout=TIMEOUT,
-                      stdin=prompt.encode("utf-8"), cwd=str(work))
+                      stdin=ai_helper.encode_prompt_stdin(prompt), cwd=str(work))
         text = out.decode("utf-8", "replace")
         if skill_update.answers_in_file(command):
             text = skill_update._read_answer(answer_file) or text
