@@ -109,10 +109,8 @@ def look_up(command: str, task: str, prompt: str, schema: dict, run=_bounded, re
     work.mkdir(parents=True, exist_ok=True, mode=0o700)
     schema_file = work / f"schema-{task}.json"
     ai_core.atomic_write(schema_file, json.dumps(schema))
-    stdin = agent_profiles.research_input(command, prompt)        # the question on stdin, not in argv
-    if stdin is not None:
-        run = functools.partial(run, stdin=stdin)
-    argv = agent_profiles.research_command(command, prompt, schema_file)
+    argv = agent_profiles.research_command(command, prompt, schema_file)    # refuses one that shows it
+    run = functools.partial(run, stdin=agent_profiles.research_input(command, prompt))  # the question on stdin
     entry = getattr(_watch, "entry", None)
     try:
         answer = plugin_ai.look_up_argv(argv, harness.research_output if harness else "text", plugin=plugin_id(),
@@ -184,46 +182,40 @@ def totals(command: str, days: int = 30) -> plugin_ai.Totals:
 
 # --- a task in a terminal tab ----------------------------------------------------------------------
 
+_TASK_NAME_KEY = os.urandom(32)        # this process's secret (Maprisma 2.2.4 ai_helper._TASK_NAME_KEY)
+
+
 def task_prompt_path(prompt: str) -> Path:
     """Where a task's text waits for its agent: this account's cache (inside the home folder the
-    session starts in), named by the prompt's hash so preview and apply agree."""
+    session starts in), named by the prompt's keyed hash: preview and apply (one process) agree,
+    and no one else can work out a prompt from the name in argv."""
     import hashlib
+    import hmac
     import identity
-    return identity.cache_dir() / 'tasks' / (hashlib.sha256(prompt.encode()).hexdigest()[:32] + '.md')
+    name = hmac.new(_TASK_NAME_KEY, prompt.encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:32]
+    return identity.cache_dir() / 'tasks' / (name + '.md')
 
 
 def task_instruction(prompt: str) -> str:
     """All that goes on the command line, which other accounts can read."""
-    return f'Your task is in {task_prompt_path(prompt)}. Read that file and follow it.'
+    return plugin_ai.prompt_file_instruction(task_prompt_path(prompt))
 
 
 def write_task_prompt(prompt: str) -> None:
-    """The task's text, readable only by this account (folder 0700, file 0600, never through a
-    link), just before the session starts."""
-    import tempfile
+    """The task's text (NULs dropped), readable only by this account, just before the session starts:
+    its folder pinned (created 0700, refused when it is a link or not ours, made 0700 through its
+    descriptor), the file new with O_EXCL | O_NOFOLLOW and mode 0600 (one by that name, or a link
+    there, is replaced, never followed); task files older than a day (this account's regular .md files)
+    are removed first."""
     path = task_prompt_path(prompt)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.parent.is_symlink():
-        raise ValueError('Task folder unavailable')
-    os.chmod(path.parent, 0o700)
-    fd, tmp = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as out:
-            out.write(prompt)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    plugin_ai.write_private_file(path.parent, path.name, prompt)
 
 
 def task_argv(command: str, prompt: str) -> list[str] | None:
     """The agent started with a first message that points to its task file (its task fact), closed
     in so it asks before each change (agent_guard.task; raises agent_guard.Refused); None when it
-    has none."""
+    has none. The task's text is never in argv (2.3.5): "{prompt_file}" is its file's path,
+    "{prompt_file_instruction}" (or "{prompt}" of an add-on signed before) the sentence naming it."""
     import agent_guard
     import harnesses
     harness = harnesses.get(command)
@@ -231,7 +223,7 @@ def task_argv(command: str, prompt: str) -> list[str] | None:
         return None
     facts = {command: plugin_ai.AgentFacts(name_of(command), harness.research, harness.research_output,
                                            harness.task)}
-    argv = plugin_ai.task_argv(command, task_instruction(prompt), facts=facts)
+    argv = plugin_ai.task_argv(command, prompt, facts=facts, prompt_file=task_prompt_path(prompt))
     return agent_guard.task(command, argv) if argv else argv
 
 

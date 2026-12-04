@@ -82,7 +82,8 @@ class AiHelperTest(unittest.TestCase):
 
 
 class SharedLibraryTest(unittest.TestCase):
-    """plugin_ai is vendored whole (API 3); the plugin reads the shared log and calls API 1 only."""
+    """plugin_ai is vendored whole (API 4); the plugin reads the shared log and calls API 1 only (with
+    API 4's private prompt files, defined beside API 1: no prompt in argv)."""
 
     ROOT = Path(__file__).resolve().parent.parent
 

@@ -70,13 +70,16 @@
  "homepage": "https://github.com/NousResearch/hermes-agent",
  "ask": [
   "hermes",
+  "chat",
+  "--query-file",
+  "-",
+  "--oneshot",
   "{effort}",
   "-t",
   "todo",
-  "--ignore-rules",
-  "-z",
-  "{prompt}"
+  "--ignore-rules"
  ],
+ "ask_stdin": true,
  "games": [
   "chess"
  ],

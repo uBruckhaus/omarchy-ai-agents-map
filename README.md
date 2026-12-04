@@ -871,16 +871,17 @@ the backup and Undo), and the agent is told the same context. A context you set 
   (no shell, no files, no MCP servers) or Codex `codex --search exec --sandbox read-only
   --skip-git-repo-check --json --output-schema <schema> -`, in a private folder, with the
   environment of an agent session removed, one deadline (10 min) and a size limit on its output.
-  With these two commands (the built-in adapters) the prompt is handed on stdin, never on the
-  command line, so other accounts cannot read it in the process list; an agent added later whose
-  adapter puts `{prompt}` into its research command gets it there. The prompt holds only what the card says; the answer is web text and is checked field by field
+  The prompt is handed on stdin, never on the command line, so other accounts cannot read it in the
+  process list (`/proc/<pid>/cmdline`); since 2.3.5 a research command that would put it there
+  (`{prompt}` or a prompt file in its argv, also an add-on's) is refused before anything runs, never
+  replaced. The prompt holds only what the card says; the answer is web text and is checked field by field
   (known names only, plain version numbers, https links, short single-line text, at most 15
   findings) before it is shown. Nothing in an answer is ever run.
 - **Ask an agent which model fits** (Models page, on **Ask** only): your question, the graphics
   card's name, its memory and the computer's memory, and the names of the models you already have,
   sent to the agent chosen for AI checks as a look-up like the ones above (with the built-in Claude
   Code and Codex commands: prompt on stdin, web tools only; an agent added later uses its own
-  adapter's research command). Its answer is checked (model names, sizes, short reasons) and shown as plain text;
+  adapter's research command, also with the prompt on stdin). Its answer is checked (model names, sizes, short reasons) and shown as plain text;
   each suggestion is then looked up with one Hugging Face model search (the same request as typing
   it into the search, on the site chosen there) and listed as the first model it finds. The question is not stored.
 - **Ask an agent which MCP server fits** (Add MCP server › MCP registry, on **Ask** only): two short
@@ -893,13 +894,27 @@ the backup and Undo), and the agent is told the same context. A context you set 
   (10 by default, **Suggestions**: 5 to 20). Nothing of this PC goes to the agent; the request is not
   stored.
 - **AI tasks** ("Do it with …", "Fix it with …", on a click only): the agent itself started in a
-  terminal tab (`claude <prompt>` / `codex <prompt>`, the prompt one argument, written by AI
-  Agents Map), where it asks before each step as it always does and you watch.
+  terminal tab, where it asks before each step as it always does and you watch. The task waits in a
+  private file (`~/.cache/ai-agents-map/tasks/<keyed hash>.md`: folder 0700 and ours, file
+  0600 written without following links, NUL bytes dropped, files older than a day removed), and the
+  command line carries only "Your task is in <file>. Read that file and follow it."
+  (`claude …` / `codex …`), never the task itself. Since 2.3.5 the file's name is a keyed hash (a
+  key new in every start of the app), so no one can work out a task from the name.
+- **What reaches an agent, and how** (2.3.5, as in Maprisma 2.2.4): no prompt ever goes into a
+  process's arguments. The test question (`[ask]`) on stdin for Claude Code, Codex (`exec … -`),
+  Hermes (`chat --query-file -`) and pi, and as a private prompt file for OpenCode (`run "Your task
+  is in <file>…"`); AI Project Center assignments (`[project]`) on stdin for Claude Code, Codex,
+  Copilot and pi, as one stream-json event for Antigravity (`--input-format stream-json
+  --output-format stream-json`, its answer read back from the `result` event), and as a private
+  prompt file for goose (`run -i <file>`, 0600 in a 0700 folder under `$XDG_RUNTIME_DIR`, deleted
+  when the assignment ends). An adapter table that would still put `{prompt}` into argv (also an
+  add-on signed before 2.3.5) is left out, fails closed and is never filled in from the built-in
+  adapters; the add-on's card says which part is off.
 - **Token log**: each look-up's time, task, agent, result and token numbers (from the agent's own
   JSON output) in `~/.local/state/omarchy-plugin-ai/runs.json` (owner-only, at most 500 runs),
   shared with the author's other plugins that use the same `plugin_ai.py`; Smart Check shows it.
-  Since 2.3.3 the plugin carries the current shared `plugin_ai.py` (API 3, the same copy as the other
-  plugins): costs in the log are finite numbers only, a look-up that runs out of time is stopped with
+  Since 2.3.5 the plugin carries the current shared `plugin_ai.py` (API 4, the same copy as the other
+  plugins: no prompt in argv for look-ups and tasks, private prompt files): costs in the log are finite numbers only, a look-up that runs out of time is stopped with
   its whole process group, hostile answers end the JSON search early, and the log's lock file must be
   your own regular file. Its Ask AI part (other agents, model servers) is not used by AI Agents Map;
   nothing in the plugin calls it.

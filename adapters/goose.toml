@@ -66,9 +66,11 @@ reader = "goose"
 # "approve" a headless run stops at its first tool call (session/mod.rs), with "chat" it has no tools.
 # Setup has no extension at all and runs with GOOSE_MODE=chat.
 [project]
-setup = ["goose", "run", "--no-profile", "--no-session", "-q", "-t", "{prompt}"]
-plan = ["goose", "run", "--no-profile", "--with-builtin", "analyze", "--no-session", "-q", "-t", "{prompt}"]
-run = ["goose", "run", "--no-profile", "--with-builtin", "analyze", "--no-session", "-q", "-t", "{prompt}"]
+# Since 2.3.5 every phase reads the prompt from a private file (-i, --instructions <FILE>, goose's CLI docs;
+# goose is not installed here, so not checked with its --help): argv only names it, removed after the run.
+setup = ["goose", "run", "--no-profile", "--no-session", "-q", "-i", "{prompt_file}"]
+plan = ["goose", "run", "--no-profile", "--with-builtin", "analyze", "--no-session", "-q", "-i", "{prompt_file}"]
+run = ["goose", "run", "--no-profile", "--with-builtin", "analyze", "--no-session", "-q", "-i", "{prompt_file}"]
 permissions = "Planning, review and execution only see code structure (files, signatures, call graphs) through goose's built-in analyze tool; it cannot read whole files, edit or run commands, but it is not fenced to the project folder. Goose has no filesystem sandbox; its other extensions and MCP servers are not loaded in this managed profile."
 # Stays read-only (the analyze tool only; goose has no filesystem sandbox).
 access_modes = ["read-only"]

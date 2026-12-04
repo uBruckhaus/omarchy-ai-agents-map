@@ -122,8 +122,10 @@ class FactsTest(unittest.TestCase):
             addons.load_all(set(), dirs=(), hooks=hooks)        # back to the built-in tables
         import dataclasses
         claude = own["claude"]
-        theirs = dataclasses.replace(claude, project='{"plan": ["claude", "{prompt}"]}')
+        theirs = dataclasses.replace(claude, project='{"plan": ["claude"], "stdin": true}')
         self.assertEqual(harnesses._with_newer_facts(theirs).project, theirs.project)   # an add-on's own stays
+        leaking = dataclasses.replace(claude, project='{"plan": ["claude", "{prompt}"]}')
+        self.assertEqual(harnesses._with_newer_facts(leaking).project, "")             # 2.3.5: left out
 
     def test_the_bundled_agent_add_ons_get_omarchy_4_6_package_names(self):
         """2.3.2: the signed agent add-ons predate the package names of Omarchy 4.6; switched on, they
@@ -153,13 +155,16 @@ class FactsTest(unittest.TestCase):
         old = dataclasses.replace(claude, research=text_only, research_output="text", task=())
         filled = harnesses._with_newer_facts(old)
         self.assertEqual((filled.research, filled.research_output), (claude.research, "claude-json"))
-        self.assertEqual(filled.task, ("claude", "{prompt}"))
+        self.assertEqual(filled.task, ("claude", "{prompt_file_instruction}"))
 
-    def test_an_add_on_look_up_with_the_prompt_in_argv_gives_way(self):
+    def test_an_add_on_look_up_with_the_prompt_in_argv_is_left_out(self):
+        # 2.3.5 (Maprisma 2.2.4): no longer replaced by the app's own look-up; it fails closed.
         import dataclasses
         codex = next(h for h in harnesses.built_in_adapters() if h.command == "codex")
         old = dataclasses.replace(codex, research=tuple("{prompt}" if a == "-" else a for a in codex.research))
-        self.assertEqual(harnesses._with_newer_facts(old).research, codex.research)
+        self.assertEqual(harnesses._with_newer_facts(old).research, ())
+        project = dataclasses.replace(codex, project=codex.project.replace('"-"', '"{prompt}"'))
+        self.assertEqual(harnesses._with_newer_facts(project).project, "")
 
     def test_an_add_on_with_the_earlier_plan_limits_gets_home_env_and_store(self):
         """Review 063 round 3 #13: a signed add-on whose [plan_limits] has only rpc and argv."""

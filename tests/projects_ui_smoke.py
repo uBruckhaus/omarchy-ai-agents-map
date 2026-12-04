@@ -174,8 +174,8 @@ def main():
     facts = ("edit", "shell", "network", "outside_project", "git_commit", "git_push")
     center.profiles[0].update(
         access_modes=["read-only", "project-edit", "project-commands"],
-        run_commands_argv=["claude", "--allowedTools", "Bash(git commit:*)", "{prompt}"],
-        run_commands_push_argv=["claude", "--allowedTools", "Bash(git push:*)", "{prompt}"],
+        run_commands_argv=["claude", "--allowedTools", "Bash(git commit:*)"],
+        run_commands_push_argv=["claude", "--allowedTools", "Bash(git push:*)"],
         capabilities={"read-only": dict.fromkeys(facts, False),
                       "project-edit": {**dict.fromkeys(facts, False), "edit": True},
                       "project-commands": {**dict.fromkeys(facts, False), "edit": True, "shell": True,
@@ -322,7 +322,7 @@ def main():
     assert texts.COMMANDS_RISK in team_text, team_text
     assert "Allow push" in team_text
     command = next(w for w in walk(detail.team_form) if w.get_name() == "execution-command-0")
-    assert command.get_label() == "claude --allowedTools Bash(git commit:*) {prompt}", command.get_label()
+    assert command.get_label() == "claude --allowedTools Bash(git commit:*)", command.get_label()
     hint = next(w for w in walk(detail.team_form) if hasattr(w, "agent_hint"))
     assert hint.agent_hint.startswith("In this team: edits files and runs commands"), hint.agent_hint
     assert "✗ Push with git" in hint.agent_hint, hint.agent_hint

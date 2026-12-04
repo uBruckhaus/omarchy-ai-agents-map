@@ -60,6 +60,10 @@ def snapshot(harness, home: Path) -> dict:
         out.pop("plan_limits")         # only an adapter that has it (the snapshots before it stay as they were)
     if not harness.project:
         out.pop("project")             # the same for the AI Project Center's [project] table
+    if not harness.refused:
+        out.pop("refused")             # only an add-on signed before 2.3.5 has refused tables
+    if not harness.ask:
+        out.pop("ask_stdin")           # how its ask reads the prompt: only an adapter with an ask
     out["access"] = plain(harness.access()) if harness.access else None
     if harness.security:
         report = agent_security.Report(harness.command, True)
@@ -266,9 +270,12 @@ class CheckTest(unittest.TestCase):
                              access_modes=["read-only", "project-edit", "project-commands"]),
                      "project-commands needs project.run_commands")
         self.refused(project(access_modes=["read-only", "everything"]), "project.access_modes")
-        # Their argv like the others: the agent's own command and {prompt} once as a word of its own.
-        self.refused(project(run_commands=["sh", "-c", "{prompt}"]), "project.run_commands must start")
-        self.refused(project(run_commands_push=["claude", "x{prompt}"]), "project.run_commands_push must start")
+        # Their argv like the others: the agent's own command, the prompt never in argv (2.3.5: on stdin
+        # here; a table that would carry it is left out, see test_prompt_argv).
+        self.refused(project(run_commands=["sh", "-c"]), "project.run_commands must start")
+        self.refused(project(run_commands_push=["claude", "--", "x"]), "project.run_commands_push must start")
+        with self.assertRaises(adapter_data.AdapterError):
+            adapter_data.check(project(run_commands_push=["claude", "x{prompt}"]), "test.toml")
         for bad in ({"everything": {"edit": True}}, {"project-edit": {"sudo": True}},
                     {"project-edit": {"edit": "yes"}}, {"project-edit": True}):
             with self.subTest(capabilities=bad):

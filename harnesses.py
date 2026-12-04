@@ -178,7 +178,9 @@ class Harness:
     data: tuple = ()                  # "~/…" folders with its settings and sessions: never removed by us
     latest: Callable | None = None    # latest(channel) -> newest version for self_update
     homepage: str = ""                # its web page (the Add-ons page's Homepage button)
-    ask: tuple = ()                   # argv for one prompt and one answer without tools ("{prompt}" in it)
+    ask: tuple = ()                   # argv for one prompt and one answer without tools; the prompt on stdin
+                                      # (ask_stdin) or in a private file ("{prompt_file}", "{prompt_file_instruction}")
+    ask_stdin: bool | str = False     # how ask reads its prompt: True (stdin), "agy-stream-json", False (a file)
     games: tuple = ()                 # games it can play through `ask` ("chess"): AI Playground offers them
     effort: tuple = ()                # ((level, options), …): how hard it thinks per Thinking time level
     configure: tuple = ()             # (Configure, …): its own setup commands (Configure… on the map)
@@ -192,11 +194,15 @@ class Harness:
     herdr: str = ""                   # herdr's name for it when it is not the command
     logout: tuple = ()                # argv of its own sign-out (run in a terminal)
     start: tuple = ()                 # arguments ▶ starts it with (DeepSeek Harness: its profile)
-    research: tuple = ()              # argv: one prompt looked up on the web, no other tools
-                                      # ("{prompt}", "{schema}": a JSON schema file for the answer)
+    refused: tuple = ()               # its tables left out (adapter_data.argv_prompt_tables): an add-on
+                                      # signed before 2.3.5; never filled in from the app's own adapter
+    research: tuple = ()              # argv: one prompt looked up on the web, no other tools; the prompt on
+                                      # stdin ("{schema}": a JSON schema file for the answer)
     research_output: str = "text"     # how research answers: "text", or with its token use ("claude-json",
                                       # "codex-jsonl"; ai_helper.parse_output)
-    task: tuple = ()                  # argv: started in a terminal tab with "{prompt}" as its first prompt
+    task: tuple = ()                  # argv: started in a terminal tab with its first prompt in a private file
+                                      # ("{prompt_file_instruction}" / "{prompt_file}"; "{prompt}" of older
+                                      # add-ons: the instruction, never the text)
     rewrite: tuple = ()               # argv: the prompt on stdin, no tools at all; "{answer}": the file
                                       # it writes its answer to (else its output is the answer)
     advise: tuple = ()                # (argv, model options with "{model}"/"{provider}", output): one question
@@ -381,7 +387,22 @@ def _with_newer_facts(harness: Harness) -> Harness:
     own = next((h for h in built_in_adapters() if h.command == harness.command), None)
     if own is None or own is harness:
         return harness
-    filled = {n: getattr(own, n) for n in NEWER_FACTS if _empty(harness, n) and not _empty(own, n)}
+    # A table left out because it would put the prompt into argv stays out (fail closed, 2.3.5): one the
+    # loader refused, and one that still carries it (a Harness made without the loader) is emptied.
+    import plugin_ai
+    kept_out = set(harness.refused)
+    cleared = {}
+    if plugin_ai.shows_prompt(harness.research):
+        kept_out.add("research")
+        cleared.update(research=(), research_output="text")
+    if '"{prompt}"' in harness.project:
+        kept_out.add("project")
+        cleared["project"] = ""
+    if "research" in kept_out:
+        kept_out.add("research_output")
+    filled = {n: getattr(own, n) for n in NEWER_FACTS
+              if n not in kept_out and _empty(harness, n) and not _empty(own, n)}
+    filled.update(cleared)
     if harness.plan_limits and own.plan_limits:
         # home_env and store are newer than rpc and argv: an add-on signed with the earlier table
         # gets them from the app's own adapter, as security.sandbox or access.logout.
@@ -389,11 +410,13 @@ def _with_newer_facts(harness: Harness) -> Harness:
         merged = mine[:2] + tuple(m or o for m, o in zip(mine[2:], own.plan_limits[2:]))
         if merged != tuple(harness.plan_limits):
             filled["plan_limits"] = merged
-    if "research" in filled or (harness.research_output == "text" and own.research_output != "text" and own.research) \
-            or ("{prompt}" in harness.research and own.research and "{prompt}" not in own.research):
+    if "research" in kept_out:
+        pass
+    elif "research" in filled or (harness.research_output == "text" and own.research_output != "text"
+                                  and own.research):
         # The format belongs to its command; an add-on's look-up that only answers in text (signed
-        # before research.output), or that puts the prompt into argv (signed before it went on stdin),
-        # gives way to the app's own.
+        # before research.output) gives way to the app's own. One that put the prompt into argv was
+        # refused instead (kept_out).
         filled.update(research=own.research, research_output=own.research_output)
     return dataclasses.replace(harness, **filled) if filled else harness
 

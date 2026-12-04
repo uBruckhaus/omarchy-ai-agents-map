@@ -12,9 +12,16 @@ What a plugin can do with it:
 - API 1, online agents with web look-ups (Claude Code, Codex):
   - available() / choose(preferred): the installed agents that can do look-ups;
   - look_up(agent, prompt, schema, plugin=, task=): one web look-up (the web and nothing else: no
-    shell, no files), the answer as text, with its tokens recorded;
+    shell, no files), the answer as text, with its tokens recorded; the prompt goes on the agent's
+    stdin, never into its argv (API 4);
   - task_argv(agent, prompt): the agent started with a first prompt, for a terminal the user watches
-    (it asks before each step itself); record_task() notes that it was started;
+    (it asks before each step itself); record_task() notes that it was started. The prompt waits in
+    a private file (0600 in a 0700 folder); argv only names it (API 4);
+- API 4, no prompt in argv: every local account can read a process's arguments
+  (/proc/<pid>/cmdline), so no prompt text is ever put there. write_prompt_file() /
+  write_private_file() / delete_prompt_file() / prune_prompt_files() / prompt_dir() / task_dir():
+  private prompt files for agents that cannot read stdin; shows_prompt() and fill_prompt_file() for
+  argv templates with "{prompt_file}" / "{prompt_file_instruction}";
 - API 2/3, Ask AI with every installed helper (the Maprisma helper catalog and model servers):
   - helpers(): every installed agent (claude, codex, agy, cursor-agent, copilot, grok, hermes, omp,
     openclaw, pi) and every model of a loopback server (llama-server :8080, Ollama :11434, LM Studio
@@ -64,34 +71,46 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-API = 3
+API = 4
 MAX_RUNS = 500
 MAX_ANSWER = 512 * 1024
 MAX_LOG = 2 * 1024 * 1024        # the run log (500 short runs are far below this)
 TIMEOUT = 600
-OUTPUTS = ("text", "claude-json", "codex-jsonl")
+OUTPUTS = ("text", "claude-json", "codex-jsonl", "agy-stream-json")
+STDIN_FORMATS = ("text", "agy-stream-json")   # how the prompt is written to a helper's stdin
+
+
+# Placeholders of an argv template. "{prompt}" (the text itself) is never filled into argv since API 4:
+# every local account can read a process's arguments in /proc/<pid>/cmdline. A look-up's prompt goes on
+# its stdin; a task's (its stdin is the terminal) waits in a private file that "{prompt_file}" (its path)
+# or "{prompt_file_instruction}" (a fixed sentence naming it) points to.
+PROMPT, PROMPT_FILE, PROMPT_FILE_INSTRUCTION = "{prompt}", "{prompt_file}", "{prompt_file_instruction}"
+PROMPT_FILES = (PROMPT_FILE, PROMPT_FILE_INSTRUCTION)
 
 
 @dataclass(frozen=True)
 class AgentFacts:
     name: str
-    research: tuple          # argv: "{prompt}" and "{schema}" (a JSON schema file) where they go
+    research: tuple          # argv of a look-up: "{schema}" (a JSON schema file) where it goes; the prompt
+                             # goes on stdin (an argv with "{prompt}" or a prompt file is refused, API 4)
     output: str              # how the answer and its tokens come back (OUTPUTS)
-    task: tuple = ()         # argv: started with "{prompt}" as its first message
+    task: tuple = ()         # argv: started with "{prompt_file_instruction}" or "{prompt_file}" once, as a
+                             # word of its own ("{prompt}" of older facts: the instruction, never the text)
 
 
 # The agents every plugin knows; AI Agents Map passes its own adapters' facts instead (facts=).
+# claude -p without a prompt argument reads it from stdin; codex exec reads stdin for "-" (`--help`).
 AGENTS = {
     "claude": AgentFacts(
         "Claude Code",
-        ("claude", "-p", "{prompt}", "--tools", "WebSearch", "WebFetch", "--allowedTools", "WebSearch", "WebFetch",
+        ("claude", "-p", "--tools", "WebSearch", "WebFetch", "--allowedTools", "WebSearch", "WebFetch",
          "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands", "--output-format", "json"),
-        "claude-json", ("claude", "{prompt}")),
+        "claude-json", ("claude", PROMPT_FILE_INSTRUCTION)),
     "codex": AgentFacts(
         "Codex",
         ("codex", "--search", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--json", "--output-schema",
-         "{schema}", "{prompt}"),
-        "codex-jsonl", ("codex", "{prompt}")),
+         "{schema}", "-"),
+        "codex-jsonl", ("codex", PROMPT_FILE_INSTRUCTION)),
 }
 
 # Variables an agent session sets for what runs inside it: a look-up started from inside one must
@@ -175,6 +194,24 @@ def parse_output(kind: str, text: str) -> tuple[str, Usage | None]:
             input=_int(used.get("input_tokens")) + _int(used.get("cache_creation_input_tokens")),
             cached=_int(used.get("cache_read_input_tokens")), output=_int(used.get("output_tokens")),
             cost=_cost(cost))
+    if kind == "agy-stream-json":
+        for line in text.split("\n")[::-1]:         # NDJSON: LF only (U+0085/U+2028 may sit inside a string)
+            try:
+                event = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(event, dict) or event.get("event") != "result":
+                continue
+            result = event.get("result") if isinstance(event.get("result"), dict) else {}
+            if result.get("status") != "SUCCESS":
+                raise RuntimeError(str(result.get("error") or result.get("status") or "failed")[:200])
+            used = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+            cached = _int(used.get("cache_read_tokens"))
+            response = result.get("response")
+            return response if isinstance(response, str) else "", Usage(
+                input=max(0, _int(used.get("input_tokens")) - cached), cached=cached,
+                output=_int(used.get("output_tokens")))     # (its thinking tokens are counted in there)
+        raise ValueError("no answer")
     if kind == "codex-jsonl":
         answer, usage, seen = "", Usage(), False
         for line in text.splitlines():
@@ -208,11 +245,28 @@ def clean_env(environ=None) -> dict:
     return env
 
 
+def _feed(pipe, data: bytes) -> None:
+    """Write data to a child's stdin and close it (a child that stops reading ends the write)."""
+    try:
+        pipe.write(data)
+    except (BrokenPipeError, OSError, ValueError):
+        pass
+    finally:
+        try:
+            pipe.close()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+
+
 def run_bounded(argv: list[str], max_bytes: int = MAX_ANSWER, timeout: float = TIMEOUT, cwd: str | None = None,
-                env: dict | None = None) -> tuple[bytes, bool]:
-    """argv (no shell), its output up to max_bytes, within one deadline; (output, ended with 0)."""
-    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env: dict | None = None, stdin: bytes | None = None) -> tuple[bytes, bool]:
+    """argv (no shell), its output up to max_bytes, within one deadline; (output, ended with 0).
+    stdin: bytes written to its stdin (the prompt: never in argv), else it reads nothing."""
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             cwd=cwd, env=env if env is not None else clean_env(), start_new_session=True)
+    if stdin is not None:
+        threading.Thread(target=_feed, args=(proc.stdin, bytes(stdin)), daemon=True).start()
     out, deadline = bytearray(), time.monotonic() + timeout
     os.set_blocking(proc.stdout.fileno(), False)
     try:
@@ -241,12 +295,14 @@ def run_bounded(argv: list[str], max_bytes: int = MAX_ANSWER, timeout: float = T
 
 
 def look_up_argv(argv, output: str, *, plugin: str, task: str, agent: str, run=None, cwd: str | None = None,
-                 result_of=None) -> str:
+                 result_of=None, stdin: bytes | None = None) -> str:
     """Run a look-up command (argv as the agent's facts give it, filled in) and return its answer;
-    the run, its tokens and its result (result_of(answer) -> short text) are recorded, ok or not."""
+    the run, its tokens and its result (result_of(answer) -> short text) are recorded, ok or not.
+    stdin: the prompt for the agent's stdin (passed to run as stdin=, only when given)."""
     usage, ok, result = None, False, ""
     try:
-        out, done = (run or run_bounded)(list(argv), max_bytes=MAX_ANSWER, timeout=TIMEOUT, cwd=cwd)
+        more = {} if stdin is None else {"stdin": stdin}
+        out, done = (run or run_bounded)(list(argv), max_bytes=MAX_ANSWER, timeout=TIMEOUT, cwd=cwd, **more)
         text = out.decode("utf-8", "replace")
         answer, usage = parse_output(output, text)
         if not done:
@@ -266,17 +322,26 @@ def look_up_argv(argv, output: str, *, plugin: str, task: str, agent: str, run=N
         record(plugin, task, agent, usage, ok, result)
 
 
+def shows_prompt(argv) -> bool:
+    """argv would carry a prompt or a prompt file: "{prompt}" anywhere, or a prompt-file placeholder."""
+    return any(PROMPT in a or any(f in a for f in PROMPT_FILES) for a in argv)
+
+
 def look_up(agent: str, prompt: str, schema: dict, *, plugin: str, task: str, facts: dict | None = None,
             run=None, result_of=None) -> str:
-    """One web look-up by `agent` for `plugin` (its `task`, a short id such as "updates")."""
+    """One web look-up by `agent` for `plugin` (its `task`, a short id such as "updates"). The prompt
+    goes on the agent's stdin (NULs dropped), never into its argv: facts whose research argv would
+    carry it raise ValueError before anything runs (API 4). A custom run gets stdin= as well."""
     f = (AGENTS if facts is None else facts)[agent]
+    if not f.research or shows_prompt(f.research):
+        raise ValueError("The look-up would show its prompt")
     with tempfile.TemporaryDirectory(prefix="plugin-ai-") as work:
         schema_file = Path(work) / "schema.json"
         schema_file.write_text(json.dumps(schema))
         binary = shutil.which(agent) or agent
-        argv = [binary] + [{"{prompt}": prompt, "{schema}": str(schema_file)}.get(a, a) for a in f.research[1:]]
+        argv = [binary] + [str(schema_file) if a == "{schema}" else a for a in f.research[1:]]
         return look_up_argv(argv, f.output, plugin=plugin, task=task, agent=agent, run=run, cwd=work,
-                            result_of=result_of)
+                            result_of=result_of, stdin=_clean_text(prompt).encode("utf-8"))
 
 
 FIRST_JSON_TRIES = 256   # "{" positions first_json() tries at most (each try may read the whole text)
@@ -308,18 +373,193 @@ def first_json(text: str, key: str) -> dict:
 
 # --- a task in a terminal ------------------------------------------------------------------------
 
-def task_argv(agent: str, prompt: str, facts: dict | None = None) -> list[str] | None:
-    """The agent started with `prompt` as its first message (one argument), or None."""
+TASK_PLACEHOLDERS = (PROMPT, *PROMPT_FILES)
+
+
+def task_argv(agent: str, prompt: str, facts: dict | None = None, *, prompt_file=None) -> list[str] | None:
+    """The agent started with `prompt` as its first message, or None (no task fact, not installed, or
+    a task argv without exactly one placeholder as a word of its own). The prompt is never in argv
+    (API 4): it waits in a private file, `prompt_file` when the caller wrote it already (e.g. with
+    write_private_file()), else a new one in task_dir() (0600, 0700 folder, removed a day later by
+    the next task); argv holds its path ("{prompt_file}") or the sentence naming it
+    ("{prompt_file_instruction}", and "{prompt}" of older facts)."""
     f = (AGENTS if facts is None else facts).get(agent)
     binary = shutil.which(agent)
     if f is None or not f.task or binary is None:
         return None
-    return [binary] + [prompt if a == "{prompt}" else a for a in f.task[1:]]
+    words = f.task[1:]
+    if sum(a in TASK_PLACEHOLDERS for a in words) != 1 \
+            or any(a not in TASK_PLACEHOLDERS and any(p in a for p in TASK_PLACEHOLDERS) for a in words):
+        return None
+    path = str(prompt_file) if prompt_file is not None else str(write_prompt_file(prompt, task_dir()))
+    return [binary] + fill_prompt_file([PROMPT_FILE_INSTRUCTION if a == PROMPT else a for a in words], path)
 
 
 def record_task(plugin: str, task: str, agent: str, result: str = "started") -> None:
     """A task given to an agent in a terminal: its tokens are its own session's (not known here)."""
     record(plugin, task, agent, None, True, result, kind="task")
+
+
+# --- private prompt files (API 4) ----------------------------------------------------------------
+
+PROMPT_FILE_AGE = 24 * 3600      # a prompt file left behind (a run that never ended, a task) goes after a day
+
+
+def prompt_file_instruction(path) -> str:
+    """The fixed sentence a "{prompt_file_instruction}" becomes: no word of the prompt, only where it is."""
+    return f"Your task is in {path}. Read that file and follow it."
+
+
+def fill_prompt_file(argv, path) -> list[str]:
+    """argv with "{prompt_file}" and "{prompt_file_instruction}" filled in for the file at path."""
+    return [str(path) if a == PROMPT_FILE else prompt_file_instruction(path) if a == PROMPT_FILE_INSTRUCTION
+            else a for a in argv]
+
+
+def _private_dir_ok(path: str) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == 0o700
+
+
+def prompt_dir(environ=None, *, app: str = "omarchy-plugin-ai", fallback=None) -> Path:
+    """Where private prompt files of runs without a terminal wait: $XDG_RUNTIME_DIR/<app>/prompts when
+    that runtime folder is a real 0700 folder of this account (tmpfs, gone at logout), else fallback
+    (an app's private state folder), else ($XDG_STATE_HOME or ~/.local/state)/omarchy-plugin-ai/prompts."""
+    env = os.environ if environ is None else environ
+    runtime = env.get("XDG_RUNTIME_DIR") or ""
+    if os.path.isabs(runtime) and _private_dir_ok(runtime) and app and "/" not in app and app not in (".", ".."):
+        return Path(runtime) / app / "prompts"
+    if fallback is not None:
+        return Path(fallback)
+    state = env.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    return Path(state) / "omarchy-plugin-ai/prompts"
+
+
+def task_dir(environ=None) -> Path:
+    """Where a task's prompt file waits for the agent in a terminal: inside the home folder the
+    session starts in, so the agent reads it without asking ($XDG_CACHE_HOME or ~/.cache)."""
+    env = os.environ if environ is None else environ
+    cache = env.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(cache) / "omarchy-plugin-ai/tasks"
+
+
+def pin_private_dir(folder) -> int:
+    """folder as a private prompt folder: created 0700 when missing (its parents as they are), never a
+    link itself, this account's, made 0700 through its descriptor; that descriptor (the caller closes
+    it). Raises OSError otherwise: nothing is written, made 0700 or removed through another folder."""
+    folder = os.fspath(folder)
+    Path(folder).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    before = os.lstat(folder)
+    if not stat.S_ISDIR(before.st_mode) or before.st_uid != os.geteuid():
+        raise PermissionError(f"Unsafe prompt folder: {folder}")
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        pinned = os.fstat(fd)
+        if not stat.S_ISDIR(pinned.st_mode) or pinned.st_uid != os.geteuid() \
+                or (pinned.st_dev, pinned.st_ino) != (before.st_dev, before.st_ino):
+            raise PermissionError(f"Unsafe prompt folder: {folder}")
+        os.fchmod(fd, 0o700)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _prune_at(fd: int, age: float = PROMPT_FILE_AGE) -> None:
+    """This account's regular .md files older than age in the pinned folder fd, looked at without
+    following links and removed through the descriptor."""
+    cutoff = time.time() - age
+    try:
+        names = os.listdir(fd)
+    except OSError:
+        return
+    for name in names:
+        if not name.endswith(".md"):
+            continue
+        try:
+            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and st.st_mtime < cutoff:
+                os.unlink(name, dir_fd=fd)
+        except OSError:
+            continue
+
+
+def write_private_file(folder, name: str, text: str, *, prune: bool = True) -> Path:
+    """text (NULs dropped) in a fresh 0600 file `name` in the pinned private folder (pin_private_dir),
+    never through a link (O_EXCL | O_NOFOLLOW; one by that name is replaced); old prompt files there
+    are pruned first. Its path."""
+    if not name or "/" in name or name in (".", ".."):
+        raise ValueError("bad prompt file name")
+    fd = pin_private_dir(folder)
+    try:
+        if prune:
+            _prune_at(fd)
+        try:
+            os.unlink(name, dir_fd=fd)
+        except FileNotFoundError:
+            pass
+        out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
+        try:
+            os.fchmod(out, 0o600)
+            data = _clean_text(text).encode("utf-8")
+            while data:
+                data = data[os.write(out, data):]
+        except BaseException:
+            os.close(out)
+            try:
+                os.unlink(name, dir_fd=fd)
+            except OSError:
+                pass
+            raise
+        os.close(out)
+        return Path(folder) / name
+    finally:
+        os.close(fd)
+
+
+def write_prompt_file(prompt: str, folder=None) -> Path:
+    """The prompt in a new private file with a random name (0600, never through a link) in folder
+    (prompt_dir() when None; pinned, old prompt files pruned first); its path. The caller deletes it
+    with delete_prompt_file() when the run has ended."""
+    import secrets
+    return write_private_file(prompt_dir() if folder is None else folder, secrets.token_hex(16) + ".md", prompt)
+
+
+def delete_prompt_file(path) -> None:
+    """Remove a prompt file of write_prompt_file() (a regular file only; gone already: fine)."""
+    if path is None:
+        return
+    try:
+        if stat.S_ISREG(os.lstat(path).st_mode):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def prune_prompt_files(folder, age: float = PROMPT_FILE_AGE) -> None:
+    """Prompt files older than age in folder, when it is a real private folder of this account;
+    nothing when it is missing or not one."""
+    try:
+        st = os.lstat(folder)
+    except OSError:
+        return
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
+        return
+    try:
+        fd = pin_private_dir(folder)
+    except OSError:
+        return
+    try:
+        _prune_at(fd, age)
+    finally:
+        os.close(fd)
 
 
 # --- the log -------------------------------------------------------------------------------------
@@ -461,7 +701,7 @@ def per_day(all_runs: list[dict], days: int = 14, now: dt.datetime | None = None
 # and of Maprisma Chords' ask_ai.dart: one-shot asks without tools, sign-in recognised per helper,
 # direct local servers, the port owner check and the unloading of models an ask loaded itself.
 
-ARGV_PROMPT_MAX = 128 * 1024 - 1     # Linux MAX_ARG_STRLEN: the longest prompt one argument carries
+ARGV_PROMPT_MAX = 128 * 1024 - 1     # kept for compatibility (API 2); ask() always sends prompts on stdin
 MAX_PROMPT = 1024 * 1024             # the longest prompt ask() sends at all (stdin or HTTP)
 MAX_LOCAL_REPLY = 2 * MAX_ANSWER     # one HTTP reply of a local server, headers included
 CONNECT_TIMEOUT = 0.5                # loopback connect
@@ -520,8 +760,9 @@ class AskError(RuntimeError):
 @dataclass(frozen=True)
 class HelperFacts:
     name: str
-    argv: tuple                  # the one-shot ask without tools; "{prompt}" where it goes unless stdin
-    stdin: bool = False          # the prompt goes to its stdin (no argv length limit)
+    argv: tuple                  # the one-shot ask without tools (never carries prompt text; prompt goes on stdin)
+    stdin: bool = True           # always True: prompt content goes on stdin, never in argv (process list)
+    stdin_format: str = "text"   # how the prompt is written there (STDIN_FORMATS): plain text, or agy's NDJSON
     output: str = "text"         # how the answer (and its tokens) come back (OUTPUTS)
     files: tuple = ()            # sign-in files below HOME: one there = signed in
     account: tuple = ()          # (variable, file): the sign-in file below the account folder it names
@@ -561,38 +802,41 @@ HELPERS = {
         web=((("exec",), ("--search", "exec")), (("-c", 'web_search="disabled"'), ())),
         schema=("--output-schema", "{schema}"), verified=True),
     "agy": HelperFacts(
-        # agy's -p takes the next word as the prompt: options first (the catalog's order fails).
-        "Antigravity CLI", ("agy", "--output-format", "text", "--mode=plan", "--sandbox", "-p", "{prompt}"),
-        keys=("GEMINI_API_KEY", "GOOGLE_API_KEY"), passed=_KEYRING, login="agy", signed_in=True,
+        # agy's -p needs the prompt as its argument; it reads stdin only as stream-json (one NDJSON
+        # user message, then EOF; checked with agy 1.5.22), and answers with a "result" event.
+        "Antigravity CLI",
+        ("agy", "--input-format", "stream-json", "--output-format", "stream-json", "--mode=plan", "--sandbox"),
+        stdin=True, stdin_format="agy-stream-json", output="agy-stream-json", keys=("GEMINI_API_KEY", "GOOGLE_API_KEY"), passed=_KEYRING, login="agy", signed_in=True,
         note="Plan mode in its sandbox."),
     "cursor-agent": HelperFacts(
         "Cursor CLI",
-        ("cursor-agent", "-p", "--mode", "ask", "--sandbox", "enabled", "--output-format", "text", "{prompt}"),
-        keys=("CURSOR_API_KEY",), passed=_KEYRING, login="cursor-agent login", signed_in=True,
+        ("cursor-agent", "-p", "--mode", "ask", "--sandbox", "enabled", "--output-format", "text"),
+        stdin=True, keys=("CURSOR_API_KEY",), passed=_KEYRING, login="cursor-agent login", signed_in=True,
         note="Ask mode in its sandbox."),
     "copilot": HelperFacts(
         "GitHub Copilot",
-        ("copilot", "-p", "{prompt}", "-s", "--no-ask-user", "--deny-tool=shell", "--deny-tool=write",
+        ("copilot", "-s", "--no-ask-user", "--deny-tool=shell", "--deny-tool=write",
          "--deny-tool=url", "--deny-tool=memory"),
-        keys=("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"), passed=_KEYRING, login="copilot",
+        stdin=True, keys=("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"), passed=_KEYRING, login="copilot",
         signed_in=True, note="Shell, file writes, web and memory denied."),
     "grok": HelperFacts(
         "Grok",
-        ("grok", "--no-auto-update", "-p", "{prompt}", "--output-format", "plain", "--permission-mode", "dontAsk",
+        ("grok", "--no-auto-update", "-p", "--output-format", "plain", "--permission-mode", "dontAsk",
          "--sandbox", "read-only"),
-        keys=("XAI_API_KEY", "GROK_API_KEY"), passed=("GROK_HOME", "OMARCHY_AGENT_GROK_HOME"), login="grok",
+        stdin=True, keys=("XAI_API_KEY", "GROK_API_KEY"), passed=("GROK_HOME", "OMARCHY_AGENT_GROK_HOME"), login="grok",
         signed_in=True, note="Read-only sandbox."),
     "hermes": HelperFacts(
         "Hermes", ("hermes", "chat", "--query-file", "-", "--oneshot", "-t", "todo", "--ignore-rules"),
         stdin=True, files=(".hermes/auth.json",), keys=("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"),
         login="hermes", note="In-memory task list only: no files, terminal, web or MCP.", verified=True),
     "omp": HelperFacts(
-        "Oh My Pi", ("omp", "-p", "--no-tools", "--no-extensions", "{prompt}"),
-        keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"), login="omp",
+        "Oh My Pi", ("omp", "-p", "--no-tools", "--no-extensions"),
+        stdin=True, keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"), login="omp",
         signed_in=True, note="No tools or extensions."),
     "openclaw": HelperFacts(
-        "OpenClaw", ("openclaw", "agent", "exec", "--config-override", '{"tools":{"deny":["*"]}}', "{prompt}"),
-        keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"), login="openclaw", signed_in=True,
+        "OpenClaw",
+        ("openclaw", "agent", "exec", "--config-override", '{"tools":{"deny":["*"]}}', "--message-file", "-"),
+        stdin=True, keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"), login="openclaw", signed_in=True,
         note="Every tool denied."),
     "pi": HelperFacts(
         "pi", ("pi", "-p", "--no-session", "--no-tools", "--no-mcp", "--no-extensions", "--no-context-files",
@@ -1230,8 +1474,9 @@ def _kill_group(proc: subprocess.Popen) -> None:
 
 def _run_helper(argv: list, data: bytes | None, *, env: dict, cwd: str, timeout: float, stopped,
                 max_bytes: int = MAX_ANSWER) -> tuple[bytes, bytes, int]:
-    """argv (no shell) in its own process group, `data` on stdin; (stdout, stderr tail, exit code).
-    Cancel, the deadline or too much output kill the whole group (AskError)."""
+    """argv (no shell) in its own process group, prompt `data` on stdin (never in process
+    arguments); returns (stdout, stderr tail, exit code). Cancel, the deadline or too much output
+    kill the whole group (AskError)."""
     try:
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env,
@@ -1324,10 +1569,12 @@ def _replace(parts: list, old: tuple, new: tuple) -> list:
 
 
 def ask_argv(helper_id: str, program: str, prompt: str, *, web: bool = False,
-             schema_file: str | None = None) -> tuple[list[str], bytes | None]:
-    """(argv, stdin) for one ask by a catalog helper: no shell; NULs dropped; a prompt in argv that
-    starts with "-" gets a space so it is never an option; ARGV_PROMPT_MAX guarded."""
+             schema_file: str | None = None) -> tuple[list[str], bytes]:
+    """(argv, stdin) for one ask by a catalog helper: no shell; NULs dropped; prompt content is
+    never passed in argv (always sent on stdin so other local users cannot see it in process args)."""
     facts = HELPERS[helper_id]
+    if not facts.stdin or any("{prompt}" in a for a in facts.argv):
+        raise AskError("helper must read prompt from stdin")
     parts = list(facts.argv[1:])
     if web:
         for old, new in facts.web:
@@ -1335,13 +1582,25 @@ def ask_argv(helper_id: str, program: str, prompt: str, *, web: bool = False,
     if schema_file and facts.schema:
         schema = [schema_file if a == "{schema}" else a for a in facts.schema]
         parts = parts[:-1] + schema + parts[-1:] if parts and parts[-1] == "-" else parts + schema
-    clean = prompt.replace("\x00", "")
-    if facts.stdin:
-        return [program] + [a for a in parts if a != "{prompt}"], clean.encode()
-    lone = f" {clean}" if clean.startswith("-") else clean
-    if len(lone.encode()) > ARGV_PROMPT_MAX:          # with the space it may get: what argv carries
-        raise AskError("the question is too long for this helper")
-    return [program] + [lone if a == "{prompt}" else a.replace("{prompt}", clean) for a in parts], None
+    if any("{prompt}" in a for a in parts):
+        raise AskError("helper must read prompt from stdin")
+    return [program] + parts, stdin_bytes(facts.stdin_format, _clean_text(prompt))
+
+
+def _clean_text(text: str) -> str:
+    """text without NULs and lone surrogates (e.g. a non-UTF-8 file name decoded with surrogateescape),
+    so it always encodes as UTF-8 (each surrogate becomes "?")."""
+    return text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+
+
+def stdin_bytes(fmt: str, prompt: str) -> bytes:
+    """The prompt as a helper reads it on stdin: plain text, or agy's one NDJSON user message."""
+    if fmt == "agy-stream-json":
+        message = {"event": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
+        return (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8", "replace")
+    if fmt != "text":
+        raise AskError("unknown stdin format")
+    return prompt.encode("utf-8", "replace")
 
 
 # ask(approved=…) to a helper id that is not in it: the user did not approve that helper for this data.
@@ -1471,17 +1730,19 @@ def ask(helper_id: str, prompt: str, *, schema: dict | None = None, plugin: str,
         timeout: float = TIMEOUT, web: bool = False, cancel=None, result_of=None, home=None,
         env=None, approved=None) -> str:
     """One answer as text from any helper id of helpers(): an agent through its one-shot argv
-    without tools (web=True: web search/fetch for the agents that can, Helper.web), a server model
-    through its server's chat completion (loopback only; the server may still pass it on). schema: the answer should be one JSON
-    object matching it (said in the prompt; Codex also gets it as --output-schema; local servers get it
-    as structured output at temperature 0 in their one request: a server that refuses it is an error).
-    The run and its tokens go into the shared log (server models: cost 0); result_of(answer) -> short
-    text, as in look_up (its error is raised as it is). cancel: a threading.Event or a callable; set,
-    the agent's process group is killed or the HTTP request closed. approved: for private data, the
-    helper ids the user explicitly approved for it (the plugin stores that consent per helper id,
-    names the destination and shows the forwarding warning when it asks, and lets the user take it
-    back); a helper id not in it raises AskError(NOT_APPROVED_ERROR) before anything runs. None: no
-    such limit (data the user sends with a click that names the destination). Raises AskError."""
+    without tools (prompt content is always passed on stdin, never in process arguments; web=True:
+    web search/fetch for the agents that can, Helper.web), or a server model through its server's
+    chat completion HTTP request body (loopback only; the server may still pass it on). schema: the
+    answer should be one JSON object matching it (said in the prompt; Codex also gets it as
+    --output-schema; local servers get it as structured output at temperature 0 in their one
+    request: a server that refuses it is an error). The run and its tokens go into the shared log
+    (server models: cost 0); result_of(answer) -> short text, as in look_up (its error is raised as
+    it is). cancel: a threading.Event or a callable; set, the agent's process group is killed or the
+    HTTP request closed. approved: for private data, the helper ids the user explicitly approved
+    for it (the plugin stores that consent per helper id, names the destination and shows the
+    forwarding warning when it asks, and lets the user take it back); a helper id not in it raises
+    AskError(NOT_APPROVED_ERROR) before anything runs. None: no such limit (data the user sends
+    with a click that names the destination). Raises AskError."""
     if not isinstance(helper_id, str) or not _ID.match(helper_id):
         raise AskError("unknown helper")
     home, env = _home_env(home, env)
@@ -1490,7 +1751,7 @@ def ask(helper_id: str, prompt: str, *, schema: dict | None = None, plugin: str,
     try:
         if not isinstance(prompt, str) or not prompt.strip():
             raise AskError("empty question")
-        prompt = prompt.replace("\x00", "")
+        prompt = _clean_text(prompt)
         if len(prompt.encode()) > MAX_PROMPT:
             raise AskError("the question is too long")
         if stopped():

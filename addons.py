@@ -46,6 +46,11 @@ LEGACY_NAMESPACE = "asterism-addon"
 LEGACY_SIGNERS = (f'{PRINCIPAL} namespaces="{LEGACY_NAMESPACE}" '
                   'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEIPZnfPIkyy+IX1J0jfB5g/U8U5jjJTapOogzlKrxlo')
 LEGACY_REASON = "made for Asterism, this app's old name"
+# A loaded agent add-on whose ask, research or project tables were left out: they would put the prompt
+# into process arguments, which other local accounts can read (signed before 2.3.5 / Maprisma 2.2.4;
+# adapter_data.argv_prompt_tables). Its other facts still work.
+PROMPT_ARGV_REASON = ("puts prompts into process arguments, which other accounts on this PC can read: its "
+                      "parts that would do so are off until the add-on is signed again")
 
 USER_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-agents-map/addons"
 # The add-ons that come with the plugin (signed like any other), next to its own files: the only ones
@@ -380,6 +385,9 @@ def load(addon: Addon, hooks: addon_api.Hooks = addon_api.HOOKS) -> Addon:
             agent_hooks = adapter_data.hooks_module(command) \
                 if isinstance(command, str) and (not addon.provides or command in addon.provides) else None
             api.add_harness(adapter_data.harness(facts, f"{addon.id}/agent.toml", agent_hooks))
+            refused = adapter_data.argv_prompt_tables(facts)
+            if refused:
+                addon.reason = f"{PROMPT_ARGV_REASON} ({', '.join(refused)})"
         if addon.kind == "provider":
             # A data add-on: the built-in providers it names, shown through it (an addon.py is never run).
             built_in = {p.key: p for p in providers.built_in_local() + providers.built_in_online()}

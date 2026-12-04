@@ -50,8 +50,8 @@ class FakeCenter:
         self.fail = {}
         self.results = {}
         self.profiles = [{"id": "claude", "name": "Claude Code", "access_modes": ["read-only", "project-edit"],
-                          "plan_argv": ["claude", "-p", "{prompt}"], "run_argv": ["claude", "{prompt}"],
-                          "setup_argv": ["claude", "{prompt}"]}]
+                          "stdin": True, "plan_argv": ["claude", "-p"], "run_argv": ["claude"],
+                          "setup_argv": ["claude"]}]
 
     def view(self, pid):
         found = next(p for p in self.projects if p["id"] == pid)
@@ -207,7 +207,7 @@ class TextsTest(unittest.TestCase):
         found = texts.agent_abilities({"model_option": "--model", "provider_option": "--provider",
                                        "native_subagents": True, "subagent_option": "--agents",
                                        "subagent_definitions": {"reviewer": {"description": "Review"}},
-                                       "setup_argv": ["x", "{prompt}"]}, "project-edit")
+                                       "setup_argv": ["x"]}, "project-edit")
         self.assertEqual(found["cannot"], [])
         self.assertIn("Edit project files", found["can"])
         self.assertEqual(found["here"], "In this team: edits project files")
@@ -669,9 +669,9 @@ class ProjectPageTest(ControllerCase):
 
 COMMANDS_PROFILE = {
     "id": "claude", "name": "Claude Code", "access_modes": ["read-only", "project-edit", "project-commands"],
-    "plan_argv": ["claude", "-p", "{prompt}"], "run_argv": ["claude", "edit", "{prompt}"],
-    "run_commands_argv": ["claude", "commands", "{prompt}"], "run_commands_push_argv": ["claude", "push", "{prompt}"],
-    "setup_argv": ["claude", "{prompt}"], "permissions": "Edits and runs commands.",
+    "stdin": True, "plan_argv": ["claude", "-p"], "run_argv": ["claude", "edit"],
+    "run_commands_argv": ["claude", "commands"], "run_commands_push_argv": ["claude", "push"],
+    "setup_argv": ["claude"], "permissions": "Edits and runs commands.",
     "capabilities": {
         "read-only": dict.fromkeys(("edit", "shell", "network", "outside_project", "git_commit", "git_push"), False),
         "project-edit": {"edit": True, "shell": False, "network": False, "outside_project": False,
@@ -988,8 +988,8 @@ class RealCenterTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         folder = os.path.realpath(self.tmp.name)
         self.folder = folder
-        profiles = [{"id": "fixture", "name": "Fixture agent", "installed": True,
-                     "plan_argv": ["/fixture/agent", "{prompt}"], "run_argv": ["/fixture/agent", "{prompt}"]}]
+        profiles = [{"id": "fixture", "name": "Fixture agent", "installed": True, "stdin": True,
+                     "plan_argv": ["/fixture/agent"], "run_argv": ["/fixture/agent"]}]
         self.center = pc.ProjectCenter(Path(folder) / "data", agent_profiles=lambda: profiles,
                                        runtime_profiles=lambda: [], authorize=lambda _a: None,
                                        runner=lambda *a: (_ for _ in ()).throw(ProjectError("project_agent_unavailable")),

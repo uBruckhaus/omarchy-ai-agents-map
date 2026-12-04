@@ -77,8 +77,10 @@ reader = "copilot"
 # an untrusted folder skips its workspace MCP servers and repository hooks; user-level hooks and
 # plugins cannot be switched off by a flag. No --sandbox: the shell is not available at all.
 [project]
-plan = ["copilot", "-p", "{prompt}", "-s", "--no-ask-user", "--no-auto-update", "--disable-builtin-mcps", "--disallow-temp-dir", "--available-tools=view,glob,grep,rg", "--deny-tool=shell", "--deny-tool=write", "--deny-tool=url", "--deny-tool=memory"]
-run = ["copilot", "-p", "{prompt}", "-s", "--no-ask-user", "--no-auto-update", "--disable-builtin-mcps", "--disallow-temp-dir", "--available-tools=view,glob,grep,rg,edit,create,apply_patch", "--allow-tool=write", "--deny-tool=shell", "--deny-tool=url", "--deny-tool=memory"]
+# Since 2.3.5 the prompt is piped to stdin (no -p): `copilot --help` names "-i, -p, or piped stdin".
+stdin = true
+plan = ["copilot", "-s", "--no-ask-user", "--no-auto-update", "--disable-builtin-mcps", "--disallow-temp-dir", "--available-tools=view,glob,grep,rg", "--deny-tool=shell", "--deny-tool=write", "--deny-tool=url", "--deny-tool=memory"]
+run = ["copilot", "-s", "--no-ask-user", "--no-auto-update", "--disable-builtin-mcps", "--disallow-temp-dir", "--available-tools=view,glob,grep,rg,edit,create,apply_patch", "--allow-tool=write", "--deny-tool=shell", "--deny-tool=url", "--deny-tool=memory"]
 permissions = "Planning and review only read and search project files. Execution may also create and edit files inside the project folder; shell commands, web access, memory and the built-in MCP servers are disabled. Only these file tools reach the model, but your own hooks, plugins and MCP servers still start (and repository hooks in a folder you already trusted in Copilot)."
 model_option = "--model"
 # Declared from the argv (edit tools, --deny-tool=shell); not verified live. The Omarchy probe

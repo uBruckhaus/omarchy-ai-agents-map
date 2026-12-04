@@ -59,7 +59,8 @@ reader = "opencode"
 hook = true
 
 [ask]                                  # one prompt, one answer (the first-agent guide's test)
-argv = ["opencode", "run", "{prompt}"]
+# Since 2.3.5 the prompt waits in a private file it reads (`opencode run --help` documents no stdin).
+argv = ["opencode", "run", "{prompt_file_instruction}"]
 note = "tools are not switched off, but it asks before using one (no --auto); the test's question needs none"
 
 # No [project] (AI Project Center): no argv-only way to fence it. Every built-in agent, plan and explore

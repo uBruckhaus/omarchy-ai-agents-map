@@ -185,20 +185,23 @@ def researchers(installed) -> list[str]:
 
 
 def research_command(researcher: str, prompt: str, schema_file: Path) -> list[str]:
-    """The look-up's argv. Its adapter's argv without "{prompt}": the prompt goes on stdin
-    (research_input), so what was asked never shows in the process list (/proc/<pid>/cmdline)."""
+    """The look-up's argv: its adapter's argv with "{schema}" filled in. The prompt goes on stdin
+    (research_input), so what was asked never shows in the process list (/proc/<pid>/cmdline); an
+    argv that would carry it is refused (the loader leaves such a research table out, 2.3.5)."""
     import harnesses
+    import plugin_ai
     argv: tuple[str, ...] = harnesses.get(researcher).research
+    if not argv or plugin_ai.shows_prompt(argv):
+        raise ValueError("The look-up would show its prompt")
     binary = shutil.which(researcher) or researcher
     import agent_guard
-    fill = {"{prompt}": prompt, "{schema}": str(schema_file)}
-    return agent_guard.background(researcher, [binary] + [fill.get(a, a) for a in argv[1:]])
+    return agent_guard.background(researcher, [binary] + [str(schema_file) if a == "{schema}" else a
+                                                          for a in argv[1:]])
 
 
-def research_input(researcher: str, prompt: str) -> bytes | None:
-    """The prompt for the look-up's stdin, None when its argv carries it (an older adapter)."""
-    import harnesses
-    return None if "{prompt}" in harnesses.get(researcher).research else prompt.encode("utf-8")
+def research_input(researcher: str, prompt: str) -> bytes:
+    """The prompt for the look-up's stdin (NULs dropped): always, never in argv (2.3.5)."""
+    return prompt.replace("\x00", "").encode("utf-8", "replace")
 
 
 def first_json(text: str):

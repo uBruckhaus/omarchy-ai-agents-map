@@ -39,8 +39,9 @@
  "ask": [
   "opencode",
   "run",
-  "{prompt}"
+  "{prompt_file_instruction}"
  ],
+ "ask_stdin": false,
  "games": [],
  "effort": [],
  "configure": [],

@@ -812,8 +812,12 @@ class FirstAgentPage:
                 step("ask")
             work_dir = agent_profiles.WORK_DIR
             work_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            # The test question never goes into argv (2.3.5): on its stdin, or in a file its argv names.
+            stdin = first_agent.verify_input(route.agent)
+            if stdin is None:
+                first_agent.verify_file(work_dir)
             out, ok = ai_helper._bounded(argv, max_bytes=64 * 1024, timeout=180, cwd=str(work_dir),
-                                         merge_stderr=False)
+                                         merge_stderr=False, stdin=stdin)
             answer = first_agent.answer_ok(out, ok)
             if not answer:
                 raise RuntimeError(_("no answer (is it signed in, and its model loaded?)"))

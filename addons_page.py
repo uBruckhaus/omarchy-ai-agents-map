@@ -571,6 +571,10 @@ class AddonsPage:
         if item.state == "failed":
             self.settings_heading(box, _("Why it is not loaded"))
             self.note(box, item.reason)
+        elif item.state == "on" and item.reason:
+            # Loaded, with parts left out (addons.PROMPT_ARGV_REASON: prompts in process arguments).
+            self.settings_heading(box, _("Left out"))
+            self.note(box, item.reason)
         if item.state == "builtin":
             self.note(box, _("Part of AI Agents Map itself: always there, nothing to install or remove for it."))
             if item.target:

@@ -218,6 +218,12 @@ class InstallDialog:
         if argv is None:
             self.toast(_("No agent here can take a task (Claude Code, Codex)."), 6)
             return False
+        try:
+            # The text the argv points to (never in argv itself): private, just before the session starts.
+            ai_helper.write_task_prompt(prompt)
+        except (OSError, ValueError) as error:
+            self.toast(_("The task could not be handed over: {0}").format(error), 8)
+            return False
         import agent_details
         import ai_protocol
         name = ai_helper.name_of(agent)

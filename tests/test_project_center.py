@@ -94,10 +94,11 @@ class CenterCase(unittest.TestCase):
         self.workspace = str((self.root / "workspace"))
         os.mkdir(self.workspace)
         self.workspace = os.path.realpath(self.workspace)
-        self.profiles = [{"id": "fixture", "name": "Fixture agent", "installed": True,
-                          "plan_argv": ["/fixture/agent", "read-only", "{prompt}"],
-                          "run_argv": ["/fixture/agent", "workspace-write", "{prompt}"],
-                          "setup_argv": ["/fixture/agent", "no-tools", "{prompt}"],
+        # The prompt on stdin (2.3.5: never in argv); test_prompt_* cover prompt files and agy.
+        self.profiles = [{"id": "fixture", "name": "Fixture agent", "installed": True, "stdin": True,
+                          "plan_argv": ["/fixture/agent", "read-only"],
+                          "run_argv": ["/fixture/agent", "workspace-write"],
+                          "setup_argv": ["/fixture/agent", "no-tools"],
                           # Task 104: every fact, so a plan's keywords leave no gap here.
                           "capabilities": {"project-edit": dict.fromkeys(
                               ("edit", "shell", "network", "outside_project", "git_commit", "git_push"), True)}}]
@@ -309,7 +310,7 @@ class LifecycleTest(CenterCase):
         self.center.call("plan", {"id": item["id"], "revision": item["revision"]})
         wait_until(lambda: len(self.processes) == 1)
         self.assertEqual(self.commands[0][:2], ["/fixture/agent", "read-only"])
-        self.assertIn("Create a concrete implementation plan", self.commands[0][-1])
+        self.assertIn("Create a concrete implementation plan", self.inputs[0])
         self.assertEqual(self.directories[0], self.workspace)
         self.processes[0].finish("1. Change it. 2. Test it.")
         wait_until(lambda: len(self.processes) == 2)       # the reviewer reviews the plan, read-only
@@ -329,8 +330,8 @@ class LifecycleTest(CenterCase):
             wait_until(lambda: len(self.processes) == 3 + n)
             self.assertEqual(self.commands[2 + n][1], mode)
             self.processes[2 + n].finish(text)
-        self.assertIn("Write tests.", self.commands[3][-1])
-        self.assertIn("Lead done.", self.commands[3][-1])            # the handoff
+        self.assertIn("Write tests.", self.inputs[3])
+        self.assertIn("Lead done.", self.inputs[3])            # the handoff
         self.idle()
         done = self.get(item["id"])
         self.assertEqual(done["status"], "completed")
@@ -350,7 +351,7 @@ class LifecycleTest(CenterCase):
 
     def test_a_changed_profile_invalidates_approval(self):
         item = self.approve(self.save(plan="The plan."))
-        self.profiles[0]["run_argv"] = ["/fixture/agent", "changed", "{prompt}"]
+        self.profiles[0]["run_argv"] = ["/fixture/agent", "changed"]
         self.center.discovery_generation += 1
         self.assertFalse(self.get(item["id"])["approval_valid"])
         self.assertEqual(self.card(item["id"])["activity"], "approve_again")
@@ -371,8 +372,8 @@ class LifecycleTest(CenterCase):
         self.center.call("continue", {"id": item["id"], "revision": paused["revision"],
                                       "acknowledge_interrupted": True})
         wait_until(lambda: len(self.processes) == 2)
-        self.assertIn("Half of the work.", self.commands[1][-1])
-        self.assertIn("never repeat an uncertain side effect", self.commands[1][-1])
+        self.assertIn("Half of the work.", self.inputs[1])
+        self.assertIn("never repeat an uncertain side effect", self.inputs[1])
         self.assertEqual(self.commands[1][1], "workspace-write")      # the unfinished lead again
         self.processes[1].finish("Lead done.")
         wait_until(lambda: len(self.processes) == 3)
@@ -421,6 +422,7 @@ class LifecycleTest(CenterCase):
         self.assertEqual(len(self.processes), 1)
 
     def test_prompt_size_guard_and_stdin_profiles(self):
+        # 2.3.5: the cap bounds what one assignment is given, on stdin too (it is never in argv).
         self.center.detach()
         self.center = self.make(prompt_limit=2000)
         ready = self.approve(self.save(plan="p" * 3000))
@@ -428,7 +430,8 @@ class LifecycleTest(CenterCase):
         self.idle()
         self.assertEqual(self.processes, [])
         self.assertEqual(self.get(ready["id"])["events"][-1]["text"], "project_prompt_too_large")
-        self.profiles[0].update(stdin=True, run_argv=["/fixture/agent", "workspace-write"])
+        self.center.detach()
+        self.center = self.make()
         again = self.approve(self.get(ready["id"]))
         self.center.call("continue", {"id": ready["id"], "revision": again["revision"],
                                       "acknowledge_interrupted": True})
@@ -436,8 +439,78 @@ class LifecycleTest(CenterCase):
         self.assertNotIn("p" * 3000, " ".join(self.commands[0]))
         self.assertIn("p" * 3000, self.inputs[0])
 
+    def test_prompt_never_in_argv_templates(self):
+        # 2.3.5: "{prompt}" anywhere, a prompt file next to stdin, neither, or two files: refused.
+        item = self.save(plan="Plan.")
+        for profile in ({"run_argv": ["/fixture/agent", "{prompt}"]},
+                        {"run_argv": ["/fixture/agent", "{prompt_file}"]},
+                        {"stdin": None, "run_argv": ["/fixture/agent"]},
+                        {"stdin": None, "run_argv": ["/fixture/agent", "{prompt_file}", "{prompt_file}"]},
+                        {"stdin": None, "run_argv": ["/fixture/agent", "--file={prompt_file}"]},
+                        {"stdin": "base64", "run_argv": ["/fixture/agent"]}):
+            with self.subTest(profile=profile):
+                self.profiles[0].update(profile)
+                if self.profiles[0].get("stdin") is None:
+                    self.profiles[0].pop("stdin")
+                self.assertCode("project_profile_invalid", self.center.call, "review",
+                                {"id": item["id"], "revision": item["revision"], "approved": True})
+                self.profiles[0]["stdin"] = True
+        self.assertFalse(pc._valid_template({"plan_argv": ["x"], "stdin": None}, "plan_argv"))
+        self.assertTrue(pc._valid_template({"plan_argv": ["x", "-i", "{prompt_file}"]}, "plan_argv"))
+        self.assertTrue(pc._valid_template({"plan_argv": ["x"], "stdin": "agy-stream-json"}, "plan_argv"))
+
+    def test_prompt_file_profiles_get_a_private_file_removed_after_the_run(self):
+        # goose: no stdin, the prompt in a private file argv names (0600 in a 0700 folder).
+        self.profiles[0].pop("stdin")
+        self.profiles[0].update(plan_argv=["/fixture/agent", "-i", "{prompt_file}"],
+                                run_argv=["/fixture/agent", "{prompt_file_instruction}"])
+        item = self.save()
+        self.center.call("plan", {"id": item["id"], "revision": item["revision"]})
+        wait_until(lambda: len(self.processes) == 1)
+        path = Path(self.commands[0][2])
+        self.assertIsNone(self.inputs[0])
+        self.assertEqual(path.parent, self.center.directory / "prompts")     # no private XDG_RUNTIME_DIR here
+        self.assertIn("Create a concrete implementation plan", path.read_text())
+        self.assertEqual((stat.S_IMODE(path.stat().st_mode), stat.S_IMODE(path.parent.stat().st_mode)),
+                         (0o600, 0o700))
+        self.assertFalse(any("Create a concrete" in a for a in self.commands[0]))
+        self.processes[0].finish("1. Do it.", 0)
+        wait_until(lambda: self.get(item["id"])["status"] == "awaiting_review")
+        self.assertFalse(path.exists())                                       # removed after the run
+        ready = self.approve(self.get(item["id"]))
+        self.center.call("run", {"id": ready["id"], "revision": ready["revision"]})
+        wait_until(lambda: len(self.processes) == 2)
+        argv = self.commands[1]
+        self.assertTrue(argv[1].startswith("Your task is in ") and argv[1].endswith(". Read that file and follow it."))
+        self.processes[1].finish("done", 0)
+        self.idle()
+        self.assertEqual(list((self.center.directory / "prompts").iterdir()), [])
+
+    def test_agy_reads_one_stream_json_event_and_answers_in_events(self):
+        self.profiles[0]["stdin"] = "agy-stream-json"
+        item = self.save()
+        self.center.call("plan", {"id": item["id"], "revision": item["revision"]})
+        wait_until(lambda: len(self.processes) == 1)
+        event = json.loads(self.inputs[0])
+        self.assertEqual(event["event"], "user")
+        self.assertIn("Create a concrete implementation plan", event["message"]["content"][0]["text"])
+        self.assertTrue(self.inputs[0].endswith("\n"))
+        self.processes[0].add('{"event": "init"}\n{"event": "step_update", "text": "thinking"}\n')
+        self.processes[0].finish('{"event": "result", "result": {"status": "SUCCESS", "response": "1. The plan."}}\n', 0)
+        wait_until(lambda: self.get(item["id"])["status"] == "awaiting_review")
+        self.assertEqual(self.get(item["id"])["plan"].strip(), "1. The plan.")
+
+    def test_agy_text(self):
+        events = ['{"event":"init"}\n{"event":"result","result":{"status":"SUC', 'CESS","response":"Hi"}}\nplain line\n',
+                  '{"event":"result","result":{"status":"ERROR","error":{"message":"no quota"}}}']
+        self.assertEqual("".join(pc.agy_text(events)), "Hi\nplain line\nagy: no quota\n")
+        long = ["x" * 50, "y" * 60 + "\nok\n", "z" * 200]
+        self.assertEqual(list(pc.agy_text(long, max_line=100)),
+                         ["agy: an output line longer than 100 characters was left out\n", "ok\n",
+                          "agy: an output line longer than 100 characters was left out\n"])
+
     def test_launch_templates_are_checked(self):
-        self.profiles[0]["run_argv"] = ["/fixture/agent", "--", "{prompt}"]
+        self.profiles[0]["run_argv"] = ["/fixture/agent", "--"]
         item = self.save(plan="Plan.")
         self.assertCode("project_profile_invalid", self.center.call, "review",
                         {"id": item["id"], "revision": item["revision"], "approved": True})
@@ -452,9 +525,9 @@ class LifecycleTest(CenterCase):
         item = self.started([{"agent": "fixture", "role": "lead", "runtime": "runtime",
                               "provider": "local-provider", "model": "tiny-model", "subagents": ["reviewer"]}])
         argv = self.commands[0]
-        self.assertEqual(argv[3:7], ["--provider", "local-provider", "--model", "tiny-model"])
-        self.assertEqual(argv[7], "--agents")
-        self.assertEqual(json.loads(argv[8]), {"reviewer": {"description": "d", "prompt": "p"}})
+        self.assertEqual(argv[2:6], ["--provider", "local-provider", "--model", "tiny-model"])
+        self.assertEqual(argv[6], "--agents")
+        self.assertEqual(json.loads(argv[7]), {"reviewer": {"description": "d", "prompt": "p"}})
         self.assertIsNotNone(item)
 
     def test_agent_environment_drops_session_variables(self):
@@ -738,8 +811,8 @@ class MessageTest(CenterCase):
         self.assertEqual(self.card(item["id"])["messages_queued"], 1)
         self.processes[0].finish("Lead done.")
         wait_until(lambda: len(self.processes) == 2)
-        self.assertEqual(self.commands[1][-1].count(text), 1)
-        self.assertIn("Messages from the user", self.commands[1][-1])
+        self.assertEqual(self.inputs[1].count(text), 1)
+        self.assertIn("Messages from the user", self.inputs[1])
         current = self.get(item["id"])
         stored = current["messages"][0]
         self.assertEqual(stored["state"], "delivered")
@@ -748,8 +821,8 @@ class MessageTest(CenterCase):
         self.assertIn("message_delivered", self.types(current))
         self.processes[1].finish("Implemented.")
         wait_until(lambda: len(self.processes) == 3)
-        self.assertEqual(self.commands[2][-1].count(text), 1)            # in the handoff only
-        self.assertNotIn("Messages from the user", self.commands[2][-1])
+        self.assertEqual(self.inputs[2].count(text), 1)            # in the handoff only
+        self.assertNotIn("Messages from the user", self.inputs[2])
         self.processes[2].finish("No findings.")
         self.idle()
 
@@ -788,7 +861,7 @@ class MessageTest(CenterCase):
         self.center.call("continue", {"id": item["id"], "revision": current["revision"],
                                       "acknowledge_interrupted": True})
         wait_until(lambda: len(self.processes) == 2)
-        self.assertEqual(self.commands[1][-1].count("When you continue, check the tests."), 1)
+        self.assertEqual(self.inputs[1].count("When you continue, check the tests."), 1)
 
     def test_send_now_pauses_and_continues_with_the_handoff_and_the_message(self):
         item = self.started([{"agent": "fixture", "role": "lead"}, {"agent": "fixture", "role": "implementer"}])
@@ -801,8 +874,8 @@ class MessageTest(CenterCase):
         self.assertTrue(self.processes[0].stopped)
         wait_until(lambda: len(self.processes) == 2)
         self.assertEqual(self.commands[1][1], "workspace-write")
-        self.assertEqual(self.commands[1][-1].count(text), 1)
-        self.assertIn("Partial progress.", self.commands[1][-1])
+        self.assertEqual(self.inputs[1].count(text), 1)
+        self.assertIn("Partial progress.", self.inputs[1])
         current = self.get(item["id"])
         self.assertEqual(current["status"], "running")
         self.assertNotEqual(current["run_id"], item["run_id"])
@@ -817,7 +890,7 @@ class MessageTest(CenterCase):
     def test_send_now_that_cannot_continue_keeps_the_message_queued(self):
         item = self.started([{"agent": "fixture", "role": "lead"}])
         original = self.profiles[0]["run_argv"]
-        self.profiles[0]["run_argv"] = ["/fixture/agent", "changed", "{prompt}"]
+        self.profiles[0]["run_argv"] = ["/fixture/agent", "changed"]
         sent = self.message(item, "Use the staging database.", "now")
         self.assertEqual((sent["continued"], sent["reason"]), (False, "project_plan_not_approved"))
         self.assertEqual(sent["project"]["status"], "paused")
@@ -827,7 +900,7 @@ class MessageTest(CenterCase):
         self.center.call("continue", {"id": item["id"], "revision": sent["project"]["revision"],
                                       "acknowledge_interrupted": True})
         wait_until(lambda: len(self.processes) == 2)
-        self.assertEqual(self.commands[1][-1].count("Use the staging database."), 1)
+        self.assertEqual(self.inputs[1].count("Use the staging database."), 1)
 
     def test_a_launch_that_never_started_keeps_the_message_queued(self):
         item = self.started([{"agent": "fixture", "role": "lead"}, {"agent": "fixture", "role": "implementer"}])
@@ -889,8 +962,9 @@ if mode == "tree":
         os._exit(0)
     print("tree up", flush=True)
     time.sleep(300)
-print("mode", mode, "session", os.environ.get("CLAUDECODE", "none"), "prompt words", len(sys.argv) - 2)
-print(sys.argv[-1][:40])
+prompt = sys.stdin.read()                 # the prompt on stdin, never in argv (2.3.5)
+print("mode", mode, "session", os.environ.get("CLAUDECODE", "none"), "argv words", len(sys.argv) - 2)
+print(prompt[:40])
 """
 
 
@@ -902,8 +976,8 @@ class SupervisorTest(CenterCase):
         self.center.detach()
         script = self.root / "agent.py"
         script.write_text(AGENT)
-        self.profiles[0].update(plan_argv=[sys.executable, str(script), "read", "{prompt}"],
-                                run_argv=[sys.executable, str(script), "write", "{prompt}"])
+        self.profiles[0].update(plan_argv=[sys.executable, str(script), "read"],
+                                run_argv=[sys.executable, str(script), "write"])
         self.center = self.make(runner=None, environment={**os.environ, "CLAUDECODE": "1"})
 
     def test_an_assignment_runs_supervised_without_session_variables(self):
@@ -911,13 +985,13 @@ class SupervisorTest(CenterCase):
         self.center.call("run", {"id": item["id"], "revision": item["revision"]})
         wait_until(lambda: self.get(item["id"])["status"] == "completed", timeout=20)
         done = self.get(item["id"])
-        self.assertIn("mode write session none prompt words 1", done["output"])
+        self.assertIn("mode write session none argv words 0", done["output"])
         self.assertIn("Project: A project", done["output"])
         self.assertFalse(done["processes_stopping"])
 
     def test_pause_stops_the_whole_tree_and_releases_the_run_lock(self):
         script = self.profiles[0]["run_argv"][1]
-        self.profiles[0]["run_argv"] = [sys.executable, script, "tree", "{prompt}"]
+        self.profiles[0]["run_argv"] = [sys.executable, script, "tree"]
         item = self.approve(self.save(plan="The plan."))
         self.center.call("run", {"id": item["id"], "revision": item["revision"]})
         marker = Path(self.workspace) / "grandchild.pid"
@@ -1339,7 +1413,7 @@ class ReviewRoundTwoTest(CenterCase):
         script = self.root / "dying.py"
         script.write_text(DYING_SUPERVISOR)
         self.center.detach()
-        self.profiles[0]["run_argv"] = [sys.executable, "-c", "pass", "{prompt}"]
+        self.profiles[0]["run_argv"] = [sys.executable, "-c", "pass"]
         self.center = self.make(runner=None, supervisor=[sys.executable, str(script)])
 
         def runner(argv, cwd, env, input_text, lock, may_launch):
@@ -1832,7 +1906,7 @@ class ReviewRoundSixTest(CenterCase):
             self.assertLessEqual(len(scans), 4, "assignment kept rescanning")
             with self.center._lock:
                 self.center.discovery_generation += 1
-            return [dict(self.profiles[0], plan_argv=["/fixture/agent", f"scan-{len(scans)}", "{prompt}"])]
+            return [dict(self.profiles[0], plan_argv=["/fixture/agent", f"scan-{len(scans)}"])]
         self.center.agent_profiles = profiles
         self.center.call("plan", {"id": item["id"], "revision": item["revision"]})
         wait_until(lambda: self.processes or not self.center._active)
@@ -2138,6 +2212,10 @@ class AdapterProjectTest(unittest.TestCase):
         self.assertEqual(found["claude"]["plan_argv"][0], "claude")
         self.assertEqual(found["claude"]["models"], ["claude-opus-5"])
         self.assertTrue(found["claude"]["native_subagents"])
+        # The prompt on stdin (2.3.5): the profile says so, and no template carries it.
+        self.assertIs(found["claude"]["stdin"], True)
+        self.assertTrue(pc._valid_template(found["claude"], "plan_argv"))
+        self.assertFalse(any("{prompt" in a for a in found["claude"]["plan_argv"]))
 
     def test_default_profiles_pass_a_phase_env_only_when_declared(self):
         import agents as agents_mod
@@ -2148,6 +2226,8 @@ class AdapterProjectTest(unittest.TestCase):
                 mock.patch("online_models.choices", return_value=[]):
             found = {p["id"]: p for p in pc.default_agent_profiles()}
         self.assertEqual(found["goose"]["setup_env"], {"GOOSE_MODE": "chat"})
+        self.assertIsNone(found["goose"]["stdin"])                         # goose: a private prompt file
+        self.assertTrue(pc._valid_template(found["goose"], "plan_argv"))
         for phase in ("plan", "run"):
             self.assertNotIn(f"{phase}_env", found["goose"])
         for phase in ("plan", "run", "setup"):
@@ -2263,7 +2343,7 @@ class CoreRegressionTest(CenterCase):
         self.assertEqual(current["messages"][0]["delivered_to"], {
             "phase": "execution", "position": 1, "agent": "fixture", "role": "implementer",
         })
-        self.assertIn("Keep backwards compatibility.", self.commands[1][-1])
+        self.assertIn("Keep backwards compatibility.", self.inputs[1])
         self.assertCode("project_message_delivered", self.center.call, "message_drop",
                         {"id": item["id"], "message_id": msg_id})
         self.processes[1].finish("Implemented.")
@@ -2405,8 +2485,8 @@ class CoreRegressionTest(CenterCase):
     def test_detach_while_running_stops_setsid_grandchild_through_supervisor(self):
         script = self.root / "agent.py"
         script.write_text(AGENT)
-        self.profiles[0].update(plan_argv=[sys.executable, str(script), "read", "{prompt}"],
-                                run_argv=[sys.executable, str(script), "tree", "{prompt}"])
+        self.profiles[0].update(plan_argv=[sys.executable, str(script), "read"],
+                                run_argv=[sys.executable, str(script), "tree"])
         self.center.detach()
         self.center = self.make(runner=None, environment={**os.environ, "CLAUDECODE": "1"})
         item = self.approve(self.save(plan="The plan."))
@@ -2563,11 +2643,11 @@ class ProjectAccessTest(CenterCase):
         """A Codex-like adapter: Edit files can't commit, Edit + commands can, push only in the push variant."""
         self.profiles[0].update({
             "access_modes": ["read-only", "project-edit", "project-commands"],
-            "run_commands_argv": ["/fixture/agent", "commands", "{prompt}"],
+            "run_commands_argv": ["/fixture/agent", "commands"],
             "capabilities": {"read-only": facts(), "project-edit": facts("edit", "shell"),
                              "project-commands": facts("edit", "shell", "outside_project", "git_commit")}})
         if push:
-            self.profiles[0]["run_commands_push_argv"] = ["/fixture/agent", "push", "{prompt}"]
+            self.profiles[0]["run_commands_push_argv"] = ["/fixture/agent", "push"]
             self.profiles[0]["capabilities"]["project-commands-push"] = facts(
                 "edit", "shell", "network", "outside_project", "git_commit", "git_push")
         if marker is not None:
@@ -2656,7 +2736,7 @@ class ProjectAccessTest(CenterCase):
         self.run_it(item)
         wait_until(lambda: len(self.processes) == 1)
         self.assertEqual(self.commands[0][:2], ["/fixture/agent", "push"])
-        prompt = self.commands[0][2]
+        prompt = self.inputs[0]
         self.assertIn("git push: yes", prompt)
         self.assertIn("fenced block named not_done", prompt)
         self.assertIn("Run each command as written", prompt)
@@ -2675,7 +2755,7 @@ class ProjectAccessTest(CenterCase):
         self.run_it(item)
         wait_until(lambda: len(self.processes) == 2)
         self.assertEqual(self.commands[1][:2], ["/fixture/agent", "commands"])
-        self.assertIn("git push: no", self.commands[1][2])
+        self.assertIn("git push: no", self.inputs[1])
         self.processes[1].finish("Done.")
         self.idle()
         item = self.get(item["id"])
@@ -2711,12 +2791,12 @@ class ProjectAccessTest(CenterCase):
         self.assertEqual(item["accepted_gaps"], [])
         self.run_it(item)
         wait_until(lambda: len(self.processes) == 1)
-        self.assertIn("install outside the project: no", self.commands[0][2])
+        self.assertIn("install outside the project: no", self.inputs[0])
         self.processes[0].finish("Edited.\n```not_done\n- cargo test: denied\n- install: not allowed\n```")
         wait_until(lambda: len(self.processes) == 2)
         self.processes[1].finish("agent: no output produced\n```not_done\nNone\n```")
         wait_until(lambda: len(self.processes) == 3)
-        reviewer_prompt = self.commands[2][-1]
+        reviewer_prompt = self.inputs[2]
         self.assertNotIn("fenced block named not_done", reviewer_prompt)   # reviewers report findings, not steps
         self.assertNotIn("Your access in this session", reviewer_prompt)
         self.processes[2].finish("no output produced\n```not_done\n- left by the reviewer\n```")
@@ -2879,7 +2959,7 @@ class ProjectAccessTest(CenterCase):
         outside.mkdir()
         self.profiles[0].update(
             access_modes=["read-only", "project-edit", "project-commands"],
-            run_commands_argv=["/fixture/agent", "commands", "--add-dir", ".git", "{prompt}"],
+            run_commands_argv=["/fixture/agent", "commands", "--add-dir", ".git"],
             capabilities={"read-only": facts(), "project-edit": facts("edit"),
                           "project-commands": facts("edit", "shell", "git_commit")})
         # Real .git directory inside the project: no commit gap, keeps --add-dir .git.
@@ -2920,7 +3000,7 @@ class ProjectAccessTest(CenterCase):
         wait_until(lambda: len(self.processes) == 2)
         self.assertNotIn("--add-dir", self.commands[1])
         self.assertNotIn(".git", self.commands[1])
-        self.assertIn("git commit: no", self.commands[1][-1])
+        self.assertIn("git commit: no", self.inputs[1])
         self.processes[1].finish("Done.\n```not_done\n```")
         self.idle()
         dot_git.unlink()
@@ -2960,7 +3040,7 @@ class ProjectAccessTest(CenterCase):
     def test_approval_invalidates_when_add_dir_grant_changes_before_launch(self):
         self.profiles[0].update(
             access_modes=["read-only", "project-edit", "project-commands"],
-            run_commands_argv=["/fixture/agent", "commands", "--add-dir", ".git", "{prompt}"],
+            run_commands_argv=["/fixture/agent", "commands", "--add-dir", ".git"],
             capabilities={"read-only": facts(), "project-edit": facts("edit"),
                           "project-commands": facts("edit", "shell", "git_commit")})
         dot_git = Path(self.workspace) / ".git"

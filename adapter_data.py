@@ -53,9 +53,13 @@ TOP = {"command": STR, "name": STR, "label": STR, "full_name": STR, "icon": STR,
 WAY = {"kind": STR, "spec": STR, "tool": STR, "argv": STRS, "sudo": BOOL, "url": STR, "note": STR,
        "update": STRS, "packages": "a list of [manager, name]"}
 UPDATE = {"self": STRS, "latest": STR}
-# One prompt, one answer, without tools: argv with "{prompt}" where the text goes, and the games the
-# app may play with it (AI Playground's chess tab).
-ASK = {"argv": STRS, "note": STR, "games": STRS, "effort": TABLE}
+# One prompt, one answer, without tools, and the games the app may play with it (AI Playground's chess
+# tab). Since 2.3.5 (Maprisma 2.2.4) no prompt is ever in argv (other local accounts read
+# /proc/<pid>/cmdline): stdin = true (the text on stdin) or "agy-stream-json" (one stream-json user
+# event on stdin, the answer as stream-json events), or, for an agent that cannot read stdin,
+# "{prompt_file}" (a private file's path) or "{prompt_file_instruction}" (a fixed sentence naming that
+# file) as an argument of its own.
+ASK = {"argv": STRS, "note": STR, "games": STRS, "effort": TABLE, "stdin": "a value"}
 GAMES = ("chess",)
 # How long the agent may think (AI Playground's Thinking time): per level, its own options for how
 # hard the model thinks (ask.effort), put in before the prompt.
@@ -69,8 +73,12 @@ TOOLS = {"file": STR, "key": STR}                       # the tools it is given 
 # One prompt with no tools but the web (research: Add skills and MCP look-ups, the daily AI checks;
 # output: how its answer and token use come back, ai_helper.OUTPUTS), or none at all (rewrite: a
 # skill rewritten for an MCP server's new tools); the agent itself, never a shell. task: the agent
-# started in a terminal tab with a first prompt ("Do it with …"), asking before each step itself.
-RESEARCH, REWRITE, TASK = {"argv": STRS, "output": STR}, {"argv": STRS}, {"argv": STRS}
+# started in a terminal tab with a first prompt ("Do it with …"), asking before each step itself: its
+# stdin is the terminal, so the prompt waits in a private file ("{prompt_file}" or
+# "{prompt_file_instruction}"; "{prompt}", in add-ons signed before, means the instruction too).
+# research: the prompt on stdin (stdin = true; an add-on signed before this key whose argv holds no
+# placeholder reads stdin as well), only "{schema}" in argv.
+RESEARCH, REWRITE, TASK = {"argv": STRS, "output": STR, "stdin": BOOL}, {"argv": STRS}, {"argv": STRS}
 # What closes it in when the map starts it (agent_guard): options right after the program for its
 # look-ups and rewrites, for its task tabs, and per MCP server in its [mcp] file ("{name}").
 CLOSED = {"background": STRS, "task": STRS, "mcp_off": STRS, "home_env": STR}
@@ -84,14 +92,16 @@ REPLIES = {"folder": STR, "depth": INT, "format": STR, "contexts": TABLE}   # co
 REPLY_FORMATS = ("claude-jsonl", "codex-jsonl", "pi-jsonl")
 SUBAGENTS = {"format": STR, "path": STR}
 # Its managed AI Project Center commands (project_center.py, Maprisma task 082): planning/review (plan,
-# read-only), execution (run), the team-setup helper (setup, no tools); "{prompt}" once as a word of its
-# own, never "--" (options for model, provider and subagents follow the template), the access modes it
+# read-only), execution (run), the team-setup helper (setup, no tools); the prompt on stdin (stdin = true
+# or "agy-stream-json", for every phase) or in a private file ("{prompt_file}" /
+# "{prompt_file_instruction}" once per argv as a word of its own), never "{prompt}" (2.3.5) and never
+# "--" (options for model, provider and subagents follow the template), the access modes it
 # really has, the options that pick a model / provider / native subagents, and those subagents.
 # Edit + commands (Maprisma task 104): run_commands, and run_commands_push for a project with Allow push;
 # what each access level can do (capabilities.<level>), and the line its output has when it stopped at a
 # command it may not run (denied_marker).
 PROJECT = {"setup": STRS, "plan": STRS, "run": STRS, "run_commands": STRS, "run_commands_push": STRS,
-           "capabilities": TABLE, "denied_marker": STR, "permissions": STR, "access_modes": STRS,
+           "stdin": "a value", "capabilities": TABLE, "denied_marker": STR, "permissions": STR, "access_modes": STRS,
            "model_option": STR, "provider_option": STR, "native_subagents": BOOL, "subagent_option": STR,
            "subagent_definitions": TABLE, "env": TABLE}
 PROJECT_SUBAGENT = {"description": STR, "prompt": STR, "tools": STRS}
@@ -220,17 +230,85 @@ def check_project_env(env, name: str) -> None:
                 raise AdapterError(f"{name}: invalid project.env.{phase} variable “{key}”")
 
 
+PROMPT, PROMPT_FILE, PROMPT_FILE_INSTRUCTION = "{prompt}", "{prompt_file}", "{prompt_file_instruction}"
+PROMPT_FILES = (PROMPT_FILE, PROMPT_FILE_INSTRUCTION)
+AGY_STREAM_JSON = "agy-stream-json"
+STDIN_MODES = (True, AGY_STREAM_JSON)
+PROMPT_TABLES = ("ask", "research", "project")
+
+
+def _strs(value) -> list:
+    return value if isinstance(value, list) and all(isinstance(v, str) for v in value) else []
+
+
+def _file_ok(argv: list) -> bool:
+    """One "{prompt_file}" or "{prompt_file_instruction}", as an argument of its own, and no "{prompt}"."""
+    return sum(a in PROMPT_FILES for a in argv) == 1 and not any(
+        (PROMPT in a) or (any(f in a for f in PROMPT_FILES) and a not in PROMPT_FILES) for a in argv)
+
+
+def stdin_mode(table: dict):
+    """A table's stdin value when it says how the prompt goes on stdin (True, "agy-stream-json"), else None."""
+    value = table.get("stdin")
+    return value if value is True or value == AGY_STREAM_JSON else None
+
+
+def _stdin_ok(table: dict, argv_lists: list) -> bool:
+    """The prompt on stdin (table["stdin"] true or "agy-stream-json"), or a private file for every argv;
+    never "{prompt}" (Maprisma 2.2.4 adapter_data._stdin_ok)."""
+    if any(any(PROMPT in a for a in argv) for argv in argv_lists):
+        return False
+    if stdin_mode(table) is not None:
+        return not any(any(f in a for f in PROMPT_FILES) for argv in argv_lists for a in argv)
+    return "stdin" not in table and all(_file_ok(argv) for argv in argv_lists)
+
+
+def _research_ok(research: dict) -> bool:
+    """A look-up's prompt goes on stdin: no prompt placeholder in its argv, and stdin true when given.
+    An add-on signed before the stdin key (Maprisma 0.14.3, bundled here) whose argv holds none read
+    stdin already (agent_profiles.research_input), so it is kept; Maprisma 2.2.4 needs stdin = true."""
+    argv = _strs(research.get("argv"))
+    return not any(PROMPT in a or any(f in a for f in PROMPT_FILES) for a in argv) \
+        and ("stdin" not in research or research["stdin"] is True)
+
+
+def argv_prompt_tables(data: dict) -> list:
+    """The tables of runs without a terminal (ask, research, project) that would put the prompt into
+    argv, which other local accounts can read in /proc: an add-on signed before 2.3.5 (Maprisma
+    2.2.4). The app leaves them out (the add-on's other facts still work), never fills them in from
+    its own adapter (fail closed), and the Add-ons page says why (addons.PROMPT_ARGV_REASON)."""
+    refused = []
+    ask = data.get("ask")
+    if isinstance(ask, dict) and not _stdin_ok(ask, [_strs(ask.get("argv"))]):
+        refused.append("ask")
+    research = data.get("research")
+    if isinstance(research, dict) and not _research_ok(research):
+        refused.append("research")
+    project = data.get("project")
+    if isinstance(project, dict) and not _stdin_ok(project, [_strs(project[op]) for op in PROJECT_PHASES
+                                                             if op in project]):
+        refused.append("project")
+    return refused
+
+
+def without_argv_prompts(data: dict) -> dict:
+    """`data` without the tables argv_prompt_tables() refuses."""
+    refused = argv_prompt_tables(data)
+    return {key: value for key, value in data.items() if key not in refused}
+
+
 def _check_project(project: dict, command: str, name: str) -> None:
     _check(project, PROJECT, f"{name}: project")
     for key in PROJECT_PHASES:
         argv = project.get(key)
         if argv is None:
             continue
-        if not argv or argv[0] != command or argv.count("{prompt}") != 1 or "--" in argv \
-                or any("{" in a and a != "{prompt}" and not a.startswith("{\"") for a in argv) \
-                or any("{prompt}" in a and a != "{prompt}" for a in argv):
-            raise AdapterError(f"{name}: project.{key} must start with “{command}” and hold “{{prompt}}” once as "
-                               "an argument of its own, without “--”")
+        if not argv or argv[0] != command or "--" in argv \
+                or any("{" in a and a not in PROMPT_FILES and not a.startswith("{\"") for a in argv) \
+                or not _stdin_ok(project, [argv]):
+            raise AdapterError(f"{name}: project.{key} must start with “{command}”, without “--”; the prompt goes "
+                               "on stdin (stdin = true or \"agy-stream-json\") or into “{prompt_file}” / "
+                               "“{prompt_file_instruction}” once as an argument of its own, never into argv")
     for key in ("model_option", "provider_option", "subagent_option"):
         if key in project and not project[key].startswith("--"):
             raise AdapterError(f"{name}: project.{key} must be an option starting with “--”")
@@ -268,24 +346,25 @@ def check(data: dict, name: str) -> None:
     if "ask" in data:
         _check(data["ask"], ASK, f"{name}: ask", REQUIRED["ask"])
         argv = data["ask"]["argv"]
-        # The agent itself, the prompt as one argument of its own: never a shell, never another program.
-        if not argv or argv[0] != data["command"] or argv.count("{prompt}") != 1 \
-                or any("{prompt}" in a and a != "{prompt}" for a in argv) or argv.count("{effort}") > 1 \
-                or any("{effort}" in a and a != "{effort}" for a in argv):
-            raise AdapterError(f"{name}: ask.argv must start with “{data['command']}” and hold “{{prompt}}” "
-                               "once (and “{effort}” at most once), each as an argument of its own")
+        # The agent itself, never a shell or another program; the prompt on stdin (or in a private
+        # file), never in argv (2.3.5).
+        if not argv or argv[0] != data["command"] or not _stdin_ok(data["ask"], [argv]) \
+                or argv.count("{effort}") > 1 or any("{effort}" in a and a != "{effort}" for a in argv):
+            raise AdapterError(f"{name}: ask.argv must start with “{data['command']}”, its prompt on stdin "
+                               "(stdin = true or \"agy-stream-json\") or in “{prompt_file}” / "
+                               "“{prompt_file_instruction}”, never “{prompt}” (and “{effort}” at most once)")
         for level, args in data["ask"].get("effort", {}).items():
             if level not in THINKING:
                 raise AdapterError(f"{name}: ask.effort “{level}” is not one the app has ({', '.join(THINKING)})")
             if not _fits(args, STRS) or not args or not args[0].startswith("-") \
-                    or any("{prompt}" in a or "{effort}" in a for a in args):
+                    or any("{prompt" in a or "{effort}" in a for a in args):
                 raise AdapterError(f"{name}: ask.effort.{level} must be options (starting with “-”), "
                                    "without “{prompt}”")
         for game in data["ask"].get("games", []):
             if game not in GAMES:
                 raise AdapterError(f"{name}: ask.games “{game}” is not one the app has ({', '.join(GAMES)})")
-    for table, placeholders in (("research", ("{prompt}", "{schema}")), ("rewrite", ("{answer}",)),
-                                ("task", ("{prompt}",))):
+    for table, placeholders in (("research", ("{schema}",)), ("rewrite", ("{answer}",)),
+                                ("task", (PROMPT, *PROMPT_FILES))):
         if table not in data:
             continue
         _check(data[table], {"research": RESEARCH, "rewrite": REWRITE, "task": TASK}[table], f"{name}: {table}",
@@ -294,9 +373,12 @@ def check(data: dict, name: str) -> None:
             raise AdapterError(f"{name}: {table}.output “{data[table]['output']}” is not one the app has "
                                f"({', '.join(OUTPUTS)})")
         argv = data[table]["argv"]
+        # research: the prompt on stdin; task: its one prompt placeholder ("{prompt}", from add-ons
+        # signed before 2.3.5, means "{prompt_file_instruction}": the text never goes into argv).
         if not argv or argv[0] != data["command"] or any(
                 "{" in a and a not in placeholders for a in argv) or any(argv.count(p) > 1 for p in placeholders) \
-                or (table == "task" and "{prompt}" not in argv):         # research without it: on stdin
+                or (table == "task" and sum(a in placeholders for a in argv) != 1) \
+                or (table == "research" and not _research_ok(data[table])):
             raise AdapterError(f"{name}: {table}.argv must start with “{data['command']}”; "
                                f"{', '.join(placeholders)} each once at most, as an argument of its own")
     if "advise" in data:
@@ -577,7 +659,11 @@ def _installer(name: str):
 
 
 def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
-    """The Harness of a checked adapter file; hooks: its hook functions (a module), where it says "hook"."""
+    """The Harness of a checked adapter file; hooks: its hook functions (a module), where it says "hook".
+    Its ask, research and project tables are left out when they would put the prompt into argv
+    (argv_prompt_tables: an add-on signed before 2.3.5); Harness.refused names them."""
+    refused = tuple(argv_prompt_tables(data))
+    data = without_argv_prompts(data)
     check(data, name)
 
     def hook(function: str) -> Callable:
@@ -643,6 +729,7 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
         program_dir=data.get("program_dir", ""), web_search=data.get("web_search", False),
         chat_app=data.get("chat_app", False), herdr=data.get("herdr", ""), start=tuple(data.get("start", ())),
         logout=tuple(data.get("access", {}).get("logout", ())),
+        refused=refused,
         research=tuple(data["research"]["argv"]) if "research" in data else (),
         research_output=data["research"].get("output", "text") if "research" in data else "text",
         task=tuple(data["task"]["argv"]) if "task" in data else (),
@@ -670,6 +757,7 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
         latest=ref(*LATEST[update["latest"]]) if update.get("latest") else None,
         install=tuple(_way(w) for w in data.get("install", ())),
         ask=tuple(data["ask"]["argv"]) if "ask" in data else (),
+        ask_stdin=stdin_mode(data["ask"]) or False if "ask" in data else False,
         games=tuple(data["ask"].get("games", ())) if "ask" in data else (),
         effort=tuple((level, tuple(args)) for level, args in data["ask"].get("effort", {}).items())
         if "ask" in data else (),

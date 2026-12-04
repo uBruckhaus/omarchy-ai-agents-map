@@ -76,7 +76,7 @@ class NeedsTest(unittest.TestCase):
 class VerifyTest(unittest.TestCase):
     def test_the_test_uses_the_agents_own_ask_command(self):
         argv = fa.verify_argv("claude")
-        self.assertIn(fa.TEST_PROMPT, argv)
+        self.assertNotIn(fa.TEST_PROMPT, argv)           # never in argv (2.3.5): on its stdin
         self.assertIn("--strict-mcp-config", argv)
         for route in fa.load().routes:                   # every route's agent can be tested
             self.assertIsNotNone(fa.verify_argv(route.agent), route.agent)

@@ -44,7 +44,8 @@ key = "mcp_servers"
 shape = "codex"
 
 [ask]                                  # one prompt, one answer, no tools (the chess page)
-argv = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never", "{prompt}"]
+argv = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never", "-"]
+stdin = true                           # "-": the prompt on stdin, never in argv (2.3.5; `codex exec --help`)
 games = ["chess"]                      # its menu offers Play chess
 effort = { quick = ["-c", "model_reasoning_effort=low"], normal = ["-c", "model_reasoning_effort=medium"], deep = ["-c", "model_reasoning_effort=high"], max = ["-c", "model_reasoning_effort=high"] }   # Thinking time
 note = "read-only sandbox, no session kept"
@@ -136,10 +137,12 @@ reader = "codex"
 [research]                             # a web look-up (Add skills, MCP, AI checks): read-only sandbox, the answer as JSON
 argv = ["codex", "--search", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--json", "--output-schema",
         "{schema}", "-"]                 # "-": the prompt on stdin, never in the process list
+stdin = true
 output = "codex-jsonl"                 # events: the answer and its token use
 
 [task]                                 # Do it with Codex…: in a terminal tab, it asks before each step
-argv = ["codex", "{prompt}"]
+# The prompt waits in a private file (0600); argv only names it (2.3.5).
+argv = ["codex", "{prompt_file_instruction}"]
 
 [rewrite]                              # a skill rewritten for an MCP server: read-only, the prompt on stdin
 argv = ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--output-last-message", "{answer}", "-"]
@@ -152,15 +155,16 @@ mcp_off = ["-c", "mcp_servers.{name}.enabled=false"]   # each MCP server of its 
 home_env = "CODEX_HOME"                # where its [mcp] file is when this variable moves its home
 
 [project]                              # AI Project Center (project_center.py): managed plan/run/setup commands, facts only
-plan = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "{prompt}"]
-run = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=false", "{prompt}"]
+stdin = true                           # every phase: "-", the prompt on stdin (2.3.5)
+plan = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-"]
+run = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=false", "-"]
 # Edit + commands (probed with codex 0.167.0 and 0.171.0, 2026-11-24): workspace-write keeps .git
 # read-only, so Edit files can't commit; --add-dir .git opens it (resolved against the project folder; a
 # worktree's .git is a file, so it can't commit there). Codex has no command allow list, so no install
 # targets are opened (~/.local, ~/.config/autostart would let every command write there): install is left
 # to the user. Network stays off unless the project allows push: push can't be told apart from other network use.
-run_commands = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=false", "--add-dir", ".git", "{prompt}"]
-run_commands_push = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=true", "--add-dir", ".git", "{prompt}"]
+run_commands = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=false", "--add-dir", ".git", "-"]
+run_commands_push = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=true", "--add-dir", ".git", "-"]
 permissions = "Planning and review are read-only. Edit project files: edits and runs commands in the project sandbox, without network; it can't commit (.git stays read-only) or install. Edit + commands: also commits, still without network; it can't install outside the project. With Allow push the sandbox has network for every command, not only git push."
 model_option = "--model"
 [project.capabilities.project-edit]

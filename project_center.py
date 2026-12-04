@@ -77,8 +77,9 @@ project_supervisor_unavailable, project_operation_unknown, rule_refused, invalid
 
 Safety: intent is saved before any process starts; a failed or too-large write stops every active
 attempt (a full store then accepts only deletions); agents run under project_supervisor (a
-subreaper, no shell, argv words only, the prompt one word of its own below MAX_ARG_STRLEN or on
-stdin, output bounded to 64 KiB); the agent environment has no agent-session or AI Agents Map
+subreaper, no shell, argv words only; the prompt never in argv (2.3.5): on stdin, agy's as one
+stream-json user event, or in a private 0600 file argv names, removed after the run; output bounded to
+64 KiB); the agent environment has no agent-session or AI Agents Map
 variables; Settings › Rules (action_rules "start agents <id>") is asked again at each assignment.
 """
 
@@ -114,8 +115,12 @@ MAX_MESSAGE_BYTES = 4096
 MAX_QUEUED_MESSAGES = 8
 MAX_MESSAGES = 20
 MAX_QUEUED_BYTES = 16 * 1024          # waiting text of one project together
-# A prompt passed as one argv word must stay below Linux's MAX_ARG_STRLEN (128 KiB).
+# The bound of what one assignment is given (on stdin or in its prompt file; since 2.3.5 a prompt never
+# goes into argv, which other local accounts can read in /proc/<pid>/cmdline).
 MAX_PROMPT_BYTES = 120 * 1024
+PROMPT, PROMPT_FILES = "{prompt}", ("{prompt_file}", "{prompt_file_instruction}")
+AGY_STREAM_JSON = "agy-stream-json"
+MAX_AGY_LINE = 1 << 20                 # one stream-json line read at most (characters); longer: left out
 MAX_RUNTIME_MODELS = 48
 MAX_NOT_DONE = 40                      # steps left to the user of one project (task 104)
 IMPORTANCES = ("high", "medium", "low")
@@ -232,18 +237,93 @@ def _valid_argv(value) -> bool:
             and all(isinstance(word, str) and "\0" not in word for word in value))
 
 
+def _stdin_mode(value):
+    """A profile's stdin value when it says how the prompt goes on stdin (True, "agy-stream-json")."""
+    return value if value is True or value == AGY_STREAM_JSON else None
+
+
 def _valid_template(profile: dict, key: str) -> bool:
-    """The command template a dispatch accepts: a valid argv with "{prompt}" as a word of its own
-    unless the prompt goes to stdin, and nothing that turns later options into prompt words or
-    names a session."""
+    """The command template a dispatch accepts: a valid argv that never carries the prompt (2.3.5:
+    other local accounts read argv in /proc). The prompt goes on stdin (profile "stdin": true or
+    "agy-stream-json") or into a private file named by one "{prompt_file}" / "{prompt_file_instruction}"
+    word; nothing may turn later options into prompt words or name a session."""
     value = profile.get(key)
     if not _valid_argv(value):
         return False
     if not _valid_env(profile.get(_env_key(key))):
         return False
-    if profile.get("stdin") is not True and "{prompt}" not in value:
+    files = sum(arg in PROMPT_FILES for arg in value)
+    stdin = profile.get("stdin")
+    if (files != 0) if _stdin_mode(stdin) is not None else (stdin is not None or files != 1):
         return False
-    return not any(("{prompt}" in arg and arg != "{prompt}") or "{session}" in arg or arg == "--" for arg in value)
+    return not any(PROMPT in arg or (any(f in arg for f in PROMPT_FILES) and arg not in PROMPT_FILES)
+                   or "{session}" in arg or arg == "--" for arg in value)
+
+
+def _stdin_text(prompt: str, mode) -> str:
+    """What an agent gets on stdin for prompt (NULs dropped): the text, or for agy one stream-json user
+    event (newline-ended)."""
+    clean = prompt.replace("\0", "")
+    if mode != AGY_STREAM_JSON:
+        return clean
+    return json.dumps({"event": "user", "message": {"role": "user", "content": [{"type": "text", "text": clean}]}},
+                      ensure_ascii=False) + "\n"
+
+
+def _agy_line(line: str) -> str:
+    """One line of agy's stream-json output as a person reads it: a result event's response (or its
+    error), a line that is not JSON as it is, nothing of the other events."""
+    text = line[:-1] if line.endswith("\r") else line
+    if not text.strip().startswith("{"):
+        return f"{text}\n" if text.strip() else ""
+    try:
+        event = json.loads(text)
+    except (ValueError, RecursionError):
+        return ""
+    if not isinstance(event, dict) or event.get("event") != "result":
+        return ""
+    result = event.get("result")
+    if not isinstance(result, dict):
+        return "agy: no result\n"
+    if result.get("status") != "SUCCESS":
+        error = result.get("error")
+        message = error.get("message") if isinstance(error, dict) else error
+        return f"agy: {message if isinstance(message, str) and message else result.get('status') or 'failed'}\n"
+    response = result.get("response")
+    return f"{response}\n" if isinstance(response, str) and response else ""
+
+
+def agy_text(chunks, max_line: int = MAX_AGY_LINE):
+    """agy's stream-json output (text chunks) as the text of its answer (Maprisma's AgyStreamJsonText):
+    each line through _agy_line; a line longer than max_line is left out unread with a short note, so
+    what is kept never grows past max_line."""
+    left_out = f"agy: an output line longer than {max_line} characters was left out\n"
+    line: list[str] = []
+    size, dropping = 0, False
+    for chunk in chunks:
+        start = 0
+        while start <= len(chunk):
+            end = chunk.find("\n", start)
+            piece = chunk[start:] if end < 0 else chunk[start:end]
+            if not dropping:
+                if size + len(piece) > max_line:
+                    dropping, line, size = True, [], 0
+                else:
+                    line.append(piece)
+                    size += len(piece)
+            if end < 0:
+                break
+            out = left_out if dropping else _agy_line("".join(line))
+            line, size, dropping = [], 0, False
+            start = end + 1
+            if out:
+                yield out
+    if dropping:
+        yield left_out
+    elif line:
+        out = _agy_line("".join(line))
+        if out:
+            yield out
 
 
 def _env_key(argv_key: str) -> str:
@@ -302,7 +382,7 @@ def _safe_add_dirs(template: list, cwd: str) -> list:
             if not stat.S_ISDIR(root_st.st_mode) or root_st.st_uid != os.geteuid() or (root_st.st_mode & 0o022):
                 raise ProjectError("project_folder_changed")
             root_checked = True
-        if not isinstance(target, str) or not target or target == "{prompt}" \
+        if not isinstance(target, str) or not target or target == PROMPT or target in PROMPT_FILES \
                 or target.startswith("~") or os.path.isabs(target):
             raise ProjectError("project_folder_changed")
         parts = Path(target).parts
@@ -1660,6 +1740,7 @@ class ProjectCenter:
         each state change and never while waiting for a process."""
         start_failure = None
         rescans = launch_retries = 0
+        prompt_file = None               # the running member's private prompt file (an agent without stdin)
         try:
             while True:
                 with self._lock:
@@ -1699,15 +1780,23 @@ class ProjectCenter:
                     active.pending = {m["id"] for m in messages}
                     prompt = self._setup_prompt(item, snapshot) if phase == "setup" \
                         else self._prompt(item, member, phase, messages, profile)
-                    stdin = profile.get("stdin") is True
-                    if not stdin and _utf8(prompt) > self.prompt_limit:
+                    # The prompt never goes into argv (2.3.5): on stdin, or in a fresh private file
+                    # (0600, 0700 folder) removed when the run has ended.
+                    stdin_mode = _stdin_mode(profile.get("stdin"))
+                    if _utf8(prompt) > self.prompt_limit:
                         raise ProjectError("project_prompt_too_large")   # before any launch; messages stay queued
                     if not _valid_template(profile, key):
                         raise ProjectError("project_profile_invalid")
                     cwd = str(self.directory / "setup-workspace") if phase == "setup" else item["path"]
                     validated_template = profile[key] if phase == "setup" else _safe_add_dirs(profile[key], cwd)
-                    argv = [prompt if arg == "{prompt}" else arg for arg in validated_template] \
-                        + self._member_options(member, profile, runtimes)
+                    _delete_prompt_file(prompt_file)
+                    prompt_file = None
+                    template = list(validated_template)
+                    if stdin_mode is None:
+                        import plugin_ai
+                        prompt_file = str(plugin_ai.write_prompt_file(prompt, self._prompt_folder()))
+                        template = plugin_ai.fill_prompt_file(template, prompt_file)
+                    argv = template + self._member_options(member, profile, runtimes)
                 # Host policy at dispatch time, also for later teammates (a rule may have changed).
                 if self.authorize is not None:
                     self.authorize(member["agent"])
@@ -1753,7 +1842,8 @@ class ProjectCenter:
                         return True
                 try:
                     process = self._runner(argv, cwd, {**self._environment, **(profile.get(_env_key(key)) or {})},
-                                           prompt if stdin else None, lock,
+                                           _stdin_text(prompt, stdin_mode) if stdin_mode is not None else None,
+                                           lock,
                                            may_launch)
                 except Exception as error:
                     # A runner that raises has withdrawn (and reaped) its supervisor before any launch:
@@ -1790,7 +1880,9 @@ class ProjectCenter:
                     raise ProjectError("project_agent_unavailable")
                 if active.cancelled:
                     process.stop()
-                code, output, truncated = self._follow(project_id, active, process, phase)
+                code, output, truncated = self._follow(project_id, active, process, phase, stdin_mode)
+                _delete_prompt_file(prompt_file)
+                prompt_file = None
                 with self._lock:
                     item = _copy(self._projects[project_id])
                     out_key = "setup_output" if phase == "setup" else "output"
@@ -1905,8 +1997,20 @@ class ProjectCenter:
                     self._record(item)
         finally:
             self._finish(project_id, active, phase, start_failure)
+            # A process that may still run keeps its file until the next prune (a day later).
+            if not active.cleanup_failed:
+                _delete_prompt_file(prompt_file)
 
-    def _follow(self, project_id: str, active: _Attempt, process, phase: str) -> tuple[int, str, bool]:
+    def _prompt_folder(self) -> Path:
+        """Where private prompt files wait: $XDG_RUNTIME_DIR/<app>/prompts when that is a real 0700
+        folder of ours, else this center's own folder (plugin_ai.prompt_dir)."""
+        import identity
+        import plugin_ai
+        return plugin_ai.prompt_dir(self._environment, app=identity.short_name(),
+                                    fallback=self.directory / "prompts")
+
+    def _follow(self, project_id: str, active: _Attempt, process, phase: str,
+                stdin_mode=None) -> tuple[int, str, bool]:
         """The assignment's bounded output (saved about twice a second) and its exit code. The output
         is read on a thread of its own: the exit (or an unconfirmed cleanup, which raises) decides,
         and output still open after it gets two seconds, as in Maprisma."""
@@ -1923,7 +2027,8 @@ class ProjectCenter:
         def read():
             last_saved = time.monotonic()
             try:
-                for text in process.output():
+                # agy's stream-json events become the text of its answer.
+                for text in (agy_text(process.output()) if stdin_mode == AGY_STREAM_JSON else process.output()):
                     if retired.is_set():
                         return
                     # NUL never reaches the store (a stored NUL would make it unreadable).
@@ -2669,6 +2774,13 @@ def _quiet_stop(process) -> None:
         pass
 
 
+def _delete_prompt_file(path) -> None:
+    """An assignment's private prompt file, once its run has ended (gone already: fine)."""
+    if path is not None:
+        import plugin_ai
+        plugin_ai.delete_prompt_file(path)
+
+
 def _private_directory(path: Path) -> int:
     """A descriptor of `path`, a folder of this user only (created 0700), not reached through a link
     at its last part; refused when another account owns it or others may write into it."""
@@ -2742,6 +2854,8 @@ def default_agent_profiles() -> list:
                      for phase in ("plan", "run", "setup", "run_commands", "run_commands_push")
                      if isinstance(env.get(phase), dict) and env[phase]}
         found.append({"id": agent.command, "name": agent.name, "aliases": [label], "installed": agent.installed,
+                      # How the prompt reaches it (never argv): stdin (true, "agy-stream-json"), else a file.
+                      "stdin": facts.get("stdin"),
                       "plan_argv": facts.get("plan"), "run_argv": facts.get("run"), "setup_argv": facts.get("setup"),
                       # Edit + commands (task 104); push only with the project's Allow push.
                       "run_commands_argv": facts.get("run_commands"),

@@ -1150,6 +1150,7 @@
 <h2 id="map-groups-addons">Manage add-ons</h2>
 <p>Focus groups show On, Off, Found on this PC and Not installed as applicable. The overflow menu or a right-click switches an add-on, opens its details (what it reads, sends and may do) or signs in to a provider through an installed agent. A switch applies at once, with one <b>Undo</b>. While an agent runs in one of this app's terminals, its own add-on waits; agents in other terminals do not block it.</p>
 <p>A card that says <b>Made for Asterism</b> holds an add-on from before this app was renamed, signed with the old key. It is never loaded and hides the copy that comes with AI Agents Map: remove it from the card’s menu, and AI Agents Map uses its own.</p>
+<p>An agent add-on signed before 2.3.5 may still put your prompt into an agent’s command line, where other accounts on this PC could read it. Those parts of it stay off until the add-on is signed again: its details show <b>Left out</b> with the reason and which part (for example the test question). AI Agents Map does not fill them in from its own adapters.</p>
 <p>After a confirmed removal, old backups become eligible for cleanup after 30 days. Backups with an active Undo are kept; links, unrelated folders and foreign-owned folders are skipped. Undo lasts until this app closes. During first use, Welcome’s Agents button reopens the same Agents focus with its fixed Switch on / Later footer; it does not finish welcome or open a plain group view.</p>
 
 <h2 id="map-groups-welcome">First use and existing flows</h2>
@@ -1423,7 +1424,7 @@
   <h2 id="project-center-safety">How the agents are started</h2>
   <ul>
     <li>Every assignment runs under a supervisor process of its own that keeps every program the agent starts in its tree (also one that leaves the agent's session); a stop counts only once none is left. The project and its folder stay busy while the supervisor still holds the project's run lock, also after AI Agents Map has closed.</li>
-    <li>Agents are started from the commands in their adapter file, word by word and without a shell; the prompt is one word of its own (at most 120 KiB) or goes on standard input. Their environment has no variables of an agent session or of AI Agents Map itself. <b>Settings › Rules</b> (“Start” in “Agents”) is asked again before every assignment.</li>
+    <li>Agents are started from the commands in their adapter file, word by word and without a shell; the prompt (at most 120 KiB) never goes into their command line, where other accounts on this PC could read it: it goes on standard input or, for an agent that cannot read it there (goose), into a private file that only you can read and that is deleted when the assignment ends. Their environment has no variables of an agent session or of AI Agents Map itself. <b>Settings › Rules</b> (“Start” in “Agents”) is asked again before every assignment.</li>
     <li>The output of an assignment is kept up to 64 KiB (the most recent part). Projects are saved in <code>~/.config/omarchy/ai-agents-map/ai-project-center/projects.json</code> (only you can read it), before anything starts. When that file cannot be written, or would grow past 16 MiB, all running work stops and the problem is shown; a full list then accepts only deletions. Deleting a project never deletes its folder.</li>
   </ul>
 </section>

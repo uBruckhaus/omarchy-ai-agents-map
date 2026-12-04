@@ -197,16 +197,44 @@ def suggested(models: list, vram: int) -> Model | None:
 
 # --- working: the test -------------------------------------------------------------------------------
 
+TEST_PROMPT_FILE = "ai-agents-map-test-question.md"     # in the test's own folder (its working folder)
+
+
 def verify_argv(command: str) -> list[str] | None:
-    """The agent's own one-question command (its adapter's ask fact: no tools, no session kept) with the
-    fixed test prompt; None when it has none."""
+    """The agent's own one-question command (its adapter's ask fact: no tools, no session kept); None
+    when it has none. The fixed test prompt is never in argv (2.3.5, as Maprisma 2.2.4): it goes on the
+    agent's stdin (verify_input) or into TEST_PROMPT_FILE in the test's folder, which a "{prompt_file}" /
+    "{prompt_file_instruction}" names (verify_file). Thinking time: the agent's default."""
     import harnesses
     harness = harnesses.get(command)
     argv = list(harness.ask) if harness is not None else []
-    if not argv or "{prompt}" not in argv:
+    if not argv or any("{prompt}" in a for a in argv):
         return None
+    path = f"./{TEST_PROMPT_FILE}"
+    fill = {"{prompt_file}": path,
+            "{prompt_file_instruction}": f"Your task is in {path}. Read that file and follow it."}
     binary = shutil.which(argv[0]) or argv[0]
-    return [binary] + [TEST_PROMPT if a == "{prompt}" else a for a in argv[1:]]
+    return [binary] + [fill.get(a, a) for a in argv[1:] if a != "{effort}"]
+
+
+def verify_input(command: str) -> bytes | None:
+    """The test prompt for the agent's stdin (its ask reads stdin: text, or agy's stream-json user
+    event), None when it reads TEST_PROMPT_FILE instead."""
+    import harnesses
+    harness = harnesses.get(command)
+    mode = harness.ask_stdin if harness is not None else False
+    if mode is True:
+        return TEST_PROMPT.encode("utf-8")
+    if mode == "agy-stream-json":
+        event = {"event": "user", "message": {"role": "user", "content": [{"type": "text", "text": TEST_PROMPT}]}}
+        return (json.dumps(event) + "\n").encode("utf-8")
+    return None
+
+
+def verify_file(folder) -> Path:
+    """TEST_PROMPT_FILE written privately (0600, never through a link) into the test's folder."""
+    import plugin_ai
+    return plugin_ai.write_private_file(folder, TEST_PROMPT_FILE, TEST_PROMPT, prune=False)
 
 
 def answer_ok(out: bytes, ok: bool) -> str:
