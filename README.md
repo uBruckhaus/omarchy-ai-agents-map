@@ -1014,7 +1014,7 @@ the backup and Undo), and the agent is told the same context. A context you set 
   action rules; never keys, settings values, environment variables or headers) go to the
   agent you choose, run in its no-tools mode (Claude Code and Codex: their `[rewrite]` mode as for
   Skill updates, in a private working folder), or to the local helper (a model of a model server
-  on this computer, asked directly; see "The local helper" below). Every AI send entry point (Ask AI, Provider Configuration, Projects › AI Setup,
+  on this computer, asked directly; see "The local helper" above). Every AI send entry point (Ask AI, Provider Configuration, Projects › AI Setup,
   Smart Check, Settings › Daily AI checks, Performance tips, Add MCP server, Add models, Skill
   updates, First agent test, Setup help, Agent look-up, and Reports) always names the destination it
   sends to (including the model server's `host:port` when known)
