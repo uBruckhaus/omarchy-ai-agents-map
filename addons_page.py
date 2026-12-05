@@ -262,7 +262,7 @@ class AddonsPage:
         found = set()
         self.setup_glyphs = {}
         try:
-            addons.load_all(enabled | {a.id for a in adapters})
+            addons.load_all(enabled | {a.id for a in adapters}, verified=getattr(self, "boot_verified", None))
             processes = inventory.own_processes()
             self.collect_glyphs(adapters)
             for addon in adapters:

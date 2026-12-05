@@ -27,7 +27,7 @@ import re
 import shutil
 import stat
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import addon_api
@@ -422,14 +422,27 @@ def find(dirs=(SYSTEM_DIR,)) -> list:
     return found
 
 
+def verify_all(dirs=(SYSTEM_DIR,), signers: str = ALLOWED_SIGNERS) -> list:
+    """Verify every add-on found, a few at once (each signature is an ssh-keygen run). Changes no
+    table, so it may run on a worker thread: the window keeps answering the desktop meanwhile."""
+    folders = find(dirs)
+    if len(folders) < 2:
+        return [verify(folder, signers) for folder in folders]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(6, len(folders))) as pool:
+        return list(pool.map(lambda folder: verify(folder, signers), folders))
+
+
 def load_all(enabled, dirs=(SYSTEM_DIR,), signers: str = ALLOWED_SIGNERS,
-             hooks: addon_api.Hooks = addon_api.HOOKS) -> list:
+             hooks: addon_api.Hooks = addon_api.HOOKS, verified: list | None = None) -> list:
     """Verify every add-on found (to show its state) and load the ones switched on; then the
-    modules rebuild their tables, so the add-ons' agents and providers appear everywhere."""
+    modules rebuild their tables, so the add-ons' agents and providers appear everywhere.
+    verified: verify_all's result, already made for these dirs (on a worker thread); loading changes
+    an add-on's state, so each call works on its own copies."""
+    result = verify_all(dirs, signers) if verified is None else [replace(a) for a in verified]
     hooks.clear()
     harnesses.remove_added()
     providers.remove_added()
-    result = [verify(folder, signers) for folder in find(dirs)]
     for addon in result:
         # Its own icon (checked in verify): kept in the cache, used for its card and its agent.
         if addon.state == "verified" and "icon.svg" in addon.files:

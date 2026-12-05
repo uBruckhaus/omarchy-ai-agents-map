@@ -256,8 +256,26 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.after_first_frame(self.finish_boot)
 
     def finish_boot(self):
+        """The add-ons' signatures are checked on a worker thread (an ssh-keygen run each; right after
+        login that takes seconds): the window keeps answering the desktop meanwhile, so it never shows
+        its "not responding" question while the splash collects."""
         try:
-            self.build_after_boot()
+            ai_core.migrate_settings()
+        except OSError:
+            pass
+
+        def work():
+            try:
+                verified = addons.verify_all() if addons is not None else None
+            except Exception:
+                verified = None             # load_addons checks them again (on this thread)
+            GLib.idle_add(lambda: self.build_after_boot_safe(verified) and False)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def build_after_boot_safe(self, verified=None):
+        try:
+            self.build_after_boot(verified)
         except Exception:
             # A half-built window cannot be used: say why and end, rather than stay a window
             # that never fills in (the next start tries again).
@@ -265,11 +283,16 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             self.booting = False
             self.quit()
 
-    def build_after_boot(self):
+    def build_after_boot(self, verified=None):
+        # Every load during this build (also enable_found_addons' look at what is installed) uses the
+        # one check made on the worker thread; later loads check the signatures again.
+        self.boot_verified = verified
         try:
-            ai_core.migrate_settings()
-        except OSError:
-            pass
+            self.build_after_boot_with_addons()
+        finally:
+            self.boot_verified = None
+
+    def build_after_boot_with_addons(self):
         self.load_addons()
         stored = ai_core.load_settings()
         # An update from the plugin before add-ons (its agents and LLMs were built in; it never wrote
@@ -298,15 +321,18 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
 
     # --- add-ons (Asterism only) ---------------------------------------------------------------
 
-    def load_addons(self):
-        """Verify every add-on found and load the ones switched on (Settings keeps the list)."""
+    def load_addons(self, verified=None):
+        """Verify every add-on found and load the ones switched on (Settings keeps the list).
+        verified: addons.verify_all's result, made on a worker thread at the start."""
         self.addons = []
         if addons is None:
             return
         enabled = ai_core.setting("addons_enabled")
+        if verified is None:
+            verified = getattr(self, "boot_verified", None)
         try:
             self.addons = addons.load_all(set(e for e in enabled if isinstance(e, str)) if isinstance(enabled, list)
-                                          else set())
+                                          else set(), verified=verified)
         except Exception:               # never keep the app from starting
             self.addons = []
 
@@ -5044,9 +5070,26 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
 
     def first_open_content(self):
         """The first open's looks, once: the window may have been closed again meanwhile (then it
-        stays hidden, the looks still run)."""
-        self.first_open_pending = False
-        self.open_content(show=self.window.is_visible())
+        stays hidden, the looks still run). The skill folders behind the map's lines are read on a
+        worker thread first (graph.skill_ways), so the window keeps answering the desktop."""
+        self.first_open_pending = True          # opened again meanwhile: it only comes to the front
+        self.collect()
+        inventory = self.inventory
+
+        def work():
+            try:
+                ways = graph.skill_ways(inventory)
+            except Exception:
+                ways = {}                       # build reads them itself
+            GLib.idle_add(lambda: done(ways) and False)
+
+        def done(ways):
+            self.first_open_pending = False
+            if self.inventory is inventory:
+                graph.keep_skill_ways(inventory, ways)
+            self.open_content(show=self.window.is_visible(), collected=True)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def after_first_frame(self, then):
         """`then` once the window has been drawn, or after half a second, whichever comes first."""
@@ -5064,8 +5107,9 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             state["handler"] = state["clock"].connect("after-paint", run)
         GLib.timeout_add(500, run)
 
-    def open_content(self, show: bool = True):
-        self.collect()
+    def open_content(self, show: bool = True, collected: bool = False):
+        if not collected:
+            self.collect()
         self.decide_start_tab()          # once, before the map's work: a start on Projects defers it (task 086)
         self.refresh_overview()
         self.refresh_map()

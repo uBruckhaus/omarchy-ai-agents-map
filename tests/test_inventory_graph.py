@@ -180,6 +180,19 @@ class GraphTest(unittest.TestCase):
         groups = {n.label: n.group for n in g.column(3)}
         self.assertEqual(groups, {"opus": "", "fable": "", "sonnet": "", "qwen": "~/Models", "gemma": "~/Models"})
 
+    def test_skill_ways_read_ahead_are_what_build_uses(self):
+        # The first open reads the skill folders on a worker thread; build then takes them as they are.
+        inv = invmod.Inventory(agent_skills={"claude": ["~/.agents/skills"], "pi": ["~/a", "~/b"]})
+        with mock.patch.object(graph, "skill_way", side_effect=lambda c, p: f"way {c} {p}") as way:
+            ways = graph.skill_ways(inv)
+            self.assertEqual(ways, {("claude", "~/.agents/skills"): "way claude ~/.agents/skills",
+                                    ("pi", "~/a"): "way pi ~/a", ("pi", "~/b"): "way pi ~/b"})
+            graph.keep_skill_ways(inv, {("pi", "~/a"): "kept"})
+            way.reset_mock()
+            self.assertEqual(graph.cached_skill_way(inv, "pi", "~/a"), "kept")
+            way.assert_not_called()
+            self.assertEqual(graph.cached_skill_way(invmod.Inventory(), "pi", "~/a"), "way pi ~/a")
+
     def test_only_what_is_set_up(self):
         """The map has no places to add things: no local LLM that is not installed, no "+" boxes.
         A known MCP server without agents stays as a faded box, to draw a line to it again (task 018)."""

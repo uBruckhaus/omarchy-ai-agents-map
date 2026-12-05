@@ -41,6 +41,21 @@ class BundledTest(unittest.TestCase):
         finally:
             addons.load_all(set(), dirs=(), hooks=hooks)  # back to the built-in tables
 
+    def test_a_check_made_ahead_loads_the_same_and_stays_as_it_was(self):
+        # The start checks the signatures on a worker thread once; each load works on its own copies.
+        verified = addons.verify_all((BUNDLED,))
+        self.assertEqual([a.id for a in verified], [f.name for f in addons.find((BUNDLED,))])
+        self.assertEqual({a.state for a in verified}, {"verified"})
+        hooks = addon_api.Hooks()
+        try:
+            first = addons.load_all({"agent-claude"}, dirs=(BUNDLED,), hooks=hooks, verified=verified)
+            second = addons.load_all({"llm-ollama"}, dirs=(BUNDLED,), hooks=hooks, verified=verified)
+            self.assertEqual({a.id for a in first if a.state == "loaded"}, {"agent-claude"})
+            self.assertEqual({a.id for a in second if a.state == "loaded"}, {"llm-ollama"})
+            self.assertEqual({a.state for a in verified}, {"verified"})
+        finally:
+            addons.load_all(set(), dirs=(), hooks=hooks)
+
 
 @unittest.skipUnless(shutil.which("ssh-keygen"), "needs OpenSSH's ssh-keygen")
 class DataOnlyTest(unittest.TestCase):
