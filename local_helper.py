@@ -7,9 +7,9 @@ Where a question goes: http://127.0.0.1:<port>/v1/chat/completions (CHAT_PATH, t
 path every one of these servers serves), the address built here from a port number and never from a URL
 anyone wrote, through plugin_ai.local_http: a plain socket to 127.0.0.1 (no proxy, no name lookup), only on
 the model-server ports plugin_ai knows (plugin_ai.LOCAL_PORTS), plugin_ai.port_is_trusted() as a first
-filter, and plugin_ai.check_peer() on the connected socket before the first byte: the socket that accepted
-this very connection belongs to this account (or a system service). Otherwise nothing is sent. One request
-per question, never retried.
+filter, and plugin_ai.check_peer() on the connected socket before the first byte, both with own_only=True:
+the socket that accepted this very connection belongs to this user's own uid (a system service, uid <= 999,
+is not enough). Otherwise nothing is sent. One request per question, never retried.
 
 Nothing promises that a question stays on this PC (the server, or a proxy behind its port, may pass it on to
 a cloud model); the UI names the server and its address and shows ai_helper.forwarding_warning() wherever it
@@ -124,14 +124,16 @@ def chosen(found: list[Candidate], setting_value) -> Candidate | None:
 
 def ask(candidate: Candidate, prompt: str, *, timeout: float = plugin_ai.TIMEOUT, cancel=None) -> tuple:
     """(answer text, plugin_ai.Usage or None) of one chat request to the candidate's server: POST CHAT_PATH
-    on 127.0.0.1:<port> through plugin_ai.local_http (owner of the accepting socket checked before the
-    first byte). Raises plugin_ai.AskError; exactly one request, never a second or weaker one."""
+    on 127.0.0.1:<port> through plugin_ai.local_http (own_only: the accepting socket is this user's own,
+    checked before the first byte). Raises plugin_ai.AskError; exactly one request, never a second or
+    weaker one."""
     if not valid(candidate):
         raise plugin_ai.AskError("not a model server AI Agents Map can ask")
     text = prompt.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
     body = {"model": candidate.model, "stream": False, "temperature": TEMPERATURE,
             "messages": [{"role": "user", "content": text}]}
-    code, data = plugin_ai.local_http("POST", candidate.port, CHAT_PATH, body, timeout=timeout, cancel=cancel)
+    code, data = plugin_ai.local_http("POST", candidate.port, CHAT_PATH, body, timeout=timeout, cancel=cancel,
+                                      own_only=True)
     if code == 503:
         raise plugin_ai.AskError(f"{candidate.agent} is still loading the model: ask again in a moment")
     if not 200 <= code < 300 or not isinstance(data, dict):

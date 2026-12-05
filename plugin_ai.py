@@ -46,8 +46,9 @@ What a plugin can do with it:
 - API 5, bound to who answers and to what a helper can do:
   - every request to a model server is checked on the connection itself, after connect() and before
     the first byte: the socket that accepted it (/proc/net/tcp(6), accepting_owners()) belongs to
-    this user or a system service. Whoever listens on the port at send time is checked, not a
-    listener seen earlier;
+    this user or a system service; local_http(own_only=True) (and check_peer(own_only=True),
+    port_is_trusted(own_only=True)): to this user only, no system service either. Whoever listens
+    on the port at send time is checked, not a listener seen earlier;
   - private data (ask(approved=…)) never goes to a model server: what answers on a loopback port
     (llama-server, an ssh -L or container forward, a proxy to a cloud model) cannot be identified
     beyond its account, so a consent could only ever name the address. ask() refuses it with
@@ -1076,16 +1077,16 @@ def listeners(port: int, files=None) -> list[int] | None:
     return found
 
 
-def port_is_trusted(port: int, *, files=None, uid: int | None = None) -> bool | None:
+def port_is_trusted(port: int, *, files=None, uid: int | None = None, own_only: bool = False) -> bool | None:
     """True: every socket listening on `port` belongs to this user or a system service (uid ≤ 999);
-    None: nothing listens there; False: someone else's, or it cannot be told."""
+    own_only: to this user only. None: nothing listens there; False: someone else's, or it cannot be told."""
     found = listeners(port, files)
     if found is None:
         return False
     if not found:
         return None
     mine = os.getuid() if uid is None else uid
-    return all(owner == mine or owner <= SYSTEM_UID_MAX for owner in found)
+    return all(owner == mine or (not own_only and owner <= SYSTEM_UID_MAX) for owner in found)
 
 
 # The server side of one loopback connection in /proc/net/tcp(6): ESTABLISHED (01, an accepted socket
@@ -1140,10 +1141,11 @@ def accepting_owners(port: int, peer, files=None) -> list[int] | None:
     return found
 
 
-def check_peer(sock, port: int, *, files=None, uid: int | None = None, sleep=time.sleep) -> None:
+def check_peer(sock, port: int, *, own_only: bool = False, files=None, uid: int | None = None,
+               sleep=time.sleep) -> None:
     """On a connected socket, before any byte is sent: the socket that accepted this very connection
-    belongs to this user or a system service (uid ≤ 999). AskError otherwise, also when it cannot be
-    told. Binds the check to the listener that answers,
+    belongs to this user or a system service (uid ≤ 999); own_only: to this user only (no system
+    service either). AskError otherwise, also when it cannot be told. Binds the check to the listener that answers,
     not to one that listened on the port before (a replacement listener is checked itself)."""
     try:
         peer = sock.getsockname()
@@ -1158,7 +1160,7 @@ def check_peer(sock, port: int, *, files=None, uid: int | None = None, sleep=tim
     if not owners:
         raise AskError(f"cannot tell who answers at {LOCAL_HOST}:{port}")
     mine = os.getuid() if uid is None else uid
-    if not all(owner == mine or owner <= SYSTEM_UID_MAX for owner in owners):
+    if not all(owner == mine or (not own_only and owner <= SYSTEM_UID_MAX) for owner in owners):
         raise AskError(f"port {port} is not your model server")
 
 
@@ -1207,16 +1209,17 @@ def _connect(port: int, timeout: float) -> socket.socket:
 
 
 def local_http(method: str, port: int, path: str, body=None, *, timeout: float = PROBE_TIMEOUT, cancel=None,
-               max_bytes: int = MAX_LOCAL_REPLY) -> tuple[int, object]:
+               max_bytes: int = MAX_LOCAL_REPLY, own_only: bool = False) -> tuple[int, object]:
     """(HTTP status, JSON reply or None) of one request to a local model server: only to 127.0.0.1
     (LOCAL_HOST, the address destination() names), only on the ports in LOCAL_PORTS; no proxy (a plain
     socket), bounded in time and size; cancel (an Event or callable) closes the request. Nothing is
     sent before check_peer() found that the socket which accepted this connection belongs to this
-    user or a system service; port_is_trusted() before
+    user or a system service (own_only=True: to this user only, for a plugin that sends nothing to a
+    server of another account, system services included); port_is_trusted() before
     connecting only spares a connection to a listener that is someone else's anyway."""
     if port not in LOCAL_PORTS.values() or not path.startswith("/"):
         raise AskError("not a model server port")
-    if port_is_trusted(port) is not True:
+    if port_is_trusted(port, own_only=own_only) is not True:
         raise AskError(f"port {port} is not your model server")
     stopped = _stopper(cancel)
     data = json.dumps(body).encode() if body is not None else b""
@@ -1228,7 +1231,7 @@ def local_http(method: str, port: int, path: str, body=None, *, timeout: float =
     sock = _connect(port, min(CONNECT_TIMEOUT, timeout))
     reply = bytearray()
     try:
-        check_peer(sock, port)     # the listener that accepted it, before the first byte
+        check_peer(sock, port, own_only=own_only)     # the listener that accepted it, before the first byte
         sock.settimeout(max(0.1, min(5.0, timeout)))
         sock.sendall(head + data)
         sock.settimeout(0.2)

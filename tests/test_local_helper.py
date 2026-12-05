@@ -198,6 +198,20 @@ class SendTest(Temp):
         self.assertEqual(bytes(self.server.received), b"")
         self.assertEqual(self.server.requests, [])
 
+    def test_a_system_service_listener_receives_zero_bytes(self):
+        import reports_ctl
+        self.approve()
+        # The socket that accepts the connection is owned by uid 0 (a system service, simulated): the
+        # local helper sends only to a model server running under this user's own account.
+        with mock.patch("plugin_ai.accepting_owners", return_value=[0]):
+            with self.assertRaises(plugin_ai.AskError):
+                reports_ctl.ask_with(self.helper(), "LOG-ENTRIES")
+            with self.assertRaises(plugin_ai.AskError):
+                local_helper.ask(self.candidate, "LOG-ENTRIES")
+        self.assertTrue(self.server.closed.wait(5))
+        self.assertEqual(bytes(self.server.received), b"")
+        self.assertEqual(self.server.requests, [])
+
     def test_an_unapproved_server_gets_nothing(self):
         import reports_ctl
         with self.assertRaises(reports_ctl.ReportError) as raised:
@@ -253,10 +267,25 @@ class SettingsTest(Temp):
             page = types.SimpleNamespace(
                 agent_list=[types.SimpleNamespace(command="pi", installed=True)],
                 inventory=types.SimpleNamespace(runtimes=[runtime(models=["gemma-4-12B"])]))
+            owner = {"own": True}
+
+            def trusted(port, *, own_only=False, **_kw):
+                self.assertTrue(own_only)
+                return owner["own"]
             with mock.patch("install_ctl.detect_gpu", return_value=types.SimpleNamespace(vram=24 * GB)), \
                     mock.patch("llm_engine.of", return_value=types.SimpleNamespace(
-                        ports=(8080,), model_size=lambda _rt, _name: 8 * GB)):
+                        ports=(8080,), model_size=lambda _rt, _name: 8 * GB)), \
+                    mock.patch("plugin_ai.port_is_trusted", side_effect=trusted):
                 found, suggested = settings_pages.SettingsPages.local_helper_choices(page)
+                # a server listening under another uid (a system service too) is not offered; the one
+                # already chosen stays visible (it refuses at send time)
+                owner["own"] = False
+                self.assertEqual(settings_pages.SettingsPages.local_helper_choices(page), ([], None))
+                self.settings["ai_local_helper"] = found[0].key
+                self.assertEqual(settings_pages.SettingsPages.local_helper_choices(page)[0], found)
+                owner["own"] = None          # nothing listens: offered on its usual port
+                del self.settings["ai_local_helper"]
+                self.assertEqual(settings_pages.SettingsPages.local_helper_choices(page)[0], found)
             sys.modules.pop("settings_pages", None)
         self.assertEqual([local_helper.label(c) for c in found], ["llama.cpp at 127.0.0.1:8080 · gemma-4-12B"])
         self.assertEqual(suggested, found[0])

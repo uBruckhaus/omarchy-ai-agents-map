@@ -1110,8 +1110,9 @@
   still go to the online agent, since they need the web.</p>
   <p>Where a question goes: always <code>http://127.0.0.1:&lt;port&gt;/v1/chat/completions</code> on the
   server's port 8080, 11434 or 1234, one request per question. The address is made from the port number,
-  never taken from a settings file, and nothing is sent unless the program that accepts the connection
-  runs under your account (or is a system service).</p>
+  never taken from a settings file, and nothing is sent unless it is a model server running under your
+  own account: the program that accepts the connection must run under your user, a system service is not
+  enough. Settings leaves out a server that runs under another account.</p>
   <p>The app suggests one — the largest chat model your graphics card holds (speech, embedding and
   tokenizer models are left out) — on Smart Check, with <b>Use it</b>. Settings › <b>AI features</b> ›
   <b>Local helper</b> lists every model of the model servers it found, the suggested one first, and

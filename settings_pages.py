@@ -899,10 +899,15 @@ class SettingsPages:
         return row
 
     def local_helper_choices(self):
-        """(every possible local helper, the suggested one), the suggestion first."""
+        """(every possible local helper, the suggested one), the suggestion first. A server whose port is
+        held by another uid (a system service too) is left out: local_helper.ask would refuse it; the one
+        already chosen stays listed (it refuses at send time)."""
         import install_ctl
         import local_helper
-        found = local_helper.candidates(self.inventory.runtimes)
+        import plugin_ai
+        chosen = local_helper.setting()
+        found = [c for c in local_helper.candidates(self.inventory.runtimes)
+                 if c.key == chosen or plugin_ai.port_is_trusted(c.port, own_only=True) is not False]
         suggested = local_helper.suggest(found, install_ctl.detect_gpu().vram)
         if suggested is not None:
             found = [suggested] + [c for c in found if c != suggested]

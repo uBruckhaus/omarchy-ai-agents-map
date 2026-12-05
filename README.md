@@ -150,8 +150,9 @@ tips for a local LLM, Provider Configuration, Ask AI, topic reports and Topic su
 - AI Agents Map asks the server itself: one request to `http://127.0.0.1:<port>/v1/chat/completions`,
   built from the port number (never from a URL in a settings file), through the shared `plugin_ai`
   client: a plain socket to 127.0.0.1 (no proxy, no name lookup), only on the model-server ports 8080,
-  11434 and 1234, and only after the socket that accepted that very connection was found to belong to
-  your account (or a system service). Otherwise nothing is sent.
+  11434 and 1234, and only to a model server running under your own account: the socket that accepted
+  that very connection must belong to your user (a system service is not enough). Otherwise nothing is
+  sent, and Settings leaves out a server that listens under another account.
 - No agent program (Pi or any other) is started for it any more; the agent helpers of 2.3.x and their
   report approvals are void, and the setting shows Off until you choose a server's model.
 - The server, or a proxy behind its port, may still pass a question on to other services (for example
