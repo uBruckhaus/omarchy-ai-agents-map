@@ -955,7 +955,9 @@ the backup and Undo), and the agent is told the same context. A context you set 
   it) or written into the `.env` file the agent reads (`~/.gemini/.env`: only that variable
   replaced, written as a new 0600 file with `mkstemp` and moved over the old one, never through a
   link). The key never goes into an argv, a log, a backup or AI Agents Map's own settings.
-- **Starts**: `systemctl --user` start/stop/enable/disable/daemon-reload for the services it
+- **Starts**: `ssh-keygen -Y verify` for the signatures of the bundled add-ons (at every start, on a
+  worker thread, at most six at once, and when add-ons are switched on or off);
+  `systemctl --user` start/stop/enable/disable/daemon-reload for the services it
   installed or that start a local LLM (service-management); the installers' `curl`, `tar` (a release
   archive is read through twice first: at most 20 GB unpacked by the sizes its entries declare,
   which is what `tar` writes, and 200 000 entries; no absolute or `..` names, no links leading out

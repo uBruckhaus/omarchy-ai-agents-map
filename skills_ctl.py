@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import cast
 
 import agent_profiles
+import ai_core
 import connect
 import harnesses
 
@@ -159,7 +160,8 @@ def reach(agent: str, folder: Path) -> Reach:
                 result.native.append(path)
             continue
         try:
-            entries = list(path.iterdir())[:MAX_SKILLS]
+            # Never more names listed than MAX_SKILLS (a folder filled with millions costs no more).
+            entries = [path / e.name for e in ai_core.scandir_head(path, MAX_SKILLS)]
         except OSError:
             continue
         for entry in entries:
@@ -169,7 +171,11 @@ def reach(agent: str, folder: Path) -> Reach:
             if target.parent != folder and folder not in target.parents:
                 continue
             if own is not None and path == own:
-                result.links.append((entry, Path(os.readlink(entry))))
+                try:
+                    link = Path(os.readlink(entry))
+                except OSError:
+                    continue                   # removed or replaced since: not a link of this set
+                result.links.append((entry, link))
             elif path not in result.native:
                 result.native.append(path)     # through a folder other agents read too
     return result

@@ -131,9 +131,9 @@ from info_page import InfoPage
 from askai_page import AskAiPage
 from rules_window import RulesWindow
 try:
-    from addons_page import AddonsPage      # Asterism only: the Add-ons page (not in the Omarchy plugin)
+    from addons_page import AddonsPage      # the Add-ons page (the plugin's own signed add-ons)
 except ImportError:
-    class AddonsPage:                       # the plugin: no add-ons, no page
+    class AddonsPage:                       # a build without it: no add-ons, no page
         def addon_update_items(self) -> list:
             return []
 
@@ -258,12 +258,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
     def finish_boot(self):
         """The add-ons' signatures are checked on a worker thread (an ssh-keygen run each; right after
         login that takes seconds): the window keeps answering the desktop meanwhile, so it never shows
-        its "not responding" question while the splash collects."""
-        try:
-            ai_core.migrate_settings()
-        except OSError:
-            pass
-
+        its "not responding" question while the splash collects. The thread only verifies (it changes
+        no table); everything else runs here, after it."""
         def work():
             try:
                 verified = addons.verify_all() if addons is not None else None
@@ -271,7 +267,20 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                 verified = None             # load_addons checks them again (on this thread)
             GLib.idle_add(lambda: self.build_after_boot_safe(verified) and False)
 
-        threading.Thread(target=work, daemon=True).start()
+        try:
+            try:
+                ai_core.migrate_settings()
+            except OSError:
+                pass
+            try:
+                threading.Thread(target=work, daemon=True).start()
+            except RuntimeError:            # no thread to be had: checked here, as before 2.4.1
+                self.build_after_boot_safe(None)
+        except Exception:
+            # As build_after_boot_safe: say why and end, rather than stay a window that never fills in.
+            traceback.print_exc()
+            self.booting = False
+            self.quit()
 
     def build_after_boot_safe(self, verified=None):
         try:
@@ -319,7 +328,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.fit()
         self.first_open_content()
 
-    # --- add-ons (Asterism only) ---------------------------------------------------------------
+    # --- add-ons (the plugin's own addons/, signed, data only) --------------------------------
 
     def load_addons(self, verified=None):
         """Verify every add-on found and load the ones switched on (Settings keeps the list).
@@ -5070,26 +5079,38 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
 
     def first_open_content(self):
         """The first open's looks, once: the window may have been closed again meanwhile (then it
-        stays hidden, the looks still run). The skill folders behind the map's lines are read on a
-        worker thread first (graph.skill_ways), so the window keeps answering the desktop."""
-        self.first_open_pending = True          # opened again meanwhile: it only comes to the front
+        stays hidden, the looks still run). The skill folders behind the map's lines are read first, one
+        per main-loop turn (graph.skill_way), so the window keeps answering the desktop in between; all
+        on this thread, so an add-on reload meanwhile (F5, the Add-ons page) never meets a half read.
+        After such a reload or a new collect the rest is left to build."""
         self.collect()
-        inventory = self.inventory
+        inventory, loaded = self.inventory, self.addons
+        pairs = [(command, path) for command, paths in inventory.agent_skills.items() for path in paths]
+        ways = {}
 
-        def work():
+        def current() -> bool:
+            return self.inventory is inventory and self.addons is loaded
+
+        def step():
             try:
-                ways = graph.skill_ways(inventory)
+                if not current():
+                    pairs.clear()
+                elif pairs:
+                    command, path = pairs.pop(0)
+                    ways[command, path] = graph.skill_way(command, path)
             except Exception:
-                ways = {}                       # build reads them itself
-            GLib.idle_add(lambda: done(ways) and False)
-
-        def done(ways):
+                pairs.clear()               # build reads them itself
+                ways.clear()
+            if pairs:
+                return True
             self.first_open_pending = False
-            if self.inventory is inventory:
+            if current():
                 graph.keep_skill_ways(inventory, ways)
             self.open_content(show=self.window.is_visible(), collected=True)
+            return False
 
-        threading.Thread(target=work, daemon=True).start()
+        self.first_open_pending = True          # opened again meanwhile: it only comes to the front
+        GLib.idle_add(step)
 
     def after_first_frame(self, then):
         """`then` once the window has been drawn, or after half a second, whichever comes first."""

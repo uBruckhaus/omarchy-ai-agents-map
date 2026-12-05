@@ -169,15 +169,9 @@ def cached_skill_way(inventory, command: str, path: str) -> str:
     return _ways[command, path]
 
 
-def skill_ways(inventory) -> dict:
-    """Every line's skill_way for this inventory, made ahead of build (it reads folders): on a worker
-    thread at the first open, so the window keeps answering the desktop meanwhile."""
-    return {(command, path): skill_way(command, path)
-            for command, paths in inventory.agent_skills.items() for path in paths}
-
-
 def keep_skill_ways(inventory, ways: dict):
-    """skill_ways' result, for build (main thread): kept as cached_skill_way would have made it."""
+    """skill_way's answers for this inventory, read ahead of build one folder per main-loop turn at the
+    first open (the window keeps answering the desktop): kept as cached_skill_way would have made them."""
     global _ways_of, _ways_in
     language = _("through a folder it reads")
     if inventory is not _ways_of or language != _ways_in:
