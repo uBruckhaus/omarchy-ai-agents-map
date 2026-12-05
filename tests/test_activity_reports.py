@@ -57,20 +57,21 @@ def settings(**values):
     return Settings(base)
 
 
+def pi_url(address: str = "") -> str:
+    """The exact baseUrl of pi_helper()'s provider (127.0.0.1:8080 when no address is given)."""
+    address = address or "127.0.0.1:8080"
+    return address if "://" in address else f"http://{address}/v1"
+
+
 def pi_helper(model="gemma", address=""):
     import local_helper
-    return local_helper.Candidate("pi", "llama-local", "llamacpp", model, 0, address)
+    return local_helper.Candidate("pi", "llama-local", "llamacpp", model, 0, address, pi_url(address))
 
 
 def pi_details(address: str = ""):
     """Synthetic agent_details.Details matching pi_helper() so unit tests never depend on ~/.pi."""
     import agent_details as ad
-    if address:
-        url = address if "://" in address else f"http://{address}/v1"
-        prov = ad.provider_for_url("llama-local", url)
-    else:
-        prov = ad.Provider("llama-local", local=True, runtime="llama.cpp")
-    return ad.Details(providers=[prov])
+    return ad.Details(providers=[ad.provider_for_url("llama-local", pi_url(address), source="models.json")])
 
 
 def summaries_on(*approved):
@@ -2489,13 +2490,13 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         import smart_card
         self.assertEqual(reports_ctl.consent_id(smart_card.Helper("claude", "Claude Code")), "claude")
         local = smart_card.Helper("local-helper", "Pi · llama.cpp · gemma", local=True, candidate=pi_helper())
-        self.assertEqual(reports_ctl.consent_id(local), "local-helper:pi:llama-local:gemma")
+        self.assertTrue(reports_ctl.consent_id(local).startswith(reports_ctl.LOCAL_CONSENT))   # 2.3.8: exact endpoint
         self.assertEqual(reports_ctl.consent_id(pi_helper()), reports_ctl.consent_id(local))
         self.assertNotEqual(reports_ctl.consent_id(pi_helper("qwen")), reports_ctl.consent_id(local))
-        # Address is included when known, so repointing to another host:port requires re-approval.
+        # The endpoint is part of it, so repointing to another host:port requires re-approval.
         at_8080 = pi_helper(address="127.0.0.1:8080")
         at_9090 = pi_helper(address="127.0.0.1:9090")
-        self.assertEqual(reports_ctl.consent_id(at_8080), "local-helper:pi:llama-local:127.0.0.1:8080:gemma")
+        self.assertEqual(reports_ctl.consent_id(at_8080), reports_ctl.consent_id(local))
         self.assertNotEqual(reports_ctl.consent_id(at_8080), reports_ctl.consent_id(at_9090))
 
     def test_revoking_on_topic_reports_clears_topic_summaries(self):

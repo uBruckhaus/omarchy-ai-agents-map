@@ -179,6 +179,87 @@ class InstallTest(unittest.TestCase):
     def test_models_root(self):
         self.assertEqual(ic._models_root(Path("/mnt/ai/Models/llama.cpp-router")), Path("/mnt/ai/Models"))
 
+    # HANCORE #14694 (2.3.8): the installer replaced or removed service and settings files of these
+    # names without checking that they were its own.
+
+    def unit(self) -> Path:
+        return self.home / ".config/systemd/user/ollama.service"
+
+    def test_files_it_writes_start_with_its_owner_line(self):
+        self.install(self.home / "o", self.home / "m")
+        for path in (self.unit(), self.ollama.env_file):
+            self.assertEqual(path.read_text().split("\n", 1)[0], self.ollama.owner_line())
+            self.assertIs(self.ollama.owns(path), True)
+        self.install(self.home / "o", self.home / "m")              # an update writes them again
+        self.ollama.set_models_folder(self.home / "m2")
+        self.assertEqual(self.ollama.env_file.read_text().split("\n", 1)[0], self.ollama.owner_line())
+
+    def test_a_foreign_service_or_settings_file_is_never_replaced(self):
+        for path in (self.unit(), self.ollama.env_file):
+            with self.subTest(path=path.name):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("[Service]\nExecStart=/usr/bin/ollama serve\n")
+                with mock.patch.object(ic, "download", side_effect=AssertionError("downloaded")), \
+                        self.assertRaises(RuntimeError) as caught:
+                    self.ollama.install(self.home / "o", self.home / "m", True, True, ic.Gpu(),
+                                        self.fake_release()[0], lambda *a: None, lambda: False)
+                self.assertIn("not written by AI Agents Map", str(caught.exception))
+                self.assertEqual(path.read_text(), "[Service]\nExecStart=/usr/bin/ollama serve\n")
+                self.assertFalse((self.home / "o").exists())         # refused before anything happened
+                self.assertEqual(self.calls, [])
+                path.unlink()
+
+    def test_a_link_in_their_place_is_foreign(self):
+        target = self.home / "elsewhere.env"
+        target.write_text(self.ollama.owner_line() + "\n")
+        self.ollama.env_file.parent.mkdir(parents=True)
+        self.ollama.env_file.symlink_to(target)
+        self.assertIs(self.ollama.owns(self.ollama.env_file), False)
+        with self.assertRaises(RuntimeError):
+            self.install(self.home / "o", self.home / "m")
+
+    def test_uninstall_leaves_foreign_files_and_their_service_alone(self):
+        self.install(self.home / "o", self.home / "m")
+        mine = "[Service]\nExecStart=/opt/my/ollama serve\n"
+        self.unit().write_text(mine)                                  # replaced by the user since
+        self.ollama.env_file.write_text("OLLAMA_MODELS=/data\n")
+        self.calls.clear()
+        self.ollama.uninstall()
+        self.assertEqual(self.unit().read_text(), mine)
+        self.assertEqual(self.ollama.env_file.read_text(), "OLLAMA_MODELS=/data\n")
+        self.assertFalse(any(c[0] in ("stop", "disable") for c in self.calls), self.calls)
+        self.assertFalse((self.home / ".local/bin/ollama").exists())  # its own program still goes
+
+    def test_uninstall_without_its_unit_stops_no_service_of_that_name(self):
+        self.install(self.home / "o", self.home / "m")
+        self.unit().unlink()
+        self.calls.clear()
+        self.ollama.uninstall()
+        self.assertEqual(self.calls, [])
+
+    def test_moving_the_models_never_writes_a_foreign_settings_file(self):
+        self.install(self.home / "o", self.home / "m")
+        self.ollama.env_file.write_text("OLLAMA_MODELS=/data\n")
+        with self.assertRaises(RuntimeError):
+            self.ollama.set_models_folder(self.home / "m2")
+        self.assertEqual(self.ollama.env_file.read_text(), "OLLAMA_MODELS=/data\n")
+
+    def test_files_an_earlier_version_wrote_are_still_its_own(self):
+        self.install(self.home / "o", self.home / "m")
+        for path in (self.unit(), self.ollama.env_file):              # as 2.3.7 wrote them: no owner line
+            path.write_text(path.read_text().split("\n", 1)[1])
+            self.assertIs(self.ollama.owns(path), True)
+        self.install(self.home / "o", self.home / "m")
+        self.assertEqual(self.unit().read_text().split("\n", 1)[0], self.ollama.owner_line())
+        # Not for a unit that starts another program, nor once the install is gone.
+        self.unit().write_text(self.unit().read_text().split("\n", 1)[1].replace(
+            f'"{self.home}/.local/bin/ollama"', '"/usr/bin/ollama"'))
+        self.assertIs(self.ollama.owns(self.unit()), False)
+        legacy_env = self.ollama.env_file.read_text().split("\n", 1)[1]
+        self.ollama.env_file.write_text(legacy_env)
+        (self.home / ".local/bin/ollama").unlink()
+        self.assertIs(self.ollama.owns(self.ollama.env_file), False)
+
 
 class DeclaredInstallTest(unittest.TestCase):
     """ic.Declared: an install an add-on describes as data (harnesses.Download)."""

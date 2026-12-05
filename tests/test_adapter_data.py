@@ -64,6 +64,9 @@ def snapshot(harness, home: Path) -> dict:
         out.pop("refused")             # only an add-on signed before 2.3.5 has refused tables
     if not harness.ask:
         out.pop("ask_stdin")           # how its ask reads the prompt: only an adapter with an ask
+    if not harness.advise_pin:
+        out.pop("advise_pin")          # 2.3.8: only an adapter whose local helper run is pinned to its folder
+        out.pop("details_dir")         # (the folder it is pinned to; the others' readers show it in "details")
     out["access"] = plain(harness.access()) if harness.access else None
     if harness.security:
         report = agent_security.Report(harness.command, True)

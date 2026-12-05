@@ -189,6 +189,7 @@ class Harness:
     home: str = ""                    # "~/…" folder of its settings (shown in its card)
     activity: tuple = ()              # "~/…" files and folders whose last change is its last use
     details: Callable | None = None   # details(agent_details.Details): its model and providers
+    details_dir: str = ""             # "~/…" folder its [details] reader reads (the local helper's run is pinned to it)
     program_dir: str = ""             # "~/…" folder of its program when it is not where mise or PATH say
     web_search: bool = False          # searches the web itself (no MCP server needed for it)
     chat_app: bool = False            # a chat app, not a coding agent in a terminal (Bionic)
@@ -208,6 +209,8 @@ class Harness:
                                       # it writes its answer to (else its output is the answer)
     advise: tuple = ()                # (argv, model options with "{model}"/"{provider}", output): one question
                                       # answered offline by a model it is given (the local helper)
+    advise_pin: tuple = ()            # (variable, option that move its settings folder, file of its providers):
+                                      # the local helper's run is pinned to details_dir; () = never the helper
     closed: tuple = ()                # (background options, task options, per-MCP-server options with
                                       # "{name}", the variable that moves its home): what closes it in
                                       # (agent_guard); () = not known
@@ -377,7 +380,7 @@ def _extended(harness: Harness) -> Harness:
 # Facts newer than add-on API 1: an agent add-on signed before them does not bring them, so the
 # app's own adapter for the same agent gives them until the add-on is signed again.
 NEWER_FACTS = ("home", "activity", "details", "program_dir", "web_search", "chat_app", "herdr", "logout",
-               "start", "research", "rewrite", "task", "closed", "advise", "models", "tools_setting", "sandbox_setting",
+               "start", "research", "rewrite", "task", "closed", "advise", "advise_pin", "models", "tools_setting", "sandbox_setting",
                "asks_setting", "replies", "subagents", "sessions", "install_marks", "plan_limits",
                "activity_reader", "activity_dir", "extra_dir_option",
                "project",              # the AI Project Center's commands: without them Projects had no agent
@@ -414,6 +417,8 @@ def _with_newer_facts(harness: Harness) -> Harness:
     filled = {n: getattr(own, n) for n in NEWER_FACTS
               if n not in kept_out and _empty(harness, n) and not _empty(own, n)}
     filled.update(cleared)
+    if "details" in filled:            # the folder belongs to the reader it came with
+        filled["details_dir"] = own.details_dir
     if harness.plan_limits and own.plan_limits:
         # home_env and store are newer than rpc and argv: an add-on signed with the earlier table
         # gets them from the app's own adapter, as security.sandbox or access.logout.

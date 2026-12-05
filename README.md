@@ -89,7 +89,9 @@ The same features as Maprisma 2.x, inside the plugin:
 - **Reports** (header): an opt-in local activity log (7 days by default), **Collect history** from the
   agents' own session files, topic reports written by a helper of your choice (the log goes only to a
   helper you approved for it by name, the local helper included; approvals from before 2.3.3 do not
-  carry over), and a library of saved
+  carry over; since 2.3.8 the local helper's approval names its exact endpoint as its settings file
+  has it, and its run is pinned to the settings folder that endpoint was read from, so earlier
+  approvals of it are asked again), and a library of saved
   reports. The same log switches are in Settings › Map.
 - **What is it doing?** in an agent's menu, its details and below its terminal: the phase, current
   work, files changed and what started it; a terminal shows the progress the agent reports itself.
@@ -503,7 +505,11 @@ into a program folder you choose (one folder per version, a `current` link, the 
 folder (the one your other local LLMs use is suggested) and whether it starts at login. Installed
 this way: **Update…** (new version folder, the previous one is kept as a fallback), **Model folder…**
 (change it later) and **Uninstall…** (program, command, service and settings; never the models).
-Installs made by hand are shown but never changed. Each program is one release pinned in the
+Installs made by hand are shown but never changed. The service and settings files it writes start
+with an owner line; since 2.3.8 it replaces, changes or removes only files with that line (or ones an
+earlier version wrote for the install still there): a file of yours or another program's with that
+name stops an install or update before anything is downloaded, and uninstalling leaves it, and its
+service, alone. Each program is one release pinned in the
 plugin's own source (`release_pins.py`: tag, file names, sizes and the SHA-256, or SHA-512 for
 Google's Antigravity CLI); nothing is chosen at run time and no release listing is asked, so every
 executable it can install is a reviewed file, and a newer version arrives only with a plugin update.

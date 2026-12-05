@@ -80,6 +80,7 @@
  "activity": [
   "~/.pi/agent/sessions"
  ],
+ "details_dir": "~/.pi/agent",
  "program_dir": "",
  "web_search": false,
  "chat_app": false,
@@ -109,6 +110,11 @@
    "{model}"
   ],
   "text"
+ ],
+ "advise_pin": [
+  "PI_CODING_AGENT_DIR",
+  "--agent-dir",
+  "models.json"
  ],
  "closed": [
   [],

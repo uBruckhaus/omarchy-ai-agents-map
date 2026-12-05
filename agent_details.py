@@ -60,7 +60,9 @@ class Provider:
     models: int = 0
     active: bool = True      # the agent uses it now; False: set up, ready to switch to
     port: int | None = None  # a local one's configured port: joined to the runtime detected there
-    address: str = ""        # configured endpoint (scheme/host:port/path, without credentials/query)
+    address: str = ""        # configured endpoint, shortened for display (scheme/host:port/path, without credentials/query)
+    endpoint: str = ""       # the configured endpoint exactly as the agent's file has it (what it sends to; consent keys on it)
+    source: str = ""         # the agent's file it came from, when its exact name and endpoint are the file's own ("models.json")
 
 
 @dataclass
@@ -243,7 +245,9 @@ def parse_endpoint(url, default_port: int | None = None) -> tuple[str, str, int 
 
 
 def format_endpoint(scheme: str, host: str, port: int | None, path: str = "") -> str:
-    """Normalized display/consent endpoint: host:port, plus https:// or non-/v1 path when set."""
+    """A short endpoint for display only (host:port, plus https:// or a non-/v1 path when set): it
+    merges distinct destinations (http and default ports, /v1, long paths, queries), so no approval is
+    ever keyed on it (reports_ctl.consent_id keys on Provider.endpoint, the exact configured value)."""
     if not host:
         return ""
     host_text = f"[{host}]" if ":" in host else host
@@ -253,15 +257,19 @@ def format_endpoint(scheme: str, host: str, port: int | None, path: str = "") ->
     return f"{prefix}{authority}{suffix}"
 
 
-def provider_for_url(name: str, url, models: int = 0, active: bool = True) -> Provider:
-    """A provider entry; local when its address is this machine."""
+def provider_for_url(name: str, url, models: int = 0, active: bool = True, source: str = "") -> Provider:
+    """A provider entry; local when its address is this machine. `source`: the agent's file it was
+    read from, kept only when the name is that file's exact name (not shortened)."""
     scheme, host, port, path = parse_endpoint(url)
     local = host in LOCAL_HOSTS
     runtime = (local_names().get(name) or local_ports().get(port, "")) if local else ""
     has_scheme = isinstance(url, str) and "://" in url
     address = format_endpoint(scheme, host, port, path) if (local or (host and (has_scheme or port is not None))) else ""
-    return Provider(name=_text(name, 40), local=local, runtime=runtime, models=models, active=active,
-                    port=port if local else None, address=address)
+    shown = _text(name, 40)
+    return Provider(name=shown, local=local, runtime=runtime, models=models, active=active,
+                    port=port if local else None, address=address,
+                    endpoint=url if isinstance(url, str) and host else "",
+                    source=source if shown == name else "")
 
 
 def _model_count(value) -> int:

@@ -10,6 +10,11 @@ Layout, the same for every runtime this module installs:
     ~/.config/<runtime>/server.env    address, model folder, GPU choice
     ~/.config/systemd/user/<runtime>.service
 
+The service and settings files start with Installer.owner_line(): the installer replaces or removes
+only a file with that first line (or one an earlier version wrote for an install it still has, see
+Installer.owns), never one of the user's or another program's: install and update refuse before
+anything is downloaded, uninstall leaves it (and its service) alone.
+
 Models never live in the program folder unless the user picks that, and
 uninstalling never removes the model folder.
 
@@ -549,13 +554,14 @@ def read_env(path: Path) -> dict:
     return values
 
 
-def set_env_value(path: Path, key: str, value: str):
-    """Change (or add) one KEY=value line, keeping everything else in the file."""
+def set_env_value(path: Path, key: str, value: str, first_line: str = ""):
+    """Change (or add) one KEY=value line, keeping everything else in the file (a new file starts
+    with `first_line`)."""
     check_env_value(value)
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        text = ""
+        text = first_line + "\n" if first_line else ""
     line = f"{key}={value}"
     if re.search(rf"^\s*{key}=", text, re.MULTILINE):
         text = re.sub(rf"^\s*{key}=.*$", lambda _m: line, text, count=1, flags=re.MULTILINE)
@@ -626,6 +632,83 @@ class Installer:
 
     def set_models_folder_value(self, models: Path):
         raise NotImplementedError
+
+    # its service and settings files: only ours are replaced or removed ------------------------------
+
+    def unit_file(self) -> Path | None:
+        return UNIT_DIR / f"{self.service}.service" if self.has_service and self.service else None
+
+    def has_env_file(self) -> bool:
+        return self.env_file not in (HOME, Installer.env_file)     # HOME: it has none
+
+    def own_files(self) -> list[Path]:
+        """The service and settings files this installer writes."""
+        return [p for p in (self.env_file if self.has_env_file() else None, self.unit_file()) if p is not None]
+
+    def owner_line(self) -> str:
+        return (f"# Written by AI Agents Map (ubruckhaus.ai-agents-map) for {self.key}: it replaces or removes "
+                f"only files that start with this line.")
+
+    def owns(self, path: Path) -> bool | None:
+        """None: no file there; True: a file of ours (its first line is owner_line(), or one an
+        earlier version wrote for the install still here: legacy_owned); False: anything else (the
+        user's or another program's file, a link, a folder, unreadable)."""
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return False
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        try:
+            head = ai_core.read_head(path, 64 * 1024, follow=False).decode("utf-8", "replace")
+        except OSError:
+            return False
+        return head.split("\n", 1)[0] == self.owner_line() or self.legacy_owned(path, head)
+
+    def legacy_owned(self, path: Path, head: str) -> bool:
+        """A file AI Agents Map 2.3.7 or earlier wrote (before the owner line), for the install that
+        is still here: its unit names it as installed by AI Agents Map and starts this install's
+        program; its settings file starts with the line those versions wrote."""
+        folder = self.installed_folder()
+        if folder is None:
+            return False
+        lines = head.splitlines()
+        if path == self.unit_file():
+            described = any(l.startswith("Description=") and l.endswith("(installed by AI Agents Map)") for l in lines)
+            starts = [l for l in lines if l.startswith("ExecStart=")]
+            ours = (str(BIN_DIR / self.command), str(folder))
+            return described and len(starts) == 1 and any(f'"{o}' in starts[0] for o in ours)
+        return bool(lines) and lines[0].startswith("# Written by AI Agents Map")
+
+    def check_own_files(self):
+        """Before an install, update or change writes them: no foreign file in their place."""
+        for path in self.own_files():
+            if self.owns(path) is False:
+                raise RuntimeError(f"{path} was not written by AI Agents Map, which does not replace it; nothing "
+                                   f"was changed. Move it away (or remove it) and try again.")
+
+    def write_own(self, path: Path, text: str, mode: int = 0o644):
+        """Write one of own_files(), starting with owner_line(); never over a foreign file."""
+        if self.owns(path) is False:
+            raise RuntimeError(f"{path} was not written by AI Agents Map, which does not replace it; nothing "
+                               f"was changed. Move it away (or remove it) and try again.")
+        _write(path, self.owner_line() + "\n" + text, mode)
+
+    def set_env(self, key: str, value: str):
+        """One KEY=value in its settings file; never in a foreign one."""
+        if self.owns(self.env_file) is False:
+            raise RuntimeError(f"{self.env_file} was not written by AI Agents Map, which does not change it; "
+                               f"nothing was changed. Move it away (or remove it) and try again.")
+        set_env_value(self.env_file, key, value, first_line=self.owner_line())
+
+    def remove_own(self, path: Path) -> bool:
+        """Remove one of own_files() when it is ours; a foreign one stays (False)."""
+        if self.owns(path) is not True:
+            return False
+        path.unlink(missing_ok=True)
+        return True
 
     # ---------------------------------------------------------------------------------------------
 
@@ -756,6 +839,7 @@ class Installer:
         missing = [name for name, _url, _size in release.assets if name not in release.digests]
         if missing:
             raise RuntimeError(f"{missing[0]}: no SHA-256 checksum to check it against; nothing was installed")
+        self.check_own_files()               # before anything is downloaded
         self.claim(folder, models)
         self.check_room(folder, models, release.version)
         if models is not None and self.uses_models:
@@ -792,11 +876,11 @@ class Installer:
         os.replace(partial, version_dir)
         self.make_room(folder, downloads, models)
         self.switch(folder, release.version)
-        if self.env_file != HOME:
-            _write(self.env_file, self.env_text(models, gpu), 0o600)
+        if self.has_env_file():
+            self.write_own(self.env_file, self.env_text(models, gpu), 0o600)
         self.configure(models)
         if self.has_service:
-            _write(UNIT_DIR / f"{self.service}.service", self.unit_text(models))
+            self.write_own(self.unit_file(), self.unit_text(models))
             _systemctl("daemon-reload")
             _systemctl("enable" if start_at_login else "disable", f"{self.service}.service")
             if start_now:
@@ -845,9 +929,11 @@ class Installer:
 
     def set_models_folder(self, models: Path):
         models = check_folder(str(models))      # it goes into the unit's environment file and settings
+        self.check_own_files()
         models.mkdir(parents=True, exist_ok=True)
         self.set_models_folder_value(models)
-        if self.has_service and _systemctl("is-active", "--quiet", f"{self.service}.service")[0]:
+        if self.has_service and self.owns(self.unit_file()) \
+                and _systemctl("is-active", "--quiet", f"{self.service}.service")[0]:
             _systemctl("restart", f"{self.service}.service")
 
     def uninstall(self):
@@ -855,10 +941,12 @@ class Installer:
         folder = self.installed_folder()
         if folder is None:
             raise RuntimeError("not installed by AI Agents Map; remove it the way it was installed")
-        if self.has_service:
+        # Only its own service is stopped and removed: a unit of that name that is not ours (or none:
+        # then the name may be another one's, in /usr/lib/systemd/user) stays as it is, running or not.
+        if self.has_service and self.owns(self.unit_file()):
             _systemctl("stop", f"{self.service}.service")
             _systemctl("disable", f"{self.service}.service")
-            (UNIT_DIR / f"{self.service}.service").unlink(missing_ok=True)
+            self.remove_own(self.unit_file())
             _systemctl("daemon-reload")
         (BIN_DIR / self.command).unlink(missing_ok=True)
         models = Path(self.models_folder()) if self.models_folder() else None
@@ -868,8 +956,8 @@ class Installer:
             kept = dict(kept) if isinstance(kept, dict) else {}
             kept[self.key] = str(models)
             ai_core.update_settings(removed_models_folders=kept)
-        if self.env_file != HOME:
-            self.env_file.unlink(missing_ok=True)
+        if self.has_env_file():
+            self.remove_own(self.env_file)       # a foreign file of that name stays
         self.unconfigure()
         # Only what this app put here: its version folders, `current`, unfinished downloads and the
         # marker. Anything else in the folder stays, and so does a model folder chosen inside it.
@@ -932,7 +1020,7 @@ class Ollama(Installer):
         return read_env(self.env_file).get("OLLAMA_MODELS", "")
 
     def set_models_folder_value(self, models: Path):
-        set_env_value(self.env_file, "OLLAMA_MODELS", str(models))
+        self.set_env("OLLAMA_MODELS", str(models))
 
     def env_text(self, models: Path | None, gpu: Gpu) -> str:
         lines = ["# Written by AI Agents Map. Change the model folder there (right-click Ollama).",
@@ -993,7 +1081,7 @@ class LlamaCpp(Installer):
         return read_env(self.env_file).get("LLAMA_ARG_MODELS_DIR", "")
 
     def set_models_folder_value(self, models: Path):
-        set_env_value(self.env_file, "LLAMA_ARG_MODELS_DIR", str(models))
+        self.set_env("LLAMA_ARG_MODELS_DIR", str(models))
 
     def env_text(self, models: Path | None, gpu: Gpu) -> str:
         host, _sep, port = self.address.rpartition(":")
@@ -1102,6 +1190,7 @@ class Vllm(Installer):
         uv = shutil.which("uv")
         if not uv:
             raise RuntimeError("needs uv (pacman -S uv)")
+        self.check_own_files()
         self.claim(folder, models)
         self.check_room(folder, models, release.version)
         partial = folder / f".{release.version}.partial"
@@ -1120,8 +1209,8 @@ class Vllm(Installer):
         os.replace(partial, version_dir)
         self.switch(folder, release.version)
         models.mkdir(parents=True, exist_ok=True)
-        _write(self.env_file, f"HF_HOME={models}\nVLLM_MODEL=\n", 0o600)
-        _write(UNIT_DIR / f"{self.service}.service", self.unit_text(models))
+        self.write_own(self.env_file, f"HF_HOME={models}\nVLLM_MODEL=\n", 0o600)
+        self.write_own(self.unit_file(), self.unit_text(models))
         _systemctl("daemon-reload")
         _systemctl("enable" if start_at_login else "disable", f"{self.service}.service")
 
@@ -1129,7 +1218,7 @@ class Vllm(Installer):
         return read_env(self.env_file).get("HF_HOME", "")
 
     def set_models_folder_value(self, models: Path):
-        set_env_value(self.env_file, "HF_HOME", str(models))
+        self.set_env("HF_HOME", str(models))
 
     def unit_text(self, models: Path | None = None) -> str:
         host, _sep, port = self.address.rpartition(":")
@@ -1185,7 +1274,7 @@ class KoboldCpp(Installer):
         return read_env(self.env_file).get("KOBOLDCPP_MODELS", "")
 
     def set_models_folder_value(self, models: Path):
-        set_env_value(self.env_file, "KOBOLDCPP_MODELS", str(models))
+        self.set_env("KOBOLDCPP_MODELS", str(models))
         self.sync(models)
 
     def env_text(self, models: Path | None, gpu: Gpu) -> str:
@@ -1682,9 +1771,9 @@ WantedBy=default.target
     def set_models_folder_value(self, models: Path):
         if not self.spec.models_env:
             raise RuntimeError(f"{self.name} has no model folder setting")
-        set_env_value(self.env_file, self.spec.models_env, str(models))
+        self.set_env(self.spec.models_env, str(models))
         if self.has_service:
-            _write(UNIT_DIR / f"{self.service}.service", self.unit_text(models))
+            self.write_own(self.unit_file(), self.unit_text(models))
             _systemctl("daemon-reload")
 
 

@@ -33,7 +33,8 @@ def pi_like(config_dir, details: "ad.Details"):
             if isinstance(entry, dict):
                 details.providers.append(ad.provider_for_url(name, entry.get("baseUrl"),
                                                              ad._model_count(entry.get("models")),
-                                                             active=not provider or name == provider))
+                                                             active=not provider or name == provider,
+                                                             source="models.json"))   # the only file pi reads them from
     for name, url, count in _omp_providers(ad._read(config_dir / "models.yml") or ""):
         if not any(p.name == name for p in details.providers):
             details.providers.append(ad.provider_for_url(name, url, count, active=not provider or name == provider))

@@ -84,7 +84,11 @@ RESEARCH, REWRITE, TASK = {"argv": STRS, "output": STR, "stdin": BOOL}, {"argv":
 CLOSED = {"background": STRS, "task": STRS, "mcp_off": STRS, "home_env": STR}
 # One question answered by a model it is given (a local LLM's), offline and without tools: the prompt
 # on stdin; "model": the options that pick it ("{model}" once, "{provider}" at most once).
-ADVISE = {"argv": STRS, "model": STRS, "output": STR}
+# profile_env / profile_option / providers_file: the variable and the option that move its settings
+# folder ([details].dir), and the file there its providers come from: the local helper's run is pinned
+# to that folder and only a provider of that file is used (local_helper.PIN); without them it is
+# never the local helper.
+ADVISE = {"argv": STRS, "model": STRS, "output": STR, "profile_env": STR, "profile_option": STR, "providers_file": STR}
 OUTPUTS = ("text", "claude-json", "codex-jsonl")
 # Its session files, for how fast its latest reply came (the map's "t/s"): the folder, how many
 # folders deep the files are in it, and their format (one usage_box.FORMATS has).
@@ -393,6 +397,12 @@ def check(data: dict, name: str) -> None:
                                "(and “{provider}” at most once), each as an argument of its own")
         if data["advise"].get("output", "text") not in OUTPUTS:
             raise AdapterError(f"{name}: advise.output is not one the app has ({', '.join(OUTPUTS)})")
+        pin = [data["advise"].get(k, "") for k in ("profile_env", "profile_option", "providers_file")]
+        if any(pin) and not (re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", pin[0]) and re.fullmatch(r"--[a-z0-9-]{1,40}", pin[1])
+                             and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", pin[2]) and pin[2] not in (".", "..")
+                             and data.get("details", {}).get("reader") and data.get("details", {}).get("dir")):
+            raise AdapterError(f"{name}: advise.profile_env, profile_option and providers_file go together (a "
+                               "variable, an option and a file name) and need a [details] reader with its dir")
         if "closed" not in data:
             raise AdapterError(f"{name}: advise needs a closed table (what closes it in)")
     if "closed" in data:
@@ -702,6 +712,7 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
         llm = LocalLlm(tuple(llm["files"]), hook("local_llm_connected"), hook("local_llm_active"),
                        hook("local_llm_transform"))
     details = data.get("details", {})
+    details_dir = details.get("dir", "") if details.get("reader") and not details.get("hook") else ""
     if details.get("hook"):
         details = hook("details")
     elif details.get("reader"):
@@ -724,7 +735,7 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
         access=_access(data["access"]) if "access" in data else None,
         security=(hook("security") if security.get("hook") else _security(security)) if security else None,
         sandbox_setting=security.get("sandbox", ""), asks_setting=security.get("asks", ""),
-        home=data.get("home", ""), activity=tuple(data.get("activity", ())), details=details,
+        home=data.get("home", ""), activity=tuple(data.get("activity", ())), details=details, details_dir=details_dir,
         install_marks=tuple(data.get("install_marks", ())),
         program_dir=data.get("program_dir", ""), web_search=data.get("web_search", False),
         chat_app=data.get("chat_app", False), herdr=data.get("herdr", ""), start=tuple(data.get("start", ())),
@@ -736,6 +747,8 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
         rewrite=tuple(data["rewrite"]["argv"]) if "rewrite" in data else (), models=models,
         advise=(tuple(data["advise"]["argv"]), tuple(data["advise"]["model"]), data["advise"].get("output", "text"))
         if "advise" in data else (),
+        advise_pin=tuple(data["advise"][k] for k in ("profile_env", "profile_option", "providers_file"))
+        if "profile_env" in data.get("advise", {}) else (),
         closed=(tuple(data["closed"].get("background", ())), tuple(data["closed"].get("task", ())),
                 tuple(data["closed"].get("mcp_off", ())), data["closed"].get("home_env", "")) if "closed" in data else (),
         tools_setting=(data["tools"]["file"], data["tools"]["key"]) if "tools" in data else (),

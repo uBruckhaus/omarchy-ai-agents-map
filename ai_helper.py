@@ -136,13 +136,14 @@ def advise(candidate, task: str, prompt: str, schema: dict | None = None, result
     import agent_profiles
     import local_helper
     argv, output = local_helper.advise_argv(candidate)
+    env = local_helper.advise_env(candidate)       # pinned to the settings folder its provider was read from
     work = agent_profiles.WORK_DIR                 # an empty folder of ours: no project files around it
     work.mkdir(parents=True, exist_ok=True, mode=0o700)
     entry = getattr(_watch, "entry", None)
     try:
         answer = plugin_ai.look_up_argv(argv, output, plugin=plugin_id(), task=task, agent=candidate.agent,
-                                        run=functools.partial(run, stdin=encode_prompt_stdin(prompt)), cwd=str(work),
-                                        result_of=result_of)
+                                        run=functools.partial(run, stdin=encode_prompt_stdin(prompt), env=env),
+                                        cwd=str(work), result_of=result_of)
     except Exception as error:
         if entry is not None:
             entry.look_up(task, prompt, error=str(error), argv=argv)
