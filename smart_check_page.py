@@ -98,7 +98,7 @@ class SmartCheckPage:
     def fill_local_helper_hint(self, body):
         """No local helper yet, but one could be: the suggestion, with Use it (the user confirms)."""
         import local_helper
-        if ai_core.setting("ai_local_helper"):
+        if local_helper.setting():
             return
         try:
             _found, suggested = self.local_helper_choices()

@@ -384,14 +384,14 @@ class PageParts:
     # --- an AI help run, with its progress box (ai_progress) ------------------------------------------
 
     def local_ai_helper(self):
-        """The local helper confirmed in Settings (local_helper.Candidate), while it is still set up."""
+        """The local helper confirmed in Settings (local_helper.Candidate: a model server and its model), while
+        it is still there."""
         import local_helper
-        installed = {a.command for a in self.agent_list if a.installed}
         try:
-            found = local_helper.candidates(installed, self.inventory.runtimes)
+            found = local_helper.candidates(self.inventory.runtimes)
         except Exception:
             return None
-        return local_helper.chosen(found, ai_core.setting("ai_local_helper"))
+        return local_helper.chosen(found, local_helper.setting())
 
     def ready_helper_model(self, candidate):
         """On the worker thread: the helper's local LLM started and its model loaded (raises)."""

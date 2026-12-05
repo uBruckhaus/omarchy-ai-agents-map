@@ -902,16 +902,15 @@ class SettingsPages:
         """(every possible local helper, the suggested one), the suggestion first."""
         import install_ctl
         import local_helper
-        installed = {a.command for a in self.agent_list if a.installed}
-        found = local_helper.candidates(installed, self.inventory.runtimes)
+        found = local_helper.candidates(self.inventory.runtimes)
         suggested = local_helper.suggest(found, install_ctl.detect_gpu().vram)
         if suggested is not None:
             found = [suggested] + [c for c in found if c != suggested]
         return found, suggested
 
     def local_helper_row(self, group):
-        """Settings › Local helper: Off, or an agent with a local LLM's model (the app suggests one, the
-        user confirms it by choosing it)."""
+        """Settings › Local helper: Off, or a model of a model server on this computer (the app suggests
+        one, the user confirms it by choosing it). No agent is offered (2.4.0)."""
         import local_helper
         try:
             found, suggested = self.local_helper_choices()
@@ -920,10 +919,12 @@ class SettingsPages:
         names = {r.key: r.name for r in self.inventory.runtimes}
         labels = [_("Off")] + [local_helper.label(c, names.get(c.runtime, "")) +
                                (" " + _("(suggested)") if c == suggested else "") for c in found]
-        current = local_helper.chosen(found, ai_core.setting("ai_local_helper"))
-        hint = _("An agent with a model of your local LLM program answers the AI help that needs no "
-                 "web (Smart Check, which MCP server fits, help with local LLMs). It may pass a "
-                 "question on to other services (for example a cloud model); AI Agents Map cannot "
+        current = local_helper.chosen(found, local_helper.setting())
+        hint = _("A model of a model server on this computer (llama.cpp, Ollama, LM Studio and others, on "
+                 "port 8080, 11434 or 1234) answers the AI help that needs no web (Smart Check, which MCP "
+                 "server fits, help with local LLMs, reports). AI Agents Map sends only to 127.0.0.1 on "
+                 "that port, and only when the server answering there runs under your account. It may "
+                 "pass a question on to other services (for example a cloud model); AI Agents Map cannot "
                  "check this. Suggested: the largest chat model your graphics card holds.")
         row = self.combo_row(group, _("Local helper"), hint,
                              labels if found else [_("None set up")], found.index(current) + 1 if current else 0,

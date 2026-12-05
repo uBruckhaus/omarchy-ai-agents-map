@@ -21,6 +21,7 @@ gi.require_version("Gdk", "4.0")
 import activity_log
 import agent_activity_report as live
 import history_import
+import plugin_ai
 import reports_ctl
 
 UTC = dt.timezone.utc
@@ -57,36 +58,10 @@ def settings(**values):
     return Settings(base)
 
 
-def pi_url(address: str = "") -> str:
-    """The exact baseUrl of pi_helper()'s provider (127.0.0.1:8080 when no address is given)."""
-    address = address or "127.0.0.1:8080"
-    return address if "://" in address else f"http://{address}/v1"
-
-
-def pi_helper(model="gemma", address=""):
+def server_helper(model="gemma", port=8080, runtime="llamacpp"):
+    """2.4.0: the local helper is a model server on 127.0.0.1:<port> and one of its models."""
     import local_helper
-    return local_helper.Candidate("pi", "llama-local", "llamacpp", model, 0, address, pi_url(address))
-
-
-def pi_details(address: str = ""):
-    """Synthetic agent_details.Details matching pi_helper() so unit tests never depend on ~/.pi."""
-    import agent_details as ad
-    return ad.Details(providers=[ad.provider_for_url("llama-local", pi_url(address), source="models.json")])
-
-
-def pi_file(address: str = ""):
-    """2.3.9: local_helper's one parse of the agent's models.json, matching pi_helper(), and the helper
-    runs' own folders in a temporary folder, so unit tests never depend on ~/.pi or $XDG_RUNTIME_DIR."""
-    import contextlib
-    import shutil
-    import local_helper
-    runs = Path(tempfile.mkdtemp())
-    stack = contextlib.ExitStack()
-    stack.callback(shutil.rmtree, runs, True)
-    stack.enter_context(mock.patch.object(local_helper, "read_providers",
-                                          return_value={"llama-local": {"baseUrl": pi_url(address)}}))
-    stack.enter_context(mock.patch.object(local_helper, "runs_dir", return_value=runs / "helper-runs"))
-    return stack
+    return local_helper.Candidate(runtime, "llama.cpp", port, model)
 
 
 def summaries_on(*approved):
@@ -861,18 +836,15 @@ class PageLogicTest(TempCase):
 
     def test_local_topics_classified_off_the_page(self):
         import ai_core
-        candidate = pi_helper()
+        candidate = server_helper()
         report = {"entries": [{"id": "a", "topic": None, "project": "app", "files": ["x.py"]},
                               {"id": "b", "topic": "Fix login", "project": "app", "files": []}]}
-        with mock.patch.object(ai_core, "setting", side_effect=summaries_on(candidate)), \
-                mock.patch("agent_details.details_for", return_value=pi_details()), pi_file(), \
-                mock.patch("local_helper.advise_argv", return_value=(["helper"], "text")):
-            out = reports_ctl.classify_topics(report, candidate,
-                                              run=lambda argv, **kw: (b'["testing"]', True))
+        with mock.patch.object(ai_core, "setting", side_effect=summaries_on(candidate)):
+            out = reports_ctl.classify_topics(report, candidate, ask=lambda c, prompt, **kw: ('["testing"]', None))
             self.assertEqual(out["entries"][0]["topic"], "testing")
             self.assertEqual(out["entries"][1]["topic"], "Fix login")      # a request topic stays
             wrong = {"entries": [{"id": "c", "topic": None, "project": "app", "files": []}]}
-            reports_ctl.classify_topics(wrong, candidate, run=lambda argv, **kw: (b'["deploying"]', True))
+            reports_ctl.classify_topics(wrong, candidate, ask=lambda c, prompt, **kw: ('["deploying"]', None))
             self.assertIsNone(wrong["entries"][0]["topic"])
 
     def test_keep_choices(self):
@@ -1239,37 +1211,31 @@ class RoundTwoTest(TempCase):
         rows = [{"id": f"r{i}", "topic": None, "project": "app", "files": []} for i in range(12)]
         asked = []
 
-        def run(argv, **kw):
-            asked.append(json.loads(kw["stdin"].decode().split("\n", 1)[1]))
-            return b'["testing", null, "editing", "testing", "testing", "testing", "testing", "testing"]', True
-        helper = pi_helper()
-        with mock.patch.object(ai_core, "setting", side_effect=summaries_on(helper)), \
-                mock.patch("agent_details.details_for", return_value=pi_details()), pi_file(), \
-                mock.patch("local_helper.advise_argv", return_value=(["helper"], "text")):
-            answers = reports_ctl.classify_entries(rows, helper, run=run)
+        def ask(_candidate, prompt, **kw):
+            asked.append(json.loads(prompt.split("\n", 1)[1]))
+            return '["testing", null, "editing", "testing", "testing", "testing", "testing", "testing"]', None
+
+        def fails(_candidate, _prompt, **_kw):
+            raise plugin_ai.AskError("no answer")
+        helper = server_helper()
+        with mock.patch.object(ai_core, "setting", side_effect=summaries_on(helper)):
+            answers = reports_ctl.classify_entries(rows, helper, ask=ask)
             self.assertEqual(len(asked[0]), 8)
             self.assertEqual(set(answers), {f"r{i}" for i in range(8)})
             self.assertIsNone(answers["r1"])
-            self.assertIsNone(reports_ctl.classify_entries(rows, helper, run=lambda a, **k: (b"", False)))
-            self.assertIsNone(reports_ctl.classify_entries(rows, helper, run=lambda a, **k: (b'["x"]', True)))
-        with mock.patch.object(ai_core, "read_bounded_output", return_value=(b"[]", True)) as bounded, \
-                mock.patch.dict(os.environ, {}, clear=False):
-            reports_ctl._isolated_run(["x"], timeout=1)
-        kwargs = bounded.call_args.kwargs
-        self.assertEqual(kwargs["env"]["AI_AGENTS_MAP_NO_PROVIDERS"], "1")
-        self.assertTrue(kwargs["cwd"])
+            self.assertIsNone(reports_ctl.classify_entries(rows, helper, ask=fails))
+            self.assertIsNone(reports_ctl.classify_entries(rows, helper, ask=lambda c, p, **k: ('["x"]', None)))
 
     def test_page_remembers_only_answers(self):
         import reports_page
         page = reports_page.ReportsPage()
         page.reports_local_topics, page.reports_classifying, page.reports_classify_after = {}, False, 0.0
-        helper = pi_helper()
+        helper = server_helper()
         page.local_ai_helper = lambda: helper
         page.history_changed = mock.Mock()
         report = {"entries": [{"id": f"r{i}", "topic": None, "project": "app", "files": []} for i in range(12)]}
         results = iter([{"r0": "testing", "r1": None}, None])
         with mock.patch.object(reports_page.ai_core, "setting", side_effect=summaries_on(helper)), \
-                mock.patch("agent_details.details_for", return_value=pi_details()), pi_file(), \
                 mock.patch.object(reports_page.reports_ctl, "classify_entries", side_effect=lambda *a: next(results)), \
                 mock.patch.object(reports_page.GLib, "idle_add", side_effect=lambda f, *a: f(*a)), \
                 mock.patch.object(reports_page.threading, "Thread",
@@ -2504,23 +2470,22 @@ class NoLocalPrivilegeTest(unittest.TestCase):
     def test_consent_ids_name_the_helper(self):
         import smart_card
         self.assertEqual(reports_ctl.consent_id(smart_card.Helper("claude", "Claude Code")), "claude")
-        local = smart_card.Helper("local-helper", "Pi · llama.cpp · gemma", local=True, candidate=pi_helper())
-        self.assertTrue(reports_ctl.consent_id(local).startswith(reports_ctl.LOCAL_CONSENT))   # 2.3.8: exact endpoint
-        self.assertEqual(reports_ctl.consent_id(pi_helper()), reports_ctl.consent_id(local))
-        self.assertNotEqual(reports_ctl.consent_id(pi_helper("qwen")), reports_ctl.consent_id(local))
-        # The endpoint is part of it, so repointing to another host:port requires re-approval.
-        at_8080 = pi_helper(address="127.0.0.1:8080")
-        at_9090 = pi_helper(address="127.0.0.1:9090")
-        self.assertEqual(reports_ctl.consent_id(at_8080), reports_ctl.consent_id(local))
-        self.assertNotEqual(reports_ctl.consent_id(at_8080), reports_ctl.consent_id(at_9090))
+        local = smart_card.Helper("local-helper", "llama.cpp at 127.0.0.1:8080 · gemma", local=True,
+                                  candidate=server_helper())
+        self.assertTrue(reports_ctl.consent_id(local).startswith(reports_ctl.LOCAL_CONSENT))   # 2.4.0: kind, port, model
+        self.assertEqual(reports_ctl.consent_id(server_helper()), reports_ctl.consent_id(local))
+        self.assertNotEqual(reports_ctl.consent_id(server_helper("qwen")), reports_ctl.consent_id(local))
+        # The port and the server kind are part of it: another port or kind asks again.
+        self.assertNotEqual(reports_ctl.consent_id(server_helper(port=1234)), reports_ctl.consent_id(local))
+        self.assertNotEqual(reports_ctl.consent_id(server_helper(runtime="ollama")), reports_ctl.consent_id(local))
 
     def test_revoking_on_topic_reports_clears_topic_summaries(self):
         import reports_page
         import smart_card
-        candidate = pi_helper(address="127.0.0.1:8080")
+        candidate = server_helper()
         key = reports_ctl.consent_id(candidate)
         helper = {"command": "local-helper",
-                  "helper": smart_card.Helper("local-helper", "Pi", local=True, candidate=candidate)}
+                  "helper": smart_card.Helper("local-helper", "llama.cpp", local=True, candidate=candidate)}
         page = reports_page.ReportsPage()
         page.reports_tab = "topics"
         page.save_setting = mock.Mock()
@@ -2533,18 +2498,17 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         page.save_setting.assert_called_once_with(ai_activity_log_helpers=[], ai_activity_topics_helper="")
         # Re-approving only for Topic reports must NOT re-enable background Topic summaries.
         state = {reports_ctl.APPROVED: [key], reports_ctl.TOPICS_HELPER: ""}
-        with mock.patch.object(reports_page.ai_core, "setting", side_effect=state.get), \
-                mock.patch("agent_details.details_for", return_value=pi_details("127.0.0.1:8080")), pi_file("127.0.0.1:8080"):
+        with mock.patch.object(reports_page.ai_core, "setting", side_effect=state.get):
             self.assertTrue(reports_ctl.approved(candidate))
             self.assertFalse(reports_ctl.topics_approved(candidate))
-            run = mock.Mock()
+            ask = mock.Mock()
             self.assertIsNone(reports_ctl.classify_entries([{"id": "a", "topic": None, "project": "p", "files": []}],
-                                                           candidate, run=run))
-        run.assert_not_called()
+                                                           candidate, ask=ask))
+        ask.assert_not_called()
 
     def test_set_summaries_saves_consent_and_refreshes(self):
         import reports_page
-        candidate = pi_helper(address="127.0.0.1:8080")
+        candidate = server_helper()
         key = reports_ctl.consent_id(candidate)
         page = reports_page.ReportsPage()
         page.page_name = lambda: "reports"
@@ -2561,19 +2525,18 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         import ai_core
         import ai_helper
         import smart_card
-        local = smart_card.Helper("local-helper", "Pi", local=True, candidate=pi_helper())
+        local = smart_card.Helper("local-helper", "llama.cpp", local=True, candidate=server_helper())
         with mock.patch.object(ai_core, "setting", side_effect=summaries_on()), \
                 mock.patch.object(ai_helper, "advise") as advise:
             with self.assertRaises(reports_ctl.ReportError) as caught:
                 reports_ctl.ask_with(local, "the log")
             self.assertEqual(caught.exception.code, "not_approved")
-            run = mock.Mock()
+            ask = mock.Mock()
             self.assertIsNone(reports_ctl.classify_entries([{"id": "a", "topic": None, "project": "p", "files": []}],
-                                                           pi_helper(), run=run))
+                                                           server_helper(), ask=ask))
         advise.assert_not_called()
-        run.assert_not_called()
+        ask.assert_not_called()
         with mock.patch.object(ai_core, "setting", side_effect=summaries_on(local)), \
-                mock.patch("agent_details.details_for", return_value=pi_details()), pi_file(), \
                 mock.patch.object(ai_helper, "advise", return_value="ok") as advise:
             self.assertEqual(reports_ctl.ask_with(local, "the log"), "ok")
         advise.assert_called_once()
@@ -2582,7 +2545,7 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         import ai_core
         import harnesses
         import smart_card
-        found = [smart_card.Helper("local-helper", "Pi", local=True, candidate=pi_helper()),
+        found = [smart_card.Helper("local-helper", "llama.cpp", local=True, candidate=server_helper()),
                  smart_card.Helper("claude", "Claude Code"), smart_card.Helper("codex", "Codex")]
         tools = {"claude": mock.Mock(rewrite=("claude", "--tools", "")), "codex": mock.Mock(rewrite=("codex",))}
         with mock.patch.object(smart_card, "helpers", return_value=found), \
@@ -2601,96 +2564,32 @@ class NoLocalPrivilegeTest(unittest.TestCase):
             self.assertEqual(reports_ctl.with_approval(claude, False), ["codex"])
             self.assertEqual(reports_ctl.with_approval(claude, True), ["codex", "claude"])
 
-    def test_moving_provider_endpoint_invalidates_report_and_topic_consent(self):
-        """2.3.4: moving a provider to another local endpoint (or remote host) in the agent's
-        config file invalidates prior Topic reports and Topic summaries consent — even when a
-        stale Candidate or detected runtime on 8080 is still held."""
-        import types
-        import agent_details as ad
+    def test_another_server_kind_port_or_model_asks_again(self):
+        """2.4.0: the consent is keyed on (server kind, port, model): an approval of llama.cpp's gemma on
+        port 8080 lets nothing go to another port, server kind or model."""
         import ai_core
         import ai_helper
-        import local_helper
         import smart_card
-
-        with tempfile.TemporaryDirectory() as td:
-            home = Path(td)
-            models_path = home / ".pi/agent/models.json"
-            models_path.parent.mkdir(parents=True, exist_ok=True)
-            rt = types.SimpleNamespace(key="llamacpp", name="llama.cpp", installed=True,
-                                       models=["gemma"], address="127.0.0.1:8080")
-
-            def write_endpoint(url: str):
-                models_path.write_text(json.dumps({
-                    "providers": {"llama-local": {"baseUrl": url, "models": [{"id": "gemma"}]}}
-                }))
-
-            write_endpoint("http://127.0.0.1:8080/v1")
-            with mock.patch.object(ad, "_expand", lambda p: Path(p.replace("~", str(home), 1))), \
-                    mock.patch.object(local_helper, "runs_dir", return_value=home / "helper-runs"), \
-                    mock.patch.object(local_helper, "advisers", return_value=["pi"]):
-                found_8080 = local_helper.candidates({"pi"}, [rt], size_of=lambda _r, _m: 8 * 1024 ** 3)
-                self.assertEqual(len(found_8080), 1)
-                cand_8080 = found_8080[0]
-                self.assertEqual(cand_8080.address, "127.0.0.1:8080")
-                helper_8080 = smart_card.Helper("local-helper", local_helper.label(cand_8080, "llama.cpp"),
-                                                local=True, candidate=cand_8080)
-                key_8080 = reports_ctl.consent_id(cand_8080)
-                state = {reports_ctl.APPROVED: [key_8080], reports_ctl.TOPICS_HELPER: key_8080}
-
-                with mock.patch.object(ai_core, "setting", side_effect=state.get), \
-                        mock.patch.object(ai_helper, "advise", return_value="ok") as advise, \
-                        mock.patch.object(local_helper, "advise_argv", return_value=(["pi"], "text")):
-                    # Approved at 127.0.0.1:8080: both Topic reports and Topic summaries work.
-                    self.assertTrue(reports_ctl.approved(helper_8080))
-                    self.assertTrue(reports_ctl.topics_approved(cand_8080))
-                    self.assertEqual(reports_ctl.ask_with(helper_8080, "the log"), "ok")
-                    advise.assert_called_once()
-                    run = mock.Mock(return_value=(b'["editing"]', True))
-                    rows = [{"id": "e1", "topic": None, "project": "proj", "files": ["a.py"]}]
-                    self.assertEqual(reports_ctl.classify_entries(rows, cand_8080, run=run), {"e1": "editing"})
-                    run.assert_called_once()
-
-                    # Move provider in ~/.pi/agent/models.json to port 9090 (runtime still on 8080!).
-                    write_endpoint("http://127.0.0.1:9090/v1")
-                    found_9090 = local_helper.candidates({"pi"}, [rt], size_of=lambda _r, _m: 8 * 1024 ** 3)
-                    cand_9090 = found_9090[0]
-                    self.assertEqual(cand_9090.address, "127.0.0.1:9090")
-                    self.assertIn("127.0.0.1:9090", local_helper.label(cand_9090, "llama.cpp"))
-                    self.assertNotEqual(reports_ctl.consent_id(cand_9090), key_8080)
-                    helper_9090 = smart_card.Helper("local-helper", local_helper.label(cand_9090, "llama.cpp"),
-                                                    local=True, candidate=cand_9090)
-
-                    # Both the fresh 9090 candidate AND the stale 8080 candidate must be refused!
-                    advise.reset_mock()
-                    run.reset_mock()
-                    for cand, hlp in ((cand_9090, helper_9090), (cand_8080, helper_8080)):
-                        self.assertFalse(reports_ctl.approved(hlp))
-                        self.assertFalse(reports_ctl.topics_approved(cand))
-                        with self.assertRaises(reports_ctl.ReportError) as caught:
-                            reports_ctl.ask_with(hlp, "the log")
-                        self.assertEqual(caught.exception.code, "not_approved")
-                        self.assertIsNone(reports_ctl.classify_entries(rows, cand, run=run))
-                    advise.assert_not_called()
-                    run.assert_not_called()
-
-                    # Move provider to a different host (localhost:8080) or remote host: still refused.
-                    for other_url in ("http://localhost:8080/v1", "https://remote.example/v1"):
-                        write_endpoint(other_url)
-                        self.assertFalse(reports_ctl.approved(helper_8080))
-                        self.assertFalse(reports_ctl.topics_approved(cand_8080))
-                        with self.assertRaises(reports_ctl.ReportError) as caught:
-                            reports_ctl.ask_with(helper_8080, "the log")
-                        self.assertEqual(caught.exception.code, "not_approved")
-                        self.assertIsNone(reports_ctl.classify_entries(rows, cand_8080, run=run))
-                    advise.assert_not_called()
-                    run.assert_not_called()
-
-                    # Re-approve at 127.0.0.1:9090 -> allowed again for 9090.
-                    write_endpoint("http://127.0.0.1:9090/v1")
-                    key_9090 = reports_ctl.consent_id(cand_9090)
-                    state[reports_ctl.APPROVED] = [key_9090]
-                    state[reports_ctl.TOPICS_HELPER] = key_9090
-                    self.assertTrue(reports_ctl.approved(helper_9090))
-                    self.assertTrue(reports_ctl.topics_approved(cand_9090))
-                    self.assertEqual(reports_ctl.ask_with(helper_9090, "the log"), "ok")
-                    self.assertEqual(reports_ctl.classify_entries(rows, cand_9090, run=run), {"e1": "editing"})
+        approved_one = server_helper()
+        key = reports_ctl.consent_id(approved_one)
+        state = {reports_ctl.APPROVED: [key], reports_ctl.TOPICS_HELPER: key}
+        rows = [{"id": "e1", "topic": None, "project": "proj", "files": ["a.py"]}]
+        ask = mock.Mock(return_value=('["editing"]', None))
+        with mock.patch.object(ai_core, "setting", side_effect=state.get), \
+                mock.patch.object(ai_helper, "advise", return_value="ok") as advise:
+            helper = smart_card.Helper("local-helper", "llama.cpp", local=True, candidate=approved_one)
+            self.assertEqual(reports_ctl.ask_with(helper, "the log"), "ok")
+            self.assertEqual(reports_ctl.classify_entries(rows, approved_one, ask=ask), {"e1": "editing"})
+            advise.reset_mock()
+            ask.reset_mock()
+            for other in (server_helper(port=1234), server_helper(runtime="ollama"), server_helper("qwen"),
+                          server_helper(port=9090)):                 # 9090: not a port the app asks at all
+                hlp = smart_card.Helper("local-helper", "x", local=True, candidate=other)
+                self.assertFalse(reports_ctl.approved(hlp))
+                self.assertFalse(reports_ctl.topics_approved(other))
+                with self.assertRaises(reports_ctl.ReportError) as caught:
+                    reports_ctl.ask_with(hlp, "the log")
+                self.assertEqual(caught.exception.code, "not_approved")
+                self.assertIsNone(reports_ctl.classify_entries(rows, other, ask=ask))
+            advise.assert_not_called()
+            ask.assert_not_called()

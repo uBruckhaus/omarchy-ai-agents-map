@@ -216,7 +216,7 @@ SCHEMA: dict[str, Setting] = {
                                 "Add MCP server › Ask an agent: how many servers it suggests (mcp_advice.SERVER_COUNTS)"),
     "ai_checks_agent": Setting("", _text, "Settings › Agent for AI checks (its command; \"\": the first that can)"),
     "first_agent": Setting({}, _mapping, "the first-agent guide: {\"later\": true when put off, \"verified\": [agents whose test answered]} (first_agent.py)"),
-    "ai_local_helper": Setting({}, _mapping, "Settings › Local helper: {agent, provider, model} confirmed by the user; {}: none (local_helper.py)"),
+    "ai_local_helper": Setting({}, _mapping, "Settings › Local helper: {runtime, port, model} of a model server, confirmed by the user; {}: none; the agent helpers before 2.4.0 ({agent, provider, model}) are void (local_helper.py)"),
     "mcp_list": Setting(True, _bool, "Settings › Keep the MCP server list (mcp_registry.refresh_list on start)"),
     # Add-ons (AI Agents Map)
     "addons_enabled": Setting([], _texts, "the add-ons switched on"),

@@ -314,14 +314,17 @@ class StdinWriterTest(Home):
         with mock.patch.object(agent_profiles, "WORK_DIR", self.home / "work"), \
                 mock.patch.object(skill_update, "WORK_DIR", self.home / "work"), \
                 mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"):
-            # 1. ai_helper.advise (2.3.9: runs from a snapshot of the agent's models.json)
-            cand = local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma")
-            models = self.home / ".pi/agent/models.json"
-            models.parent.mkdir(parents=True)
-            models.write_text('{"providers": {"llama-local": {"baseUrl": "http://127.0.0.1:8080/v1"}}}')
-            with mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_RUNTIME_DIR": ""}):
-                ai_helper.advise(cand, "test", dirty, run=fake_run)
-            self.assertEqual(seen[-1], expected)
+            # 1. ai_helper.advise (2.4.0: one chat request to the model server, the prompt in its JSON body)
+            cand = local_helper.Candidate("llamacpp", "llama.cpp", 8080, "gemma")
+            sent = []
+
+            def fake_http(method, port, path, body=None, **_kwargs):
+                sent.append(body)
+                return 200, {"choices": [{"message": {"content": "ok"}}]}
+            with mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_STATE_HOME": str(self.home / "state")}), \
+                    mock.patch("plugin_ai.local_http", side_effect=fake_http):
+                ai_helper.advise(cand, "test", dirty)
+            self.assertEqual(sent[-1]["messages"][-1]["content"].encode(), expected)
 
             # 2. smart_card.run_rewrite
             smart_card.run_rewrite("claude", dirty, run=fake_run)

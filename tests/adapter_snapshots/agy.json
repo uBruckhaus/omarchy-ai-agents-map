@@ -29,7 +29,6 @@
   ],
   "activity_dir": "~/.gemini/antigravity-cli/conversations",
   "activity_reader": "trajectory-sqlite",
-  "advise": [],
   "ask": [],
   "asks_setting": "toolPermission",
   "chat_app": false,

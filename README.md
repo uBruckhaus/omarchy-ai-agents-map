@@ -89,13 +89,8 @@ The same features as Maprisma 2.x, inside the plugin:
 - **Reports** (header): an opt-in local activity log (7 days by default), **Collect history** from the
   agents' own session files, topic reports written by a helper of your choice (the log goes only to a
   helper you approved for it by name, the local helper included; approvals from before 2.3.3 do not
-  carry over; since 2.3.8 the local helper's approval names its exact endpoint as its settings file
-  has it, and its run is pinned to the settings folder that endpoint was read from, so earlier
-  approvals of it are asked again; since 2.3.9 every local-helper question runs with a private
-  settings folder of its own, made for that one run and removed after it, that holds only the approved
-  provider, its endpoint, the chosen model and its key, read in the same pass as the approval: a
-  change to the agent's settings after the check never changes where the question goes), and a library of saved
-  reports. The same log switches are in Settings › Map.
+  carry over; since 2.4.0 the local helper's approval names the model server's kind, its port and the
+  model, and approvals of the earlier agent helpers are void), and a library of saved reports. The same log switches are in Settings › Map.
 - **What is it doing?** in an agent's menu, its details and below its terminal: the phase, current
   work, files changed and what started it; a terminal shows the progress the agent reports itself.
 - **Configure for this PC** for llama.cpp, Ollama, LM Studio, Jan, KoboldCpp, vLLM and Strata: the speed
@@ -144,11 +139,29 @@ only the next incomplete step asks for action. Returning from a guided installer
 connection or Add-ons page refreshes the checklist. Test questions remain explicit,
 and the guide keeps its existing saved answer and complete-checklist ready page.
 
+### The local helper
+
+Since 2.4.0 the local helper is a model server on this computer (llama.cpp, Ollama, LM Studio, or vLLM,
+Jan, KoboldCpp and Strata when they serve on one of these ports) and one of its models, chosen in
+Settings › AI features › **Local helper** (the largest chat model your graphics card holds is suggested).
+It answers the AI help that needs no web: Smart Check's setup summary, which MCP server fits, Performance
+tips for a local LLM, Provider Configuration, Ask AI, topic reports and Topic summaries.
+
+- AI Agents Map asks the server itself: one request to `http://127.0.0.1:<port>/v1/chat/completions`,
+  built from the port number (never from a URL in a settings file), through the shared `plugin_ai`
+  client: a plain socket to 127.0.0.1 (no proxy, no name lookup), only on the model-server ports 8080,
+  11434 and 1234, and only after the socket that accepted that very connection was found to belong to
+  your account (or a system service). Otherwise nothing is sent.
+- No agent program (Pi or any other) is started for it any more; the agent helpers of 2.3.x and their
+  report approvals are void, and the setting shows Off until you choose a server's model.
+- The server, or a proxy behind its port, may still pass a question on to other services (for example
+  a cloud model); AI Agents Map cannot check this and says so wherever it sends.
+
 ### Ask AI
 
 **✦ Ask AI** (and the Ask AI bar of each column) takes a request in your own words: "update Claude",
 "connect Codex to my local llama.cpp", "find an MCP server for notes", "which model fits my card?".
-An agent you choose (an installed one, or a local LLM through the local helper) answers with one
+An agent you choose (an installed one), or a model of your local model server through the local helper, answers with one
 JSON object; the app checks it against what is really installed, connected and possible and turns it
 into proposals: an agent's step (install, update, sign in, start, details), a provider's step (start,
 stop, update, performance), connecting or disconnecting, adding an MCP server found in the registry,
@@ -999,8 +1012,8 @@ the backup and Undo), and the agent is told the same context. A context you set 
   local LLMs with what can be done with them, the column's servers, skills or models by name, your
   action rules; never keys, settings values, environment variables or headers) go to the
   agent you choose, run in its no-tools mode (Claude Code and Codex: their `[rewrite]` mode as for
-  Skill updates, in a private working folder), or to the local helper (an agent with a model of
-  your local LLM). Every AI send entry point (Ask AI, Provider Configuration, Projects › AI Setup,
+  Skill updates, in a private working folder), or to the local helper (a model of a model server
+  on this computer, asked directly; see "The local helper" below). Every AI send entry point (Ask AI, Provider Configuration, Projects › AI Setup,
   Smart Check, Settings › Daily AI checks, Performance tips, Add MCP server, Add models, Skill
   updates, First agent test, Setup help, Agent look-up, and Reports) always names the destination it
   sends to (including the model server's `host:port` when known)

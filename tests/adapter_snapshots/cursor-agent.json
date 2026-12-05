@@ -61,7 +61,6 @@
  "research_output": "text",
  "task": [],
  "rewrite": [],
- "advise": [],
  "closed": [],
  "tools_setting": [],
  "sandbox_setting": "sandbox.mode",

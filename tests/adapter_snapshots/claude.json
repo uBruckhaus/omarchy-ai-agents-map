@@ -43,7 +43,6 @@
   ],
   "activity_dir": "~/.claude/projects",
   "activity_reader": "",
-  "advise": [],
   "ask": [
     "claude",
     "-p",

@@ -245,8 +245,8 @@ class AskAiPage:
         label = ""
         try:
             import local_helper
-            found = local_helper.candidates(installed, self.inventory.runtimes)
-            local = local_helper.chosen(found, ai_core.setting("ai_local_helper"))
+            found = local_helper.candidates(self.inventory.runtimes)
+            local = local_helper.chosen(found, local_helper.setting())
             if local is not None:
                 names = {r.key: r.name for r in self.inventory.runtimes}
                 label = local_helper.label(local, names.get(local.runtime, ""))

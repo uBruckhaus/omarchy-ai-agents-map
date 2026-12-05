@@ -961,7 +961,7 @@
       <tr><td><b>Agents start in</b></td><td>The folder agents start in.</td></tr>
       <tr><td><b>AI features</b>: <b>Daily AI checks</b></td><td>Once a day (and when turned on), sends your installed MCP server versions to the chosen agent (off by default; the row names the agent, its token use and the forwarding warning). See <a href="#smart-check">Smart Check</a>.</td></tr>
       <tr><td><b>AI features</b>: <b>Agent for AI checks</b></td><td>Claude Code or Codex: does the AI checks and look-ups and takes the <b>Do it with …</b> and <b>Fix it with …</b> tasks.</td></tr>
-      <tr><td><b>AI features</b>: <b>Local helper</b></td><td>An agent with a model of your local LLM for the AI help that needs no web (off until you choose one). See <a href="#local-helper">The local helper</a>.</td></tr>
+      <tr><td><b>AI features</b>: <b>Local helper</b></td><td>A model of a model server on this computer for the AI help that needs no web (off until you choose one). See <a href="#local-helper">The local helper</a>.</td></tr>
       <tr><td><b>Models folder</b></td><td>One folder for all models, with <b>Reorganize models…</b>.</td></tr>
       <tr><td><b>Add-ons</b> </td><td>the Add-ons page, and <b>Setup</b>.</td></tr>
       <tr><td><b>About</b></td><td>The version, the author and the license; <b>Website</b> opens the project on GitHub and <b>Report an Issue</b> its issue list.</td></tr>
@@ -1033,7 +1033,7 @@
   <h1>Smart Check</h1>
   <p class="lead">Smart Check lets an installed online agent — Claude Code or Codex — look at this PC's
   AI setup, find updates for your MCP servers and do fixes for you, and shows what that cost in tokens.
-  A <a href="#local-helper">local helper</a> — an agent with a model of your own local LLM — can take
+  A <a href="#local-helper">local helper</a> — a model of a model server on this computer — can take
   the questions that need no web. Every run shows its progress in a box
   over the window and is kept in the <a href="#smart-protocol">Protocol</a>.
   In Help, <b>Usage · Smart Check</b> opens it.
@@ -1099,19 +1099,25 @@
   agent's MCP servers, connectors, plugins and hooks.</p>
 
   <h2 id="local-helper">The local helper</h2>
-  <p>An agent connected to a local LLM can answer AI help with one of that LLM's models, with no web and
-  no tools. AI Agents Map does not promise that a question stays on this PC: the local LLM program, or a
-  proxy behind its port, may pass it on to other services (for example a cloud model), and the app cannot
-  check this. It answers what needs no web: Smart
-  Check's summary, which MCP server fits, and the tips on a local LLM's Performance card. Model advice
-  and MCP server updates still go to the online agent, since they need the web.</p>
+  <p>A model server on this computer — llama.cpp, Ollama or LM Studio, or vLLM, Jan, KoboldCpp and Strata
+  when they serve on one of the ports below — can answer AI help with one of its models, with no web and no
+  tools. Since version 2.4.0 AI Agents Map asks the server itself; it no longer starts an agent such as Pi
+  for this, and a helper chosen before (an agent with a model) is off until you choose again. AI Agents
+  Map does not promise that a question stays on this PC: the server, or a proxy behind its port, may pass
+  it on to other services (for example a cloud model), and the app cannot check this. It answers what
+  needs no web: Smart Check's summary, which MCP server fits, the tips on a local LLM's Performance card,
+  Provider Configuration, Ask AI, topic reports and Topic summaries. Model advice and MCP server updates
+  still go to the online agent, since they need the web.</p>
+  <p>Where a question goes: always <code>http://127.0.0.1:&lt;port&gt;/v1/chat/completions</code> on the
+  server's port 8080, 11434 or 1234, one request per question. The address is made from the port number,
+  never taken from a settings file, and nothing is sent unless the program that accepts the connection
+  runs under your account (or is a system service).</p>
   <p>The app suggests one — the largest chat model your graphics card holds (speech, embedding and
   tokenizer models are left out) — on Smart Check, with <b>Use it</b>. Settings › <b>AI features</b> ›
-  <b>Local helper</b> lists every agent and model that can be it, the suggested one first, and
-  <b>Off</b>. Nothing is used until you choose it. Before it answers, the app starts the local LLM and
-  loads the model (a step in the progress box). The helper runs with no tools, no MCP servers, no
-  extensions and no project files. Any agent whose add-on says how to ask it one question with no tools
-  can be the helper; Pi is the first.</p>
+  <b>Local helper</b> lists every model of the model servers it found, the suggested one first, and
+  <b>Off</b>. Nothing is used until you choose it. Before it answers, the app starts the server and loads
+  the model (a step in the progress box). Reports and Topic summaries go to it only after you approve it
+  by name; the approval names the server, its port and the model, so another one asks again.</p>
 
   <h2 id="ai-checks-flutter">AI checks and the local helper</h2>
   <p>Settings › <b>AI features</b> has <b>Daily AI checks</b> (off by default) and, below it, the result of the last check with <b>Check now</b>, which asks at once, also while the daily checks are off. The check runs in the background when the window opens and is looked at every hour; the agent for AI checks is asked at most once a day (after a failed look-up, again after six hours). What it finds is listed in the MCP column’s status: <b>Release page</b> opens the release in the browser, <b>Do it with …</b> first shows the task as it will be sent and starts it in a terminal tab only after <b>Continue</b>, and <b>Use it…</b> opens what was found on this PC when the newer version is already here. Checked are only servers whose version the app can tell (see <a href="#smart-updates">Updates found</a>); other servers are not sent.</p>
@@ -1472,7 +1478,8 @@
   file contents, and a request topic only while that switch is on. The log goes only to a helper you approved
   for it by name: <b>Allow … to receive the activity log</b> under the chosen helper (off for every helper, the
   local helper included, until you turn it on; approvals from versions before 2.3.3 do not carry over, and
-  moving a local helper’s provider to another endpoint requires fresh approval). The row
+  a local helper’s approval names its server, port and model: another one, and every local helper approved
+  before 2.4.0, needs fresh approval). The row
   says where the entries go and that the helper may pass them on to other services (for example a cloud model),
   which AI Agents Map cannot check. An online helper must also be one that can answer without any tools. While it works you can <b>Cancel report</b>; leaving the page asks first. The draft shows
   each topic as a card with its agents, projects, spans, time and tokens, then the summary. Edit its title,

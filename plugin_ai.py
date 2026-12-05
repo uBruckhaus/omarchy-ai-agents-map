@@ -43,6 +43,20 @@ What a plugin can do with it:
     model server gets exactly one request (no retry, no second weaker request) over loopback HTTP
     only, after checking that the listening socket belongs to this user or a system service; Ollama
     is never started for an ask; release_local() unloads the models an ask loaded itself;
+- API 5, bound to who answers and to what a helper can do:
+  - every request to a model server is checked on the connection itself, after connect() and before
+    the first byte: the socket that accepted it (/proc/net/tcp(6), accepting_owners()) belongs to
+    this user or a system service. Whoever listens on the port at send time is checked, not a
+    listener seen earlier;
+  - private data (ask(approved=…)) never goes to a model server: what answers on a loopback port
+    (llama-server, an ssh -L or container forward, a proxy to a cloud model) cannot be identified
+    beyond its account, so a consent could only ever name the address. ask() refuses it with
+    NOT_APPROVED_ERROR before anything is sent; takes_private_data(helper_id) tells a plugin not to
+    offer that consent for a server model;
+  - ask(external=True): the prompt carries text from third parties (web pages, programme guides,
+    station metadata …). Only helpers without tools take it: model servers and the agents whose argv
+    switches off every tool and MCP server (HelperFacts.sealed, Helper.sealed); any other agent, and
+    web=True, fail with TOOLS_ERROR before anything runs;
 - runs() / totals() / per_day(): what was done, its results and tokens (Smart Check in AI Agents
   Map shows all plugins' runs).
 
@@ -55,6 +69,7 @@ from __future__ import annotations
 
 import datetime as dt
 import fcntl
+import ipaddress
 import json
 import math
 import os
@@ -65,13 +80,14 @@ import signal
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-API = 4
+API = 5
 MAX_RUNS = 500
 MAX_ANSWER = 512 * 1024
 MAX_LOG = 2 * 1024 * 1024        # the run log (500 short runs are far below this)
@@ -807,6 +823,9 @@ class HelperFacts:
     schema: tuple = ()           # argv for a JSON schema file "{schema}", put before a final "-"
     signed_in: bool = False      # installed counts as signed in (its sign-in is not visible from here)
     verified: bool = False       # its one-shot mode was tried with Ask AI
+    sealed: bool = False         # its argv leaves it no tool at all: no file reads, shell, web, MCP servers or
+                                 # connectors (each flag as its --help documents it); only a sealed agent
+                                 # takes text from third parties (ask(external=True), API 5)
 
 
 _KEYRING = ("DBUS_SESSION_BUS_ADDRESS",)
@@ -823,8 +842,10 @@ HELPERS = {
         passed=("CLAUDE_CONFIG_DIR", "OMARCHY_AGENT_CLAUDE_HOME"), login="claude auth login",
         note="No tools: it only reads the question.",
         web=((("--tools", ""), ("--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch")),),
-        verified=True),
+        verified=True, sealed=True),     # --tools "": no built-in tool; --strict-mcp-config without --mcp-config: no MCP
     "codex": HelperFacts(
+        # Not sealed: its read-only sandbox lets it read files, and its --help does not show that no
+        # tool other than the shell can read them.
         "Codex",
         ("codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
          "--ignore-rules", "-c", 'web_search="disabled"', *[a for f in CODEX_OFF for a in ("--disable", f)],
@@ -847,11 +868,13 @@ HELPERS = {
         stdin=True, keys=("CURSOR_API_KEY",), passed=_KEYRING, login="cursor-agent login", signed_in=True,
         note="Ask mode in its sandbox."),
     "copilot": HelperFacts(
+        # Not sealed: the MCP servers of the user's own Copilot settings (~/.copilot/mcp-config.json,
+        # plugins) can only be switched off by name (--disable-mcp-server <name>), not all at once.
         "GitHub Copilot",
-        ("copilot", "-s", "--no-ask-user", "--deny-tool=shell", "--deny-tool=write",
-         "--deny-tool=url", "--deny-tool=memory"),
+        ("copilot", "-s", "--no-ask-user", "--deny-tool=shell", "--deny-tool=write", "--deny-tool=read",
+         "--deny-tool=url", "--deny-tool=memory", "--disable-builtin-mcps"),
         stdin=True, keys=("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"), passed=_KEYRING, login="copilot",
-        signed_in=True, note="Shell, file writes, web and memory denied."),
+        signed_in=True, note="Shell, file reads and writes, web, memory and its GitHub MCP server denied."),
     "grok": HelperFacts(
         "Grok",
         ("grok", "--no-auto-update", "-p", "--output-format", "plain", "--permission-mode", "dontAsk",
@@ -861,11 +884,13 @@ HELPERS = {
     "hermes": HelperFacts(
         "Hermes", ("hermes", "chat", "--query-file", "-", "--oneshot", "-t", "todo", "--ignore-rules"),
         stdin=True, files=(".hermes/auth.json",), keys=("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"),
-        login="hermes", note="In-memory task list only: no files, terminal, web or MCP.", verified=True),
+        login="hermes", note="In-memory task list only: no files, terminal, web or MCP.", verified=True,
+        sealed=True),     # -t todo: only that toolset (MCP servers are toolsets too, left out)
     "omp": HelperFacts(
         "Oh My Pi", ("omp", "-p", "--no-tools", "--no-extensions"),
         stdin=True, keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"), login="omp",
-        signed_in=True, note="No tools or extensions."),
+        signed_in=True, note="No tools or extensions.",
+        sealed=True),     # --no-tools: "load no MCP, LSP, extensions, custom tools or memory"
     "openclaw": HelperFacts(
         "OpenClaw",
         ("openclaw", "agent", "exec", "--config-override", '{"tools":{"deny":["*"]}}', "--message-file", "-"),
@@ -875,7 +900,8 @@ HELPERS = {
         "pi", ("pi", "-p", "--no-session", "--no-tools", "--no-mcp", "--no-extensions", "--no-context-files",
                "--no-approve"),
         stdin=True, files=(".pi/agent/auth.json",), keys=("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"),
-        login="pi", note="No tools, MCP servers, extensions or project files.", verified=True),
+        login="pi", note="No tools, MCP servers, extensions or project files.", verified=True,
+        sealed=True),
 }
 
 
@@ -893,6 +919,8 @@ class Helper:
     login: str = ""          # how to sign in (agents)
     verified: bool = True    # its one-shot mode was tried with Ask AI
     local: bool = False      # is_first_tier(id): llama-server / LM Studio (an ordering tier, no promise)
+    sealed: bool = False     # no tools at all (a server model, or HelperFacts.sealed): may take third-party
+                             # text (ask(external=True), API 5)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -1060,6 +1088,80 @@ def port_is_trusted(port: int, *, files=None, uid: int | None = None) -> bool | 
     return all(owner == mine or owner <= SYSTEM_UID_MAX for owner in found)
 
 
+# The server side of one loopback connection in /proc/net/tcp(6): ESTABLISHED (01, an accepted socket
+# carries its listener's owner, copied by the kernel when it accepted the connection) or SYN_RECV (03,
+# printed with the listener's owner). Other states (TIME_WAIT prints uid 0) never count.
+ACCEPTED_STATES = ("01", "03")
+PEER_TRIES = 25                      # 25 × 20 ms for the kernel to list the accepted side (it is at once)
+
+
+def _proc_ip(text: str):
+    """An address of /proc/net/tcp(6) (hex, 32-bit words in host byte order); an IPv4-mapped IPv6
+    address (a dual-stack listener) as its IPv4 address."""
+    raw = bytes.fromhex(text)
+    if len(raw) not in (4, 16):
+        raise ValueError("not an address")
+    if sys.byteorder == "little":
+        raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4))
+    ip = ipaddress.ip_address(raw)
+    return ip.ipv4_mapped if ip.version == 6 and ip.ipv4_mapped is not None else ip
+
+
+def accepting_owners(port: int, peer, files=None) -> list[int] | None:
+    """The owners (uids) of the sockets that accepted the loopback connection from `peer` (our socket's
+    (address, port), getsockname()) to 127.0.0.1:`port`: the server side of exactly that connection,
+    so the owner of whichever listener took it, not of one seen before. [] : not listed (yet);
+    None: unreadable."""
+    try:
+        host, want_ip, want_port = ipaddress.ip_address(LOCAL_HOST), ipaddress.ip_address(peer[0]), int(peer[1])
+    except (ValueError, TypeError, IndexError):
+        return None
+    found = []
+    for n, name in enumerate(PROC_NET if files is None else files):
+        try:
+            with open(name, encoding="ascii", errors="replace") as handle:
+                next(handle, None)
+                for count, line in enumerate(handle):
+                    if count > MAX_SOCKETS:
+                        return None
+                    parts = line.split()
+                    if len(parts) < 8 or parts[3] not in ACCEPTED_STATES:
+                        continue
+                    local, remote = parts[1].rsplit(":", 1), parts[2].rsplit(":", 1)
+                    if int(local[1], 16) != port or int(remote[1], 16) != want_port:
+                        continue
+                    if _proc_ip(local[0]) == host and _proc_ip(remote[0]) == want_ip:
+                        found.append(int(parts[7]))
+        except FileNotFoundError:
+            if n == 0:
+                return None          # no /proc/net/tcp: cannot tell (tcp6 is missing without IPv6)
+        except (OSError, ValueError, IndexError):
+            return None
+    return found
+
+
+def check_peer(sock, port: int, *, files=None, uid: int | None = None, sleep=time.sleep) -> None:
+    """On a connected socket, before any byte is sent: the socket that accepted this very connection
+    belongs to this user or a system service (uid ≤ 999). AskError otherwise, also when it cannot be
+    told. Binds the check to the listener that answers,
+    not to one that listened on the port before (a replacement listener is checked itself)."""
+    try:
+        peer = sock.getsockname()
+    except OSError as error:
+        raise AskError(f"cannot tell who answers at {LOCAL_HOST}:{port}") from error
+    owners: list[int] | None = []
+    for _ in range(PEER_TRIES):
+        owners = accepting_owners(port, peer, files)
+        if owners is None or owners:
+            break
+        sleep(0.02)
+    if not owners:
+        raise AskError(f"cannot tell who answers at {LOCAL_HOST}:{port}")
+    mine = os.getuid() if uid is None else uid
+    if not all(owner == mine or owner <= SYSTEM_UID_MAX for owner in owners):
+        raise AskError(f"port {port} is not your model server")
+
+
 # --- loopback HTTP to a model server -------------------------------------------------------------
 
 def _stopper(cancel):
@@ -1107,8 +1209,11 @@ def _connect(port: int, timeout: float) -> socket.socket:
 def local_http(method: str, port: int, path: str, body=None, *, timeout: float = PROBE_TIMEOUT, cancel=None,
                max_bytes: int = MAX_LOCAL_REPLY) -> tuple[int, object]:
     """(HTTP status, JSON reply or None) of one request to a local model server: only to 127.0.0.1
-    (LOCAL_HOST, the address destination() names), only on the ports in LOCAL_PORTS, only when port_is_trusted(); no proxy (a plain socket),
-    bounded in time and size; cancel (an Event or callable) closes the request."""
+    (LOCAL_HOST, the address destination() names), only on the ports in LOCAL_PORTS; no proxy (a plain
+    socket), bounded in time and size; cancel (an Event or callable) closes the request. Nothing is
+    sent before check_peer() found that the socket which accepted this connection belongs to this
+    user or a system service; port_is_trusted() before
+    connecting only spares a connection to a listener that is someone else's anyway."""
     if port not in LOCAL_PORTS.values() or not path.startswith("/"):
         raise AskError("not a model server port")
     if port_is_trusted(port) is not True:
@@ -1123,6 +1228,7 @@ def local_http(method: str, port: int, path: str, body=None, *, timeout: float =
     sock = _connect(port, min(CONNECT_TIMEOUT, timeout))
     reply = bytearray()
     try:
+        check_peer(sock, port)     # the listener that accepted it, before the first byte
         sock.settimeout(max(0.1, min(5.0, timeout)))
         sock.sendall(head + data)
         sock.settimeout(0.2)
@@ -1241,7 +1347,7 @@ def helpers(*, home=None, env=None, probe_local=True, app: str = "") -> list[Hel
         if not facts.verified and ready:
             note = f"{note} Not tried with Ask AI yet."
         out.append(Helper(hid, name, "agent", "plan", ready, note.strip(), bool(facts.web), facts.login,
-                          facts.verified))
+                          facts.verified, sealed=facts.sealed))
     if probe_local:
         seen = set()
         for kind, port in LOCAL_PORTS.items():
@@ -1260,7 +1366,7 @@ def helpers(*, home=None, env=None, probe_local=True, app: str = "") -> list[Hel
                     seen.add((port, model))
                     note = f"{name} at {where}. " + FORWARDING_WARNING.format(helper=name, app=app or "this plugin")
                     out.append(Helper(f"{kind}:{model}", f"{LOCAL_TITLES[kind]} · {model}", entry_kind, tokens, True,
-                                      note, local=local))
+                                      note, local=local, sealed=True))
                 if not models:
                     out.append(Helper(f"{kind}:", name, entry_kind, tokens, False,
                                       f"{name} is running without a chat model.", local=local))
@@ -1629,6 +1735,28 @@ def stdin_bytes(fmt: str, prompt: str) -> bytes:
 # ask(approved=…) to a helper id that is not in it: the user did not approve that helper for this data.
 NOT_APPROVED_ERROR = "this helper is not approved for this data"
 LOCAL_DRIFT_ERROR = NOT_APPROVED_ERROR      # the old name (API 2)
+# ask(external=True) to an agent that keeps tools (HelperFacts.sealed is False), or with web=True
+TOOLS_ERROR = "this helper keeps tools that cannot be switched off: text from other sources is not sent to it"
+
+
+def takes_private_data(helper_id) -> bool:
+    """Whether private data (saved favorites, nicknames, notes … : ask(approved=…)) may go to this
+    helper at all, after the user's consent: an AI agent, yes; a model server, never (API 5). What
+    answers on its loopback port cannot be identified beyond its account (a replacement listener, an
+    ssh -L or container forward, a proxy to a cloud model), so a consent could only name an address."""
+    return isinstance(helper_id, str) and bool(helper_id.strip()) and not _local_id(helper_id)[0]
+
+
+def is_sealed(helper_id) -> bool:
+    """Whether the helper runs without any tool: a server model (a chat request, no tools), or an agent
+    whose argv switches off every tool and MCP server (HelperFacts.sealed). Only these take text from
+    third parties (ask(external=True))."""
+    if not isinstance(helper_id, str):
+        return False
+    if _local_id(helper_id)[0]:
+        return True
+    facts = HELPERS.get(helper_id)
+    return bool(facts and facts.sealed)
 
 
 def _ask_agent(helper_id, prompt, schema, timeout, web, stopped, home, env) -> tuple[str, Usage | None]:
@@ -1751,7 +1879,7 @@ def _ask_server(kind, model, prompt, schema, timeout, stopped, env) -> tuple[str
 
 def ask(helper_id: str, prompt: str, *, schema: dict | None = None, plugin: str, task: str,
         timeout: float = TIMEOUT, web: bool = False, cancel=None, result_of=None, home=None,
-        env=None, approved=None) -> str:
+        env=None, approved=None, external: bool = False) -> str:
     """One answer as text from any helper id of helpers(): an agent through its one-shot argv
     without tools (prompt content is always passed on stdin, never in process arguments; web=True:
     web search/fetch for the agents that can, Helper.web), or a server model through its server's
@@ -1765,7 +1893,11 @@ def ask(helper_id: str, prompt: str, *, schema: dict | None = None, plugin: str,
     for it (the plugin stores that consent per helper id, names the destination and shows the
     forwarding warning when it asks, and lets the user take it back); a helper id not in it raises
     AskError(NOT_APPROVED_ERROR) before anything runs. None: no such limit (data the user sends
-    with a click that names the destination). Raises AskError."""
+    with a click that names the destination). With approved, a server model is always refused
+    (NOT_APPROVED_ERROR, API 5): private data never goes to a model server (takes_private_data()).
+    external: the prompt carries text from third parties (web pages, guides, metadata): only a
+    helper without tools (is_sealed()) and no web search; anything else raises
+    AskError(TOOLS_ERROR) before anything runs (API 5). Raises AskError."""
     if not isinstance(helper_id, str) or not _ID.match(helper_id):
         raise AskError("unknown helper")
     home, env = _home_env(home, env)
@@ -1782,8 +1914,10 @@ def ask(helper_id: str, prompt: str, *, schema: dict | None = None, plugin: str,
         kind, model = _local_id(helper_id)
         if approved is not None:
             allowed = {approved} if isinstance(approved, str) else set(approved)
-            if helper_id not in allowed:
+            if helper_id not in allowed or not takes_private_data(helper_id):
                 raise AskError(NOT_APPROVED_ERROR)
+        if external and (web or not is_sealed(helper_id)):
+            raise AskError(TOOLS_ERROR)
         try:
             if kind:
                 answer, usage = _ask_server(kind, model, prompt, schema, timeout, stopped, env)

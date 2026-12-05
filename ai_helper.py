@@ -129,31 +129,33 @@ def encode_prompt_stdin(prompt: str) -> bytes:
     return prompt.replace("\x00", "").encode("utf-8", "replace")
 
 
-def advise(candidate, task: str, prompt: str, schema: dict | None = None, result_of=None, run=_bounded) -> str:
-    """One question to the local helper (local_helper.Candidate): the agent's advise form (no tools,
-    no web search of its own; where its provider sends the question is up to that provider), the prompt on stdin; the run goes into the shared log and the protocol like a look-up. `schema` is not
-    given to it (no agent takes one offline): the prompts say which JSON to answer with. The run uses
-    local_helper.snapshot(candidate) in a folder of its own (local_helper.run_profile), never the
-    agent's live settings."""
-    import agent_profiles
+def advise(candidate, task: str, prompt: str, schema: dict | None = None, result_of=None) -> str:
+    """One question to the local helper (local_helper.Candidate): one chat request to its model server
+    (local_helper.ask: http://127.0.0.1:<port>/v1/chat/completions, the accepting socket's owner checked
+    before the first byte; no agent program is started, 2.4.0). Where the server sends the question on is
+    up to it (forwarding_warning). The run goes into the shared log and the protocol like a look-up.
+    `schema` is not sent: the prompts say which JSON to answer with."""
     import local_helper
-    live = local_helper.snapshot(candidate)        # the approved values, from one parse; never read again
-    argv, output = local_helper.advise_argv(live)
-    work = agent_profiles.WORK_DIR                 # an empty folder of ours: no project files around it
-    work.mkdir(parents=True, exist_ok=True, mode=0o700)
     entry = getattr(_watch, "entry", None)
+    usage, ok, result = None, False, ""
     try:
-        with local_helper.run_profile(live) as folder:     # its own settings folder, removed afterwards
-            env = local_helper.advise_env(live, folder)
-            answer = plugin_ai.look_up_argv(argv, output, plugin=plugin_id(), task=task, agent=live.agent,
-                                            run=functools.partial(run, stdin=encode_prompt_stdin(prompt), env=env),
-                                            cwd=str(work), result_of=result_of)
+        answer, usage = local_helper.ask(candidate, prompt, cancel=getattr(_watch, "cancel", None))
+        ok = True
+        if result_of is not None:
+            try:
+                result = str(result_of(answer) or "")
+            except Exception as error:      # the answer did not hold up: the run counts as failed
+                ok, result = False, str(error)[:120]
+                raise
     except Exception as error:
+        result = result or str(error)[:120]
         if entry is not None:
-            entry.look_up(task, prompt, error=str(error), argv=argv)
+            entry.look_up(task, prompt, error=str(error))
         raise
+    finally:
+        plugin_ai.record(plugin_id(), task, getattr(candidate, "agent", "local-helper"), usage, ok, result)
     if entry is not None:
-        entry.look_up(task, prompt, answer, argv=argv)
+        entry.look_up(task, prompt, answer)
     return answer
 
 

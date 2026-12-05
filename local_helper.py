@@ -1,145 +1,166 @@
-"""The local helper: an agent connected to a local LLM program that answers AI help questions with one
-of that program's models, without the web and without tokens of a plan. Nothing promises that a
-question stays on this PC (the program, or a proxy behind its port, may pass it on to a cloud
-model); the UI names the helper and shows ai_helper.forwarding_warning() wherever it sends. Any agent whose adapter has
-an advise fact (one question, no tools, the model given by options) can be it; which agent,
-provider and model is the user's choice (Settings › AI features), and the app suggests one: the
-largest model the graphics card holds that is a chat model (not speech, embeddings or images).
+"""The local helper: a model server on this computer (llama.cpp, Ollama, LM Studio, vLLM, Jan, KoboldCpp
+or Strata, as the map detects them) that answers the AI help needing no web with one of its models, without
+tokens of a plan. Since 2.4.0 the app asks the server itself; no agent program (Pi or any other) is ever
+started for it, and the agent helpers of 2.3.x are void.
 
-AI help that needs the web (model advice, MCP server updates, looking up a new agent) stays with the
-online agent; what works from what the app shows the agent (Smart Check's analysis, MCP server advice,
-the local LLM help) goes to the local helper first when one is set up, else to the online agent.
+Where a question goes: http://127.0.0.1:<port>/v1/chat/completions (CHAT_PATH, the OpenAI-compatible chat
+path every one of these servers serves), the address built here from a port number and never from a URL
+anyone wrote, through plugin_ai.local_http: a plain socket to 127.0.0.1 (no proxy, no name lookup), only on
+the model-server ports plugin_ai knows (plugin_ai.LOCAL_PORTS), plugin_ai.port_is_trusted() as a first
+filter, and plugin_ai.check_peer() on the connected socket before the first byte: the socket that accepted
+this very connection belongs to this account (or a system service). Otherwise nothing is sent. One request
+per question, never retried.
+
+Nothing promises that a question stays on this PC (the server, or a proxy behind its port, may pass it on to
+a cloud model); the UI names the server and its address and shows ai_helper.forwarding_warning() wherever it
+sends. Which server and model is the user's choice (Settings › AI features › Local helper); the app suggests
+the largest chat model the graphics card holds.
 """
 
 from __future__ import annotations
 
-import contextlib
-import json
-import os
 import re
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
+
+import plugin_ai
 
 # Model names that are not chat models: speech, embeddings, rerankers, tokenizers, vision parts.
 NOT_CHAT = re.compile(r"tts|whisper|embed|rerank|tokenizer|mmproj|clip|vae|diffusion|flux|sdxl|"
                       r"stable-?diffusion|speech|asr|vision-encoder", re.IGNORECASE)
+REMOTE_TAG = re.compile(r"[:-]cloud$", re.IGNORECASE)   # Ollama's cloud models: left out (best effort only)
+MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 GPU_SHARE = 0.85            # of the card's memory a helper model may take (its context needs the rest)
 MIN_BYTES = 2 * 1024 ** 3   # smaller models answer AI help questions too poorly
+CHAT_PATH = "/v1/chat/completions"
+TEMPERATURE = 0.2
 
 
 @dataclass(frozen=True)
 class Candidate:
-    agent: str              # the agent's command
-    provider: str           # its name for the local LLM ("llama-local")
-    runtime: str            # the local LLM's key ("llamacpp")
-    model: str              # the model as the local LLM names it
+    runtime: str            # the model server's key ("llamacpp", "ollama", "lmstudio", "vllm", …)
+    name: str               # its name as the map shows it ("llama.cpp")
+    port: int               # its port on 127.0.0.1: the only thing the send is built from
+    model: str              # the model as the server names it
     size: int = 0           # its file, bytes (0: not known)
-    address: str = ""       # provider's configured endpoint, shortened for display (host:port / scheme / path)
-    endpoint: str = ""      # that endpoint exactly as the agent's file has it: what the run sends to (consent keys on it)
-    # The run's own providers file (models.json text), written by resolve_candidate from the same parse
-    # endpoint came from: one provider (SNAPSHOT_PROVIDER), that endpoint, this model, its key.
-    profile: str = field(default="", compare=False, repr=False)
 
     @property
     def key(self) -> dict:
-        return {"agent": self.agent, "provider": self.provider, "model": self.model}
+        """What Settings keeps (ai_local_helper) and the consent is keyed on (reports_ctl.consent_id)."""
+        return {"runtime": self.runtime, "port": self.port, "model": self.model}
+
+    @property
+    def address(self) -> str:
+        return f"{plugin_ai.LOCAL_HOST}:{self.port}"
+
+    @property
+    def agent(self) -> str:
+        """Who answers, as the run log, the protocol and the progress box name it: the server (no agent runs)."""
+        return self.name or self.runtime
 
 
-# The local helper's run never reads the agent's live settings (2.3.9). resolve_candidate parses the
-# agent's providers file once; the consent id (reports_ctl.consent_id) and the run's own profile both
-# come from that one parse: a new private folder per run (run_profile: 0700, under $XDG_RUNTIME_DIR or
-# the app's cache, removed afterwards) that holds only a models.json we write with one provider
-# (SNAPSHOT_PROVIDER), the approved endpoint, the chosen model and the key that parse read. The variable
-# that moves the agent's settings folder points there for the run (advise_env), an argv with the option
-# that would move it is refused (advise_argv), and variables that could point the run elsewhere are
-# not passed on (STEERING). An agent that cannot be pinned this way (its adapter's [advise] names no
-# profile_env, profile_option and providers_file, or a providers file other than Pi's models.json) is
-# never offered as the local helper (advisers) and never started.
-
-SNAPSHOT_FILE = "models.json"                 # Pi's providers file: the only form run_profile writes
-SNAPSHOT_PROVIDER = "ai-agents-map-helper"    # the run's one provider: not a built-in id (no built-in
-                                              # models, stored logins or base-URL variables apply to it)
-SNAPSHOT_MODEL_KEYS = ("input", "reasoning", "compat", "contextWindow", "maxTokens")   # never baseUrl/headers
-# Inherited variables that could move the run's settings or its requests: Pi's own (PI_*), base-URL
-# overrides of built-in providers, proxies, and Node options (the run's code).
-STEERING = re.compile(r"^(PI_.*|.*_BASE_URL|.*_RESOURCE_NAME|.*_PROXY|NODE_OPTIONS)$", re.IGNORECASE)
+def valid(candidate) -> bool:
+    """A Candidate the app may ask: a known model-server port (plugin_ai.LOCAL_PORTS) and a plain model name."""
+    port = getattr(candidate, "port", None)
+    return (isinstance(candidate, Candidate) and isinstance(port, int) and not isinstance(port, bool)
+            and port in plugin_ai.LOCAL_PORTS.values() and isinstance(candidate.runtime, str)
+            and bool(candidate.runtime) and isinstance(candidate.model, str) and bool(MODEL_NAME.match(candidate.model)))
 
 
-def pin(agent: str) -> tuple:
-    """(variable, option that move its settings folder, file of its providers), or () when unknown."""
-    import harnesses
-    harness = harnesses.get(agent)
-    found = tuple(getattr(harness, "advise_pin", ()) or ()) if harness is not None else ()
-    return found if (len(found) == 3 and all(isinstance(x, str) and x for x in found)
-                     and found[2] == SNAPSHOT_FILE) else ()
+def server_port(rt) -> int | None:
+    """The port a detected model server serves on: from its address, else its usual one."""
+    import inventory
+    port = inventory.address_port(getattr(rt, "address", "") or "")
+    return port if port is not None else default_port(getattr(rt, "key", ""))
 
 
-def profile_dir(agent: str):
-    """The settings folder the agent's providers are read from (an absolute Path), or None when the
-    agent cannot be pinned. Its helper runs never use it: they get run_profile()'s folder."""
-    import agent_details
-    import harnesses
-    harness = harnesses.get(agent) if pin(agent) else None
-    folder = getattr(harness, "details_dir", "") if harness is not None else ""
-    path = agent_details._expand(folder) if isinstance(folder, str) and folder else None
-    return path if path is not None and path.is_absolute() else None
+def candidates(runtimes, size_of=None) -> list[Candidate]:
+    """Every (installed model server on a port plugin_ai asks, chat model of it)."""
+    import llm_engine
+    found = []
+    for rt in runtimes:
+        if not getattr(rt, "installed", False):
+            continue
+        port = server_port(rt)
+        if port not in plugin_ai.LOCAL_PORTS.values():
+            continue
+        for model in rt.models or ():
+            name = str(model)
+            if NOT_CHAT.search(name) or REMOTE_TAG.search(name) or not MODEL_NAME.match(name):
+                continue
+            try:
+                size = size_of(rt, name) if size_of else llm_engine.of(rt).model_size(rt, name)
+            except (OSError, ValueError):
+                size = 0
+            found.append(Candidate(rt.key, rt.name, port, name, size or 0))
+    return found
 
 
-def runs_dir(environ=None) -> Path:
-    """Where the helper runs' own folders are made: $XDG_RUNTIME_DIR/<app>/helper-runs when that runtime
-    folder is a real 0700 folder of this account (tmpfs), else the app's cache folder."""
-    import identity
-    import plugin_ai
-    env = os.environ if environ is None else environ
-    runtime = env.get("XDG_RUNTIME_DIR") or ""
-    if os.path.isabs(runtime) and plugin_ai._private_dir_ok(runtime):
-        return Path(runtime) / identity.short_name() / "helper-runs"
-    return identity.cache_dir() / "helper-runs"
+def suggest(found: list[Candidate], vram: int) -> Candidate | None:
+    """The largest chat model that fits the card (with room for its context); without sizes or a card
+    the first one."""
+    if not found:
+        return None
+    limit = vram * GPU_SHARE if vram else 0
+    sized = [c for c in found if c.size >= MIN_BYTES and (not limit or c.size <= limit)]
+    if sized:
+        return max(sized, key=lambda c: c.size)
+    return found[0] if not any(c.size for c in found) else None
 
 
-@contextlib.contextmanager
-def run_profile(candidate):
-    """One helper run's own settings folder (yields its Path): new (mkdtemp, 0700) in runs_dir(), with
-    only the candidate's snapshot (its models.json, 0600). Removed when the block ends: after the run,
-    also when it failed, timed out or was cancelled (the run has ended its process group by then)."""
-    import shutil
-    import tempfile
-    import agent_guard
-    import plugin_ai
-    if not candidate.profile or not pin(candidate.agent):
-        raise agent_guard.Refused(f"AI Agents Map cannot pin {candidate.agent} to the settings it was approved "
-                                  f"with; nothing was started")
-    base = runs_dir()
-    os.close(plugin_ai.pin_private_dir(base))          # 0700, this account's, not a link
-    folder = Path(tempfile.mkdtemp(prefix="run-", dir=base))
-    try:
-        plugin_ai.write_private_file(folder, SNAPSHOT_FILE, candidate.profile, prune=False)
-        yield folder
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+def setting() -> dict:
+    """The helper confirmed in Settings ({runtime, port, model}); {} when none, or when it is one of the
+    agent helpers before 2.4.0 ({agent, provider, model}: void)."""
+    import ai_core
+    value = ai_core.setting("ai_local_helper")
+    return dict(value) if isinstance(value, dict) and set(value) == {"runtime", "port", "model"} else {}
 
 
-def advise_env(candidate, folder, environ=None) -> dict:
-    """The environment of one helper run in run_profile()'s `folder`: the app's own without STEERING
-    variables, the provider watcher kept from starting LLMs for it, and the agent's settings folder
-    variable set to `folder` (raises agent_guard.Refused when the agent cannot be pinned)."""
-    import agent_guard
-    found = pin(candidate.agent)
-    if not found or profile_dir(candidate.agent) is None or folder is None:
-        raise agent_guard.Refused(f"AI Agents Map cannot pin {candidate.agent} to the settings it was approved "
-                                  f"with; nothing was started")
-    env = {k: v for k, v in (os.environ if environ is None else environ).items() if not STEERING.match(k)}
-    env["AI_AGENTS_MAP_NO_PROVIDERS"] = "1"
-    env[found[0]] = str(folder)
-    return env
+def chosen(found: list[Candidate], setting_value) -> Candidate | None:
+    """The helper confirmed in Settings, while it is still there (its server, port and model)."""
+    if not isinstance(setting_value, dict) or set(setting_value) != {"runtime", "port", "model"}:
+        return None
+    return next((c for c in found if c.key == setting_value), None)
 
 
-def _pinned_provider(agent: str, provider) -> bool:
-    """A provider the pinned run uses exactly: local, from the file the agent reads, with an endpoint."""
-    found = pin(agent)
-    return (bool(found) and bool(getattr(provider, "local", False))
-            and getattr(provider, "source", "") == found[2] and bool(getattr(provider, "endpoint", "")))
+def ask(candidate: Candidate, prompt: str, *, timeout: float = plugin_ai.TIMEOUT, cancel=None) -> tuple:
+    """(answer text, plugin_ai.Usage or None) of one chat request to the candidate's server: POST CHAT_PATH
+    on 127.0.0.1:<port> through plugin_ai.local_http (owner of the accepting socket checked before the
+    first byte). Raises plugin_ai.AskError; exactly one request, never a second or weaker one."""
+    if not valid(candidate):
+        raise plugin_ai.AskError("not a model server AI Agents Map can ask")
+    text = prompt.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+    body = {"model": candidate.model, "stream": False, "temperature": TEMPERATURE,
+            "messages": [{"role": "user", "content": text}]}
+    code, data = plugin_ai.local_http("POST", candidate.port, CHAT_PATH, body, timeout=timeout, cancel=cancel)
+    if code == 503:
+        raise plugin_ai.AskError(f"{candidate.agent} is still loading the model: ask again in a moment")
+    if not 200 <= code < 300 or not isinstance(data, dict):
+        error = data.get("error") if isinstance(data, dict) else None
+        message = error.get("message") if isinstance(error, dict) else error
+        raise plugin_ai.AskError(f"{candidate.agent}: {str(message or f'HTTP {code}')[:200]}")
+    choices = data.get("choices")
+    message = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    answer = re.sub(r"^\s*<think>.*?</think>\s*", "", content, flags=re.DOTALL).strip() if isinstance(content, str) else ""
+    if not answer:
+        raise plugin_ai.AskError(f"{candidate.agent} gave an empty answer")
+    used, usage = data.get("usage"), None
+    if isinstance(used, dict):
+        def count(value):
+            return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+        details = used.get("prompt_tokens_details")
+        cached = count(details.get("cached_tokens")) if isinstance(details, dict) else 0
+        usage = plugin_ai.Usage(max(0, count(used.get("prompt_tokens")) - cached), cached,
+                                count(used.get("completion_tokens")), cost=0.0)
+    return answer, usage
 
+
+def label(candidate: Candidate, runtime_name: str = "") -> str:
+    """The server, the address the send goes to, and the model: "llama.cpp at 127.0.0.1:8080 · gemma"."""
+    return f"{runtime_name or candidate.agent} at {candidate.address} · {candidate.model}"
+
+
+# --- a provider's address, as an agent's settings name it (projects_controller) ---------------------
 
 def default_port(runtime_key: str) -> int | None:
     """The first usual port of a local LLM runtime key, when known."""
@@ -182,165 +203,3 @@ def candidate_address(provider, rt=None, fallback: str = "", runtime_key: str = 
                 return agent_details.format_endpoint("http", rt_host, prov_port)
         return f"127.0.0.1:{prov_port}"
     return rt_addr
-
-
-def _runtime_for(provider, runtimes):
-    """The installed runtime matching a local provider: one detected on its configured port
-    (preferring the provider's own runtime when two share a port), else provider.runtime."""
-    import inventory
-    usual = next((r for r in runtimes if r.installed and provider.runtime in (r.name, r.key)), None)
-    port = getattr(provider, "port", None)
-    if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
-        here = [r for r in runtimes if r.installed and inventory.address_port(getattr(r, "address", "")) == port]
-        if here:
-            return usual if usual in here else here[0]
-    return usual
-
-
-def read_providers(agent: str) -> dict:
-    """One parse of the agent's providers file in profile_dir(): {provider name: its entry}, {} when
-    the agent cannot be pinned or the file cannot be read."""
-    import agent_details
-    found, folder = pin(agent), profile_dir(agent)
-    providers = agent_details.read_json(folder / found[2]).get("providers") if found and folder is not None else None
-    return providers if isinstance(providers, dict) else {}
-
-
-def _profile_text(entry: dict, endpoint: str, model: str) -> str:
-    """The run's models.json: SNAPSHOT_PROVIDER with the approved endpoint, the provider's api and key
-    (and authHeader) as `entry` has them, and one model (its id, and only SNAPSHOT_MODEL_KEYS of its
-    entry: never a baseUrl or headers of its own). No other provider, setting or file."""
-    models = entry.get("models") if isinstance(entry.get("models"), list) else []
-    own = next((m for m in models if isinstance(m, dict) and m.get("id") == model), {})
-    api = next((a for a in (entry.get("api"), own.get("api")) if isinstance(a, str) and a), "openai-completions")
-    provider = {"baseUrl": endpoint, "api": api,
-                "models": [{"id": model, "name": model, **{k: own[k] for k in SNAPSHOT_MODEL_KEYS if k in own}}]}
-    if isinstance(entry.get("apiKey"), str):
-        provider["apiKey"] = entry["apiKey"]
-    if isinstance(entry.get("authHeader"), bool):
-        provider["authHeader"] = entry["authHeader"]
-    return json.dumps({"providers": {SNAPSHOT_PROVIDER: provider}}, indent=2)
-
-
-def resolve_candidate(candidate: Candidate) -> Candidate | None:
-    """The candidate as the agent's providers file has it now, from one parse of that file: its exact
-    endpoint (and shortened for display) and the run's profile (_profile_text) from the same entry.
-    None if the provider is gone, no longer local, or not one the pinned run would use exactly."""
-    import agent_details
-    entry = read_providers(candidate.agent).get(candidate.provider)
-    if not isinstance(entry, dict):
-        return None
-    provider = agent_details.provider_for_url(candidate.provider, entry.get("baseUrl"), source=SNAPSHOT_FILE)
-    if not _pinned_provider(candidate.agent, provider):
-        return None
-    live_addr = candidate_address(provider, None, fallback=candidate.address, runtime_key=candidate.runtime)
-    return Candidate(candidate.agent, candidate.provider, candidate.runtime, candidate.model,
-                     candidate.size, live_addr, provider.endpoint,
-                     _profile_text(entry, provider.endpoint, candidate.model))
-
-
-def snapshot(candidate: Candidate) -> Candidate:
-    """The values one helper run uses: a candidate resolve_candidate made (its profile) as it is, never
-    read again; else resolved now, and refused when the endpoint it was shown with has moved."""
-    import agent_guard
-    if candidate.profile:
-        return candidate
-    live = resolve_candidate(candidate)
-    if live is None or (candidate.endpoint and live.endpoint != candidate.endpoint):
-        raise agent_guard.Refused(f"AI Agents Map cannot pin {candidate.agent} to the settings it was approved "
-                                  f"with; nothing was started")
-    return live
-
-
-def advisers(installed) -> list[str]:
-    """Installed agents that can be the local helper (an advise fact, what closes them in, and a
-    settings folder its run can be pinned to)."""
-    import harnesses
-    import shutil
-    return [h.command for h in harnesses.all_harnesses()
-            if h.advise and h.closed and h.command in installed and shutil.which(h.command)
-            and profile_dir(h.command) is not None]
-
-
-def candidates(installed, runtimes, details_for=None, size_of=None) -> list[Candidate]:
-    """Every (agent, local LLM it is connected to, chat model of that LLM)."""
-    import agent_details
-    import llm_engine
-    details_for = details_for or agent_details.details_for
-    found = []
-    for agent in advisers(installed):
-        try:
-            providers = details_for(agent).providers
-        except Exception:
-            continue
-        for provider in providers:
-            if not _pinned_provider(agent, provider):
-                continue
-            rt = _runtime_for(provider, runtimes)
-            if rt is None:
-                continue
-            address = candidate_address(provider, rt)
-            for model in rt.models or ():
-                name = str(model)
-                if NOT_CHAT.search(name):
-                    continue
-                try:
-                    size = size_of(rt, name) if size_of else llm_engine.of(rt).model_size(rt, name)
-                except (OSError, ValueError):
-                    size = 0
-                found.append(Candidate(agent, provider.name, rt.key, name, size, address, provider.endpoint))
-    return found
-
-
-def suggest(found: list[Candidate], vram: int) -> Candidate | None:
-    """The largest chat model that fits the card (with room for its context); without sizes or a card
-    the first one."""
-    if not found:
-        return None
-    limit = vram * GPU_SHARE if vram else 0
-    sized = [c for c in found if c.size >= MIN_BYTES and (not limit or c.size <= limit)]
-    if sized:
-        return max(sized, key=lambda c: c.size)
-    return found[0] if not any(c.size for c in found) else None
-
-
-def chosen(found: list[Candidate], setting) -> Candidate | None:
-    """The helper confirmed in Settings, while it is still there (its agent, provider and model)."""
-    if not isinstance(setting, dict):
-        return None
-    return next((c for c in found if c.key == {k: setting.get(k) for k in ("agent", "provider", "model")}), None)
-
-
-def advise_argv(candidate: Candidate) -> tuple[list[str], str]:
-    """(argv, output format) for one question to the helper; the prompt goes on stdin. Its provider is
-    SNAPSHOT_PROVIDER: run it in run_profile(candidate) with advise_env(); an argv that would move the
-    agent's settings folder itself is refused."""
-    import agent_guard
-    import harnesses
-    import shutil
-    option = pin(candidate.agent)[1:2]
-    if not option or profile_dir(candidate.agent) is None:
-        raise agent_guard.Refused(f"AI Agents Map cannot pin {candidate.agent} to the settings it was approved "
-                                  f"with; nothing was started")
-    argv, model, output = harnesses.get(candidate.agent).advise
-    if any(str(v).startswith("-") or not str(v) for v in (candidate.model, candidate.provider)):
-        raise agent_guard.Refused(f"{candidate.agent}: that provider or model name cannot be passed on; "
-                                  f"nothing was started")
-    fill: dict[str, str] = {"{model}": candidate.model, "{provider}": SNAPSHOT_PROVIDER}
-    full: list[str] = [shutil.which(candidate.agent) or candidate.agent] + [str(a) for a in argv[1:]] \
-        + [fill.get(str(a), str(a)) for a in model]
-    closed = agent_guard.background(candidate.agent, full)
-    if any(a == option[0] or a.startswith(option[0] + "=") for a in closed[1:]):
-        raise agent_guard.Refused(f"{candidate.agent}'s helper command chooses its own settings folder; "
-                                  f"nothing was started")
-    return closed, output
-
-
-def label(candidate: Candidate, runtime_name: str = "") -> str:
-    import ai_helper
-    server = runtime_name or candidate.provider
-    raw = (candidate.address or "").strip()
-    at = (normalize_address(raw, default_port(candidate.runtime)) or raw) if raw else ""
-    if at:
-        server = f"{server} at {at}"
-    return " · ".join(filter(None, [ai_helper.name_of(candidate.agent), server, candidate.model]))

@@ -82,8 +82,12 @@ class AiHelperTest(unittest.TestCase):
 
 
 class SharedLibraryTest(unittest.TestCase):
-    """plugin_ai is vendored whole (API 4); the plugin reads the shared log and calls API 1 only (with
-    API 4's private prompt files, defined beside API 1: no prompt in argv)."""
+    """plugin_ai is vendored whole (API 5); the plugin reads the shared log and calls API 1 only (with
+    API 4's private prompt files, defined beside API 1: no prompt in argv), and of the later APIs only the
+    loopback client the local helper asks its model server with (2.4.0: local_http, which checks the
+    accepting socket's owner with check_peer before the first byte; never ask(), helpers() or an agent)."""
+
+    LOOPBACK_CLIENT = {"local_http", "AskError", "LOCAL_HOST", "LOCAL_PORTS", "port_is_trusted", "check_peer"}
 
     ROOT = Path(__file__).resolve().parent.parent
 
@@ -157,13 +161,15 @@ class SharedLibraryTest(unittest.TestCase):
                     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                     later |= {t.id for t in targets if isinstance(t, ast.Name)}
         self.assertTrue({"ask", "helpers", "release_local", "destination", "forwarding_warning"} <= later)
+        self.assertTrue(self.LOOPBACK_CLIENT <= later)
+        self.assertFalse({"ask", "helpers", "release_local"} & self.LOOPBACK_CLIENT)
         for path in sorted(self.ROOT.glob("**/*.py")):
             if path.name == "plugin_ai.py" or "__pycache__" in path.parts:
                 continue
             used, hidden = self.library_uses(ast.parse(path.read_text(encoding="utf-8")))
             with self.subTest(module=str(path.relative_to(self.ROOT))):
                 self.assertEqual(hidden, [])
-                self.assertEqual(sorted(used & later), [])
+                self.assertEqual(sorted((used & later) - self.LOOPBACK_CLIENT), [])
 
     def test_the_guard_sees_hidden_uses(self):
         import ast
