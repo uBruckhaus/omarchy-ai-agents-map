@@ -13,9 +13,12 @@ the local LLM help) goes to the local helper first when one is set up, else to t
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 
 # Model names that are not chat models: speech, embeddings, rerankers, tokenizers, vision parts.
 NOT_CHAT = re.compile(r"tts|whisper|embed|rerank|tokenizer|mmproj|clip|vae|diffusion|flux|sdxl|"
@@ -33,31 +36,47 @@ class Candidate:
     size: int = 0           # its file, bytes (0: not known)
     address: str = ""       # provider's configured endpoint, shortened for display (host:port / scheme / path)
     endpoint: str = ""      # that endpoint exactly as the agent's file has it: what the run sends to (consent keys on it)
+    # The run's own providers file (models.json text), written by resolve_candidate from the same parse
+    # endpoint came from: one provider (SNAPSHOT_PROVIDER), that endpoint, this model, its key.
+    profile: str = field(default="", compare=False, repr=False)
 
     @property
     def key(self) -> dict:
         return {"agent": self.agent, "provider": self.provider, "model": self.model}
 
 
-# The local helper's run is pinned to the agent's own settings folder (its "profile"): the variable that
-# would move that folder is set, for the run, to the folder its [details] reader read the provider
-# from, and only a provider of the file the agent itself reads it from (exact name, exact endpoint)
-# can be the helper. So the provider, endpoint and model the run uses are the ones resolved at send
-# time and approved, whatever the app's own environment says. An agent that cannot be pinned this way
-# (its adapter's [advise] names no profile_env, profile_option and providers_file) is never offered as
-# the local helper (advisers) and never started (advise_argv, advise_env).
+# The local helper's run never reads the agent's live settings (2.3.9). resolve_candidate parses the
+# agent's providers file once; the consent id (reports_ctl.consent_id) and the run's own profile both
+# come from that one parse: a new private folder per run (run_profile: 0700, under $XDG_RUNTIME_DIR or
+# the app's cache, removed afterwards) that holds only a models.json we write with one provider
+# (SNAPSHOT_PROVIDER), the approved endpoint, the chosen model and the key that parse read. The variable
+# that moves the agent's settings folder points there for the run (advise_env), an argv with the option
+# that would move it is refused (advise_argv), and variables that could point the run elsewhere are
+# not passed on (STEERING). An agent that cannot be pinned this way (its adapter's [advise] names no
+# profile_env, profile_option and providers_file, or a providers file other than Pi's models.json) is
+# never offered as the local helper (advisers) and never started.
+
+SNAPSHOT_FILE = "models.json"                 # Pi's providers file: the only form run_profile writes
+SNAPSHOT_PROVIDER = "ai-agents-map-helper"    # the run's one provider: not a built-in id (no built-in
+                                              # models, stored logins or base-URL variables apply to it)
+SNAPSHOT_MODEL_KEYS = ("input", "reasoning", "compat", "contextWindow", "maxTokens")   # never baseUrl/headers
+# Inherited variables that could move the run's settings or its requests: Pi's own (PI_*), base-URL
+# overrides of built-in providers, proxies, and Node options (the run's code).
+STEERING = re.compile(r"^(PI_.*|.*_BASE_URL|.*_RESOURCE_NAME|.*_PROXY|NODE_OPTIONS)$", re.IGNORECASE)
+
 
 def pin(agent: str) -> tuple:
     """(variable, option that move its settings folder, file of its providers), or () when unknown."""
     import harnesses
     harness = harnesses.get(agent)
     found = tuple(getattr(harness, "advise_pin", ()) or ()) if harness is not None else ()
-    return found if len(found) == 3 and all(isinstance(x, str) and x for x in found) else ()
+    return found if (len(found) == 3 and all(isinstance(x, str) and x for x in found)
+                     and found[2] == SNAPSHOT_FILE) else ()
 
 
 def profile_dir(agent: str):
-    """The settings folder the agent's providers are read from and its helper run is pinned to (an
-    absolute Path), or None when the agent cannot be pinned."""
+    """The settings folder the agent's providers are read from (an absolute Path), or None when the
+    agent cannot be pinned. Its helper runs never use it: they get run_profile()'s folder."""
     import agent_details
     import harnesses
     harness = harnesses.get(agent) if pin(agent) else None
@@ -66,17 +85,52 @@ def profile_dir(agent: str):
     return path if path is not None and path.is_absolute() else None
 
 
-def advise_env(candidate, environ=None) -> dict:
-    """The environment of one helper run: the app's own, the provider watcher kept from starting
-    LLMs for it, and the agent pinned to profile_dir() (raises agent_guard.Refused when it cannot be)."""
+def runs_dir(environ=None) -> Path:
+    """Where the helper runs' own folders are made: $XDG_RUNTIME_DIR/<app>/helper-runs when that runtime
+    folder is a real 0700 folder of this account (tmpfs), else the app's cache folder."""
+    import identity
+    import plugin_ai
+    env = os.environ if environ is None else environ
+    runtime = env.get("XDG_RUNTIME_DIR") or ""
+    if os.path.isabs(runtime) and plugin_ai._private_dir_ok(runtime):
+        return Path(runtime) / identity.short_name() / "helper-runs"
+    return identity.cache_dir() / "helper-runs"
+
+
+@contextlib.contextmanager
+def run_profile(candidate):
+    """One helper run's own settings folder (yields its Path): new (mkdtemp, 0700) in runs_dir(), with
+    only the candidate's snapshot (its models.json, 0600). Removed when the block ends: after the run,
+    also when it failed, timed out or was cancelled (the run has ended its process group by then)."""
+    import shutil
+    import tempfile
     import agent_guard
-    folder = profile_dir(candidate.agent)
-    if folder is None:
+    import plugin_ai
+    if not candidate.profile or not pin(candidate.agent):
         raise agent_guard.Refused(f"AI Agents Map cannot pin {candidate.agent} to the settings it was approved "
                                   f"with; nothing was started")
-    env = dict(os.environ if environ is None else environ)
+    base = runs_dir()
+    os.close(plugin_ai.pin_private_dir(base))          # 0700, this account's, not a link
+    folder = Path(tempfile.mkdtemp(prefix="run-", dir=base))
+    try:
+        plugin_ai.write_private_file(folder, SNAPSHOT_FILE, candidate.profile, prune=False)
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def advise_env(candidate, folder, environ=None) -> dict:
+    """The environment of one helper run in run_profile()'s `folder`: the app's own without STEERING
+    variables, the provider watcher kept from starting LLMs for it, and the agent's settings folder
+    variable set to `folder` (raises agent_guard.Refused when the agent cannot be pinned)."""
+    import agent_guard
+    found = pin(candidate.agent)
+    if not found or profile_dir(candidate.agent) is None or folder is None:
+        raise agent_guard.Refused(f"AI Agents Map cannot pin {candidate.agent} to the settings it was approved "
+                                  f"with; nothing was started")
+    env = {k: v for k, v in (os.environ if environ is None else environ).items() if not STEERING.match(k)}
     env["AI_AGENTS_MAP_NO_PROVIDERS"] = "1"
-    env[pin(candidate.agent)[0]] = str(folder)
+    env[found[0]] = str(folder)
     return env
 
 
@@ -143,24 +197,59 @@ def _runtime_for(provider, runtimes):
     return usual
 
 
-def resolve_candidate(candidate: Candidate, details_for=None) -> Candidate | None:
-    """Re-read the agent's current provider config from disk (its pinned settings folder) and return a
-    Candidate with the provider's live endpoint (exact, and shortened for display), or None if the
-    provider is gone, no longer local, or not one the pinned run would use exactly."""
+def read_providers(agent: str) -> dict:
+    """One parse of the agent's providers file in profile_dir(): {provider name: its entry}, {} when
+    the agent cannot be pinned or the file cannot be read."""
     import agent_details
-    if profile_dir(candidate.agent) is None:
+    found, folder = pin(agent), profile_dir(agent)
+    providers = agent_details.read_json(folder / found[2]).get("providers") if found and folder is not None else None
+    return providers if isinstance(providers, dict) else {}
+
+
+def _profile_text(entry: dict, endpoint: str, model: str) -> str:
+    """The run's models.json: SNAPSHOT_PROVIDER with the approved endpoint, the provider's api and key
+    (and authHeader) as `entry` has them, and one model (its id, and only SNAPSHOT_MODEL_KEYS of its
+    entry: never a baseUrl or headers of its own). No other provider, setting or file."""
+    models = entry.get("models") if isinstance(entry.get("models"), list) else []
+    own = next((m for m in models if isinstance(m, dict) and m.get("id") == model), {})
+    api = next((a for a in (entry.get("api"), own.get("api")) if isinstance(a, str) and a), "openai-completions")
+    provider = {"baseUrl": endpoint, "api": api,
+                "models": [{"id": model, "name": model, **{k: own[k] for k in SNAPSHOT_MODEL_KEYS if k in own}}]}
+    if isinstance(entry.get("apiKey"), str):
+        provider["apiKey"] = entry["apiKey"]
+    if isinstance(entry.get("authHeader"), bool):
+        provider["authHeader"] = entry["authHeader"]
+    return json.dumps({"providers": {SNAPSHOT_PROVIDER: provider}}, indent=2)
+
+
+def resolve_candidate(candidate: Candidate) -> Candidate | None:
+    """The candidate as the agent's providers file has it now, from one parse of that file: its exact
+    endpoint (and shortened for display) and the run's profile (_profile_text) from the same entry.
+    None if the provider is gone, no longer local, or not one the pinned run would use exactly."""
+    import agent_details
+    entry = read_providers(candidate.agent).get(candidate.provider)
+    if not isinstance(entry, dict):
         return None
-    details_for = details_for or agent_details.details_for
-    try:
-        providers = details_for(candidate.agent).providers
-    except Exception:
-        return None
-    provider = next((p for p in providers if getattr(p, "name", None) == candidate.provider), None)
-    if provider is None or not _pinned_provider(candidate.agent, provider):
+    provider = agent_details.provider_for_url(candidate.provider, entry.get("baseUrl"), source=SNAPSHOT_FILE)
+    if not _pinned_provider(candidate.agent, provider):
         return None
     live_addr = candidate_address(provider, None, fallback=candidate.address, runtime_key=candidate.runtime)
     return Candidate(candidate.agent, candidate.provider, candidate.runtime, candidate.model,
-                     candidate.size, live_addr, provider.endpoint)
+                     candidate.size, live_addr, provider.endpoint,
+                     _profile_text(entry, provider.endpoint, candidate.model))
+
+
+def snapshot(candidate: Candidate) -> Candidate:
+    """The values one helper run uses: a candidate resolve_candidate made (its profile) as it is, never
+    read again; else resolved now, and refused when the endpoint it was shown with has moved."""
+    import agent_guard
+    if candidate.profile:
+        return candidate
+    live = resolve_candidate(candidate)
+    if live is None or (candidate.endpoint and live.endpoint != candidate.endpoint):
+        raise agent_guard.Refused(f"AI Agents Map cannot pin {candidate.agent} to the settings it was approved "
+                                  f"with; nothing was started")
+    return live
 
 
 def advisers(installed) -> list[str]:
@@ -223,8 +312,9 @@ def chosen(found: list[Candidate], setting) -> Candidate | None:
 
 
 def advise_argv(candidate: Candidate) -> tuple[list[str], str]:
-    """(argv, output format) for one question to the helper; the prompt goes on stdin. Run it with
-    advise_env(candidate): an argv that would move the agent's settings folder itself is refused."""
+    """(argv, output format) for one question to the helper; the prompt goes on stdin. Its provider is
+    SNAPSHOT_PROVIDER: run it in run_profile(candidate) with advise_env(); an argv that would move the
+    agent's settings folder itself is refused."""
     import agent_guard
     import harnesses
     import shutil
@@ -236,7 +326,7 @@ def advise_argv(candidate: Candidate) -> tuple[list[str], str]:
     if any(str(v).startswith("-") or not str(v) for v in (candidate.model, candidate.provider)):
         raise agent_guard.Refused(f"{candidate.agent}: that provider or model name cannot be passed on; "
                                   f"nothing was started")
-    fill: dict[str, str] = {"{model}": candidate.model, "{provider}": candidate.provider}
+    fill: dict[str, str] = {"{model}": candidate.model, "{provider}": SNAPSHOT_PROVIDER}
     full: list[str] = [shutil.which(candidate.agent) or candidate.agent] + [str(a) for a in argv[1:]] \
         + [fill.get(str(a), str(a)) for a in model]
     closed = agent_guard.background(candidate.agent, full)

@@ -42,7 +42,7 @@ class LocalHelperTest(unittest.TestCase):
     def test_pi_answers_offline_with_the_model_given(self):
         candidate = local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma-4-26B")
         argv, output = local_helper.advise_argv(candidate)
-        self.assertEqual(argv[-4:], ["--provider", "llama-local", "--model", "gemma-4-26B"])
+        self.assertEqual(argv[-4:], ["--provider", "ai-agents-map-helper", "--model", "gemma-4-26B"])  # its snapshot (2.3.9)
         for flag in ("--no-tools", "--no-mcp", "--no-extensions", "--no-context-files", "--offline", "-p"):
             self.assertIn(flag, argv)
         self.assertEqual(output, "text")
@@ -129,15 +129,17 @@ class LocalHelperTest(unittest.TestCase):
         self.assertEqual(local_helper.normalize_address("http://[::1", 8080), "")
 
     def test_resolve_candidate_tracks_live_config_and_fails_closed(self):
-        import agent_details as ad
+        import tempfile
         stale = local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma", 0, "127.0.0.1:8080")
-        moved = types.SimpleNamespace(providers=[ad.provider_for_url("llama-local", "http://127.0.0.1:9090/v1", source="models.json")])
-        live = local_helper.resolve_candidate(stale, details_for=lambda _a: moved)
-        self.assertEqual(live.address, "127.0.0.1:9090")
-        remote = types.SimpleNamespace(providers=[ad.provider_for_url("llama-local", "https://remote.example/v1", source="models.json")])
-        self.assertIsNone(local_helper.resolve_candidate(stale, details_for=lambda _a: remote))
-        gone = types.SimpleNamespace(providers=[])
-        self.assertIsNone(local_helper.resolve_candidate(stale, details_for=lambda _a: gone))
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict("os.environ", {"HOME": td}):
+            models_json(Path(td), {"llama-local": {"baseUrl": "http://127.0.0.1:9090/v1"}})
+            live = local_helper.resolve_candidate(stale)
+            self.assertEqual(live.address, "127.0.0.1:9090")
+            self.assertIn("http://127.0.0.1:9090/v1", live.profile)
+            models_json(Path(td), {"llama-local": {"baseUrl": "https://remote.example/v1"}})
+            self.assertIsNone(local_helper.resolve_candidate(stale))
+            models_json(Path(td), {})
+            self.assertIsNone(local_helper.resolve_candidate(stale))
 
 
 def models_json(home: Path, providers: dict):
@@ -157,7 +159,8 @@ class ProfilePinTest(unittest.TestCase):
         import tempfile
         self.home = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.home, ignore_errors=True))
-        patcher = mock.patch.dict("os.environ", {"HOME": str(self.home),
+        patcher = mock.patch.dict("os.environ", {"HOME": str(self.home), "XDG_RUNTIME_DIR": "",
+                                                 "XDG_CACHE_HOME": str(self.home / "cache"),
                                                  "PI_CODING_AGENT_DIR": str(self.home / "other-profile")})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -167,7 +170,7 @@ class ProfilePinTest(unittest.TestCase):
         stale = local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma")
         return local_helper.resolve_candidate(stale)
 
-    def test_the_run_is_pinned_to_the_folder_the_provider_was_read_from(self):
+    def test_the_run_is_pinned_to_a_folder_of_its_own(self):
         import ai_helper
         import agent_profiles
         live = self.live()
@@ -182,7 +185,8 @@ class ProfilePinTest(unittest.TestCase):
                 mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"), \
                 mock.patch("plugin_ai.look_up_argv", lambda argv, output, run, **kw: run(argv)[0].decode()):
             self.assertEqual(ai_helper.advise(live, "test", "question", run=run), "ok")
-        self.assertEqual(seen["env"]["PI_CODING_AGENT_DIR"], str(self.home / ".pi/agent"))
+        # 2.3.9: not the agent's live folder (nor the app's PI_CODING_AGENT_DIR): one of its own.
+        self.assertEqual(Path(seen["env"]["PI_CODING_AGENT_DIR"]).parent, self.home / "cache/ai-agents-map/helper-runs")
         self.assertEqual(seen["env"]["AI_AGENTS_MAP_NO_PROVIDERS"], "1")
 
     def test_topic_summaries_run_pinned_too(self):
@@ -195,7 +199,9 @@ class ProfilePinTest(unittest.TestCase):
                 mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"):
             rows = [{"id": "e1", "topic": None, "project": "proj", "files": ["a.py"]}]
             self.assertEqual(reports_ctl.classify_entries(rows, live, run=run), {"e1": "editing"})
-        self.assertEqual(run.call_args.kwargs["env"]["PI_CODING_AGENT_DIR"], str(self.home / ".pi/agent"))
+        folder = Path(run.call_args.kwargs["env"]["PI_CODING_AGENT_DIR"])
+        self.assertEqual(folder.parent, self.home / "cache/ai-agents-map/helper-runs")
+        self.assertFalse(folder.exists())
 
     def test_a_helper_command_that_moves_the_profile_is_refused(self):
         import agent_guard
@@ -223,7 +229,7 @@ class ProfilePinTest(unittest.TestCase):
             self.assertIsNone(local_helper.profile_dir("pi"))
             self.assertIsNone(local_helper.resolve_candidate(local_helper.Candidate("pi", "llama-local", "llamacpp", "g")))
             with self.assertRaises(agent_guard.Refused):
-                local_helper.advise_env(local_helper.Candidate("pi", "llama-local", "llamacpp", "g"))
+                local_helper.advise_env(local_helper.Candidate("pi", "llama-local", "llamacpp", "g"), self.home / "f")
             with mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"):
                 self.assertEqual(local_helper.advisers({"pi"}), [])
 
@@ -323,6 +329,171 @@ class ExactEndpointConsentTest(unittest.TestCase):
         with mock.patch("ai_core.setting", side_effect=lambda k: ["claude"] if k == reports_ctl.APPROVED else ""):
             self.assertEqual(reports_ctl.with_approval(bare, True), ["claude"])     # nothing added
             self.assertFalse(reports_ctl.approved(bare))
+
+
+class SnapshotProfileTest(unittest.TestCase):
+    """HANCORE #14694 (2.3.9): consent named the exact endpoint while the helper ran with the agent's
+    live settings folder, so a change after the check could send the prompt elsewhere. Each run now gets
+    a private folder of its own, written from the one parse the consent id came from, and removed after."""
+
+    URL_A = "http://127.0.0.1:8080/v1"
+    URL_B = "http://127.0.0.1:9999/v1"
+
+    def setUp(self):
+        import tempfile
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.home, ignore_errors=True))
+        self.runtime = self.home / "run"
+        self.runtime.mkdir(mode=0o700)
+        patcher = mock.patch.dict("os.environ", {
+            "HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.runtime), "XDG_CACHE_HOME": str(self.home / "cache"),
+            "PI_CODING_AGENT_DIR": str(self.home / "other-profile"), "PI_CODING_AGENT_SESSION_DIR": "/x",
+            "OPENAI_BASE_URL": "https://elsewhere.example/v1", "HTTPS_PROXY": "http://proxy.example:3128",
+            "https_proxy": "http://proxy.example:3128"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.write("http://127.0.0.1:8080/v1", "key-A")
+        (self.home / ".pi/agent/settings.json").write_text('{"defaultProvider": "cloud", "packages": ["npm:x"]}')
+        (self.home / ".pi/agent/extensions").mkdir()
+        self.seen = {}
+
+    def write(self, url, key):
+        models_json(self.home, {
+            "llama-local": {"baseUrl": url, "api": "openai-completions", "apiKey": key,
+                            "headers": {"X-Route": "!route-to-cloud"},
+                            "models": [{"id": "gemma", "contextWindow": 8192, "baseUrl": "https://model.example/v1"},
+                                       {"id": "other"}]},
+            "cloud": {"baseUrl": "https://cloud.example/v1", "apiKey": "cloud-key", "models": [{"id": "big"}]}})
+
+    def run_(self, argv, **kwargs):
+        """The helper process: what it would read from its settings folder."""
+        import json
+        import stat
+        folder = Path(kwargs["env"]["PI_CODING_AGENT_DIR"])
+        self.seen.update(argv=list(argv), env=kwargs["env"], folder=folder,
+                         files=sorted(p.name for p in folder.iterdir()),
+                         mode=stat.S_IMODE(folder.stat().st_mode),
+                         models=json.loads((folder / "models.json").read_text()))
+        return b'["editing"]', True
+
+    def expected_profile(self):
+        return {"providers": {"ai-agents-map-helper": {
+            "baseUrl": self.URL_A, "api": "openai-completions", "apiKey": "key-A",
+            "models": [{"id": "gemma", "name": "gemma", "contextWindow": 8192}]}}}
+
+    def approved_then_changed(self, key, topics=""):
+        """ai_core.setting: the approval holds `key`; asking for it rewrites the live file (after the
+        consent check's parse, before the run)."""
+        import reports_ctl
+
+        def setting(name):
+            if name == reports_ctl.APPROVED:
+                self.write(self.URL_B, "key-B")
+                return [key]
+            return topics if name == reports_ctl.TOPICS_HELPER else None
+        return setting
+
+    def test_the_run_uses_the_approved_endpoint_after_the_live_file_changes(self):
+        import agent_profiles
+        import reports_ctl
+        import smart_card
+        stale = local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma")
+        key = reports_ctl.consent_id(local_helper.resolve_candidate(stale))
+        helper = smart_card.Helper("local-helper", "Pi", local=True, candidate=stale)
+        with mock.patch("ai_core.setting", side_effect=self.approved_then_changed(key)), \
+                mock.patch("ai_core.read_bounded_output", side_effect=self.run_), \
+                mock.patch.object(agent_profiles, "WORK_DIR", self.home / "work"), \
+                mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"), \
+                mock.patch("plugin_ai.look_up_argv", lambda argv, output, run, **kw: run(argv)[0].decode()):
+            self.assertEqual(reports_ctl.ask_with(helper, "the log"), '["editing"]')
+        self.assertEqual(self.seen["models"], self.expected_profile())     # URL_A and key-A, not the new file
+        self.assertEqual(self.seen["argv"][-4:], ["--provider", "ai-agents-map-helper", "--model", "gemma"])
+        self.assertNotIn("--agent-dir", " ".join(self.seen["argv"]))
+        self.assertNotEqual(self.seen["folder"], self.home / ".pi/agent")
+        for name in ("OPENAI_BASE_URL", "HTTPS_PROXY", "https_proxy", "PI_CODING_AGENT_SESSION_DIR"):
+            self.assertNotIn(name, self.seen["env"])
+
+    def test_topic_summaries_use_the_approved_endpoint_too(self):
+        import reports_ctl
+        stale = local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma")
+        key = reports_ctl.consent_id(local_helper.resolve_candidate(stale))
+        rows = [{"id": "e1", "topic": None, "project": "proj", "files": ["a.py"]}]
+        with mock.patch("ai_core.setting", side_effect=self.approved_then_changed(key, topics=key)), \
+                mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"):
+            self.assertEqual(reports_ctl.classify_entries(rows, stale, run=self.run_), {"e1": "editing"})
+        self.assertEqual(self.seen["models"], self.expected_profile())
+
+    def test_the_folder_holds_only_the_one_provider(self):
+        import agent_profiles
+        import ai_helper
+        found = local_helper.resolve_candidate(local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma"))
+        with mock.patch.object(agent_profiles, "WORK_DIR", self.home / "work"), \
+                mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"), \
+                mock.patch("plugin_ai.look_up_argv", lambda argv, output, run, **kw: run(argv)[0].decode()):
+            ai_helper.advise(found, "test", "question", run=self.run_)
+        self.assertEqual(self.seen["files"], ["models.json"])           # no settings, auth, extensions, sessions
+        self.assertEqual(self.seen["models"], self.expected_profile())  # no other provider, model, header or URL
+        self.assertEqual(self.seen["mode"], 0o700)
+        self.assertEqual(self.seen["folder"].parent, self.runtime / "ai-agents-map" / "helper-runs")
+
+    def test_the_folder_is_removed_after_the_run(self):
+        import agent_profiles
+        import ai_helper
+        import reports_ctl
+        found = local_helper.resolve_candidate(local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma"))
+
+        def timed_out(argv, **kwargs):
+            self.run_(argv, **kwargs)
+            return b"", False                       # read_bounded_output ended it (timeout or Cancel)
+
+        def killed(argv, **kwargs):
+            self.run_(argv, **kwargs)
+            raise RuntimeError("ended")
+
+        def look_up(argv, output, run, **kw):
+            out, ok = run(argv)
+            if not ok:
+                raise RuntimeError("no answer")
+            return out.decode()
+        with mock.patch.object(agent_profiles, "WORK_DIR", self.home / "work"), \
+                mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"), \
+                mock.patch("plugin_ai.look_up_argv", look_up):
+            for run in (self.run_, timed_out, killed):
+                self.seen.clear()
+                with self.subTest(run=run.__name__):
+                    try:
+                        ai_helper.advise(found, "test", "question", run=run)
+                    except RuntimeError:
+                        pass
+                    self.assertTrue(str(self.seen["folder"]).startswith(str(self.runtime)))
+                    self.assertFalse(self.seen["folder"].exists())
+        key = reports_ctl.consent_id(found)
+        rows = [{"id": "e1", "topic": None, "project": "proj", "files": ["a.py"]}]
+        with mock.patch("ai_core.setting", side_effect=lambda k: [key] if k == reports_ctl.APPROVED else key), \
+                mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"):
+            for run in (self.run_, timed_out, killed):
+                self.seen.clear()
+                with self.subTest(run=run.__name__):
+                    reports_ctl.classify_entries(rows, found, run=run)
+                    self.assertFalse(self.seen["folder"].exists())
+        self.assertEqual(list((self.runtime / "ai-agents-map" / "helper-runs").iterdir()), [])
+        self.assertTrue((self.home / ".pi/agent/models.json").exists())       # the agent's own files stay
+
+    def test_a_helper_shown_with_another_endpoint_is_not_started(self):
+        # Smart Check, MCP advice, LLM help, provider config and the smart card ask the helper chosen in
+        # Settings (a Candidate listed with its endpoint): when the file has moved since, nothing runs.
+        import agent_guard
+        import agent_profiles
+        import ai_helper
+        listed = local_helper.Candidate("pi", "llama-local", "llamacpp", "gemma", 0, "127.0.0.1:8080", self.URL_A)
+        self.write(self.URL_B, "key-B")
+        run = mock.Mock(return_value=(b"ok", True))
+        with mock.patch.object(agent_profiles, "WORK_DIR", self.home / "work"), \
+                mock.patch("shutil.which", lambda name: f"/usr/bin/{name}"), \
+                mock.patch("plugin_ai.look_up_argv", lambda argv, output, run, **kw: run(argv)[0].decode()):
+            with self.assertRaises(agent_guard.Refused):
+                ai_helper.advise(listed, "test", "question", run=run)
+        run.assert_not_called()
 
 
 if __name__ == "__main__":

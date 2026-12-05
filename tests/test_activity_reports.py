@@ -74,6 +74,21 @@ def pi_details(address: str = ""):
     return ad.Details(providers=[ad.provider_for_url("llama-local", pi_url(address), source="models.json")])
 
 
+def pi_file(address: str = ""):
+    """2.3.9: local_helper's one parse of the agent's models.json, matching pi_helper(), and the helper
+    runs' own folders in a temporary folder, so unit tests never depend on ~/.pi or $XDG_RUNTIME_DIR."""
+    import contextlib
+    import shutil
+    import local_helper
+    runs = Path(tempfile.mkdtemp())
+    stack = contextlib.ExitStack()
+    stack.callback(shutil.rmtree, runs, True)
+    stack.enter_context(mock.patch.object(local_helper, "read_providers",
+                                          return_value={"llama-local": {"baseUrl": pi_url(address)}}))
+    stack.enter_context(mock.patch.object(local_helper, "runs_dir", return_value=runs / "helper-runs"))
+    return stack
+
+
 def summaries_on(*approved):
     """ai_core.setting with Topic summaries explicitly approved for the first helper and all given
     helpers approved for the activity log."""
@@ -850,7 +865,7 @@ class PageLogicTest(TempCase):
         report = {"entries": [{"id": "a", "topic": None, "project": "app", "files": ["x.py"]},
                               {"id": "b", "topic": "Fix login", "project": "app", "files": []}]}
         with mock.patch.object(ai_core, "setting", side_effect=summaries_on(candidate)), \
-                mock.patch("agent_details.details_for", return_value=pi_details()), \
+                mock.patch("agent_details.details_for", return_value=pi_details()), pi_file(), \
                 mock.patch("local_helper.advise_argv", return_value=(["helper"], "text")):
             out = reports_ctl.classify_topics(report, candidate,
                                               run=lambda argv, **kw: (b'["testing"]', True))
@@ -1229,7 +1244,7 @@ class RoundTwoTest(TempCase):
             return b'["testing", null, "editing", "testing", "testing", "testing", "testing", "testing"]', True
         helper = pi_helper()
         with mock.patch.object(ai_core, "setting", side_effect=summaries_on(helper)), \
-                mock.patch("agent_details.details_for", return_value=pi_details()), \
+                mock.patch("agent_details.details_for", return_value=pi_details()), pi_file(), \
                 mock.patch("local_helper.advise_argv", return_value=(["helper"], "text")):
             answers = reports_ctl.classify_entries(rows, helper, run=run)
             self.assertEqual(len(asked[0]), 8)
@@ -1254,7 +1269,7 @@ class RoundTwoTest(TempCase):
         report = {"entries": [{"id": f"r{i}", "topic": None, "project": "app", "files": []} for i in range(12)]}
         results = iter([{"r0": "testing", "r1": None}, None])
         with mock.patch.object(reports_page.ai_core, "setting", side_effect=summaries_on(helper)), \
-                mock.patch("agent_details.details_for", return_value=pi_details()), \
+                mock.patch("agent_details.details_for", return_value=pi_details()), pi_file(), \
                 mock.patch.object(reports_page.reports_ctl, "classify_entries", side_effect=lambda *a: next(results)), \
                 mock.patch.object(reports_page.GLib, "idle_add", side_effect=lambda f, *a: f(*a)), \
                 mock.patch.object(reports_page.threading, "Thread",
@@ -2519,7 +2534,7 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         # Re-approving only for Topic reports must NOT re-enable background Topic summaries.
         state = {reports_ctl.APPROVED: [key], reports_ctl.TOPICS_HELPER: ""}
         with mock.patch.object(reports_page.ai_core, "setting", side_effect=state.get), \
-                mock.patch("agent_details.details_for", return_value=pi_details("127.0.0.1:8080")):
+                mock.patch("agent_details.details_for", return_value=pi_details("127.0.0.1:8080")), pi_file("127.0.0.1:8080"):
             self.assertTrue(reports_ctl.approved(candidate))
             self.assertFalse(reports_ctl.topics_approved(candidate))
             run = mock.Mock()
@@ -2558,7 +2573,7 @@ class NoLocalPrivilegeTest(unittest.TestCase):
         advise.assert_not_called()
         run.assert_not_called()
         with mock.patch.object(ai_core, "setting", side_effect=summaries_on(local)), \
-                mock.patch("agent_details.details_for", return_value=pi_details()), \
+                mock.patch("agent_details.details_for", return_value=pi_details()), pi_file(), \
                 mock.patch.object(ai_helper, "advise", return_value="ok") as advise:
             self.assertEqual(reports_ctl.ask_with(local, "the log"), "ok")
         advise.assert_called_once()
@@ -2611,6 +2626,7 @@ class NoLocalPrivilegeTest(unittest.TestCase):
 
             write_endpoint("http://127.0.0.1:8080/v1")
             with mock.patch.object(ad, "_expand", lambda p: Path(p.replace("~", str(home), 1))), \
+                    mock.patch.object(local_helper, "runs_dir", return_value=home / "helper-runs"), \
                     mock.patch.object(local_helper, "advisers", return_value=["pi"]):
                 found_8080 = local_helper.candidates({"pi"}, [rt], size_of=lambda _r, _m: 8 * 1024 ** 3)
                 self.assertEqual(len(found_8080), 1)

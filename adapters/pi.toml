@@ -93,7 +93,7 @@ key = "defaultTools"
 argv = ["pi", "-p", "--no-session", "--no-tools", "--no-mcp", "--no-extensions", "--no-context-files",
         "--no-approve", "--offline"]   # no tools, MCP servers, extensions or project files; the prompt on stdin
 model = ["--provider", "{provider}", "--model", "{model}"]
-profile_env = "PI_CODING_AGENT_DIR"    # what moves ~/.pi/agent (its docs/environment-variables.md): set to [details].dir for the run
+profile_env = "PI_CODING_AGENT_DIR"    # what moves ~/.pi/agent (its docs/environment-variables.md): set to the run's own folder (2.3.9)
 profile_option = "--agent-dir"         # the option that would move it (pi 1.7.0): an advise argv with it is refused
 providers_file = "models.json"         # the only file pi reads its custom providers from
 

@@ -91,7 +91,10 @@ The same features as Maprisma 2.x, inside the plugin:
   helper you approved for it by name, the local helper included; approvals from before 2.3.3 do not
   carry over; since 2.3.8 the local helper's approval names its exact endpoint as its settings file
   has it, and its run is pinned to the settings folder that endpoint was read from, so earlier
-  approvals of it are asked again), and a library of saved
+  approvals of it are asked again; since 2.3.9 every local-helper question runs with a private
+  settings folder of its own, made for that one run and removed after it, that holds only the approved
+  provider, its endpoint, the chosen model and its key, read in the same pass as the approval: a
+  change to the agent's settings after the check never changes where the question goes), and a library of saved
   reports. The same log switches are in Settings › Map.
 - **What is it doing?** in an agent's menu, its details and below its terminal: the phase, current
   work, files changed and what started it; a terminal shows the progress the agent reports itself.

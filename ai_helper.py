@@ -132,18 +132,22 @@ def encode_prompt_stdin(prompt: str) -> bytes:
 def advise(candidate, task: str, prompt: str, schema: dict | None = None, result_of=None, run=_bounded) -> str:
     """One question to the local helper (local_helper.Candidate): the agent's advise form (no tools,
     no web search of its own; where its provider sends the question is up to that provider), the prompt on stdin; the run goes into the shared log and the protocol like a look-up. `schema` is not
-    given to it (no agent takes one offline): the prompts say which JSON to answer with."""
+    given to it (no agent takes one offline): the prompts say which JSON to answer with. The run uses
+    local_helper.snapshot(candidate) in a folder of its own (local_helper.run_profile), never the
+    agent's live settings."""
     import agent_profiles
     import local_helper
-    argv, output = local_helper.advise_argv(candidate)
-    env = local_helper.advise_env(candidate)       # pinned to the settings folder its provider was read from
+    live = local_helper.snapshot(candidate)        # the approved values, from one parse; never read again
+    argv, output = local_helper.advise_argv(live)
     work = agent_profiles.WORK_DIR                 # an empty folder of ours: no project files around it
     work.mkdir(parents=True, exist_ok=True, mode=0o700)
     entry = getattr(_watch, "entry", None)
     try:
-        answer = plugin_ai.look_up_argv(argv, output, plugin=plugin_id(), task=task, agent=candidate.agent,
-                                        run=functools.partial(run, stdin=encode_prompt_stdin(prompt), env=env),
-                                        cwd=str(work), result_of=result_of)
+        with local_helper.run_profile(live) as folder:     # its own settings folder, removed afterwards
+            env = local_helper.advise_env(live, folder)
+            answer = plugin_ai.look_up_argv(argv, output, plugin=plugin_id(), task=task, agent=live.agent,
+                                            run=functools.partial(run, stdin=encode_prompt_stdin(prompt), env=env),
+                                            cwd=str(work), result_of=result_of)
     except Exception as error:
         if entry is not None:
             entry.look_up(task, prompt, error=str(error), argv=argv)
