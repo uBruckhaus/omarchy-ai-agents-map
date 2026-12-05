@@ -29,7 +29,7 @@ import time
 from i18n import _, N_, ngettext
 from ui_helpers import short_number, TokenChart, when
 try:
-    import addon_api            # Asterism only: signed add-ons (not in the Omarchy plugin)
+    import addon_api            # the signed, data-only add-ons (the plugin's own addons/)
     import addons
 except ImportError:
     addon_api = addons = None

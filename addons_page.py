@@ -751,8 +751,8 @@ class AddonsPage:
         self.toast(_(BUNDLED_NOTE), 6)
 
     def addon_update_items(self) -> list:
-        """The installed add-ons the signed catalog has a newer version of (empty until the catalog
-        was read, and in the plugin edition, which has no add-ons)."""
+        """The add-ons the signed catalog has a newer version of (empty until the catalog was read; the
+        plugin's add-ons are its own bundled ones, updated only with the plugin)."""
         try:
             items = build_items(self.addons, getattr(self, "addons_entries", []), self.agent_list,
                                 self.inventory.runtimes)

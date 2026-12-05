@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -92,6 +93,38 @@ class EndChildTest(unittest.TestCase):
                                                timeout=1)
         self.assertFalse(ok)
         self.assertGone(self.child_pid())
+
+    def test_read_bounded_output_closes_its_pipes(self):
+        made = []
+        real = subprocess.Popen
+
+        def keep(*args, **kwargs):
+            made.append(real(*args, **kwargs))
+            return made[-1]
+        with unittest.mock.patch.object(subprocess, "Popen", side_effect=keep):
+            _out, ok = ai_core.read_bounded_output([sys.executable, "-c", "import sys; print(sys.stdin.read())"],
+                                                   stdin=b"hello", timeout=10)
+        self.assertTrue(ok)
+        time.sleep(0.2)                       # the threads close their pipe as they end
+        self.assertTrue(made[0].stdout.closed)
+        self.assertTrue(made[0].stdin.closed)
+
+    def test_read_bounded_output_no_thread_ends_the_group(self):
+        # No thread to be had after the program started: it and its group never stay behind.
+        made = []
+        real = subprocess.Popen
+
+        def keep(*args, **kwargs):
+            made.append(real(*args, **kwargs))
+            return made[-1]
+        with unittest.mock.patch.object(subprocess, "Popen", side_effect=keep), \
+                unittest.mock.patch("threading.Thread.start", side_effect=RuntimeError("can't start new thread")):
+            with self.assertRaises(RuntimeError):
+                ai_core.read_bounded_output([sys.executable, str(self.script), str(self.pidfile), "wait"],
+                                            stdin=b"x", timeout=10)
+        self.assertIsNotNone(made[0].returncode)
+        self.assertTrue(made[0].stdout.closed)
+        self.assertTrue(made[0].stdin.closed)
 
     def test_keep_children_leaves_a_launched_server(self):
         _out, ok = ai_core.read_bounded_output([sys.executable, str(self.script), str(self.pidfile), "exit"],

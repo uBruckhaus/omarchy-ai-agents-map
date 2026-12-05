@@ -5083,7 +5083,11 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         per main-loop turn (graph.skill_way), so the window keeps answering the desktop in between; all
         on this thread, so an add-on reload meanwhile (F5, the Add-ons page) never meets a half read.
         After such a reload or a new collect the rest is left to build."""
-        self.collect()
+        try:
+            self.collect()
+        except Exception:
+            self.first_open_pending = False     # open() set it: a later open tries again instead of only presenting
+            raise
         inventory, loaded = self.inventory, self.addons
         pairs = [(command, path) for command, paths in inventory.agent_skills.items() for path in paths]
         ways = {}

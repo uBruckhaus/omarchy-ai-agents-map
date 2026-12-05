@@ -110,7 +110,7 @@ def execute(body: bytes) -> dict:
     # The existing app-wide lock also protects detached installs from reconnect writes.
     try:
         from flutter_addon_catalog import install_lock
-    except ImportError:                 # the AI Agents Map plugin: no add-ons to install meanwhile
+    except ImportError:                 # no add-on installer (the plugin's add-ons are bundled): nothing to wait for
         from contextlib import nullcontext as install_lock
     with install_lock():
         plan = build_plan(data['record'], data['models'], path)

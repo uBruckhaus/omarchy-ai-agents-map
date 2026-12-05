@@ -956,7 +956,8 @@ the backup and Undo), and the agent is told the same context. A context you set 
   replaced, written as a new 0600 file with `mkstemp` and moved over the old one, never through a
   link). The key never goes into an argv, a log, a backup or AI Agents Map's own settings.
 - **Starts**: `ssh-keygen -Y verify` for the signatures of the bundled add-ons (at every start, on a
-  worker thread, at most six at once, and when add-ons are switched on or off);
+  worker thread, at most six at once; again on the GTK thread whenever the add-ons are loaded anew:
+  switching one on or off, Refresh (F5), opening Setup or column Expand, the Add-ons page's first open);
   `systemctl --user` start/stop/enable/disable/daemon-reload for the services it
   installed or that start a local LLM (service-management); the installers' `curl`, `tar` (a release
   archive is read through twice first: at most 20 GB unpacked by the sizes its entries declare,

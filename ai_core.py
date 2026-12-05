@@ -418,6 +418,36 @@ def read_bounded_output(argv: list[str], max_bytes: int = 64 * 1024, timeout: fl
                                 cwd=cwd, env=env, start_new_session=True)
     except (OSError, ValueError):
         return b"", False
+    started = {"feed": False, "reader": False}
+    try:
+        return _read_started(proc, started, max_bytes, timeout, stdin, cancel, keep_children)
+    except BaseException:
+        # Something failed before the normal end (e.g. no thread to be had): the program and its group
+        # never stay behind, and a pipe no thread took over is closed here (one a thread holds is closed
+        # by that thread when it is done).
+        try:
+            if proc.returncode is None:
+                if keep_children:
+                    proc.kill()
+                    proc.wait()
+                else:
+                    import process_group
+                    process_group.end_child(proc, grace=0.0)
+        except Exception:
+            pass
+        for stream, owner in ((proc.stdin, "feed"), (proc.stdout, "reader")):
+            if stream is not None and not started[owner]:
+                try:
+                    stream.close()
+                except (OSError, ValueError):
+                    pass
+        raise
+
+
+def _read_started(proc, started: dict, max_bytes: int, timeout: float, stdin, cancel,
+                  keep_children: bool) -> tuple[bytes, bool]:
+    """read_bounded_output once the program runs. The feed and reader threads close their own pipe when
+    they are done, so no pipe is left to the garbage collector."""
     if stdin is not None:
         def feed():
             try:
@@ -430,6 +460,7 @@ def read_bounded_output(argv: list[str], max_bytes: int = 64 * 1024, timeout: fl
                 except (OSError, ValueError):
                     pass
         threading.Thread(target=feed, daemon=True).start()
+        started["feed"] = True
     chunks, state = [], {"total": 0, "over": False}
 
     def reader():
@@ -442,9 +473,15 @@ def read_bounded_output(argv: list[str], max_bytes: int = 64 * 1024, timeout: fl
                 chunks.append(chunk)
         except (OSError, ValueError):
             state["over"] = True
+        finally:
+            try:
+                proc.stdout.close()
+            except (OSError, ValueError):
+                pass
 
     thread = threading.Thread(target=reader, daemon=True)
     thread.start()
+    started["reader"] = True
     if cancel is None:
         thread.join(timeout)
     else:
