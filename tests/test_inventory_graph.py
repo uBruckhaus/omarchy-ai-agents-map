@@ -110,12 +110,23 @@ class InventoryTest(unittest.TestCase):
         folder.mkdir()
         for name in ("Qwen-7B-Q4_K_M.gguf", "mmproj-Qwen.gguf", "notes.txt"):
             (folder / name).write_text("")
-        self.write(".config/llama.cpp/models.ini", "[*]\nx=1\n[qwen-7b-q4_k_m]\n[other]\n")
+        external = self.write("extra/other.gguf", "")
+        self.write(
+            ".config/llama.cpp/models.ini",
+            f"[*]\nx=1\n[qwen-7b-q4_k_m]\nctx-size = 32768\n"
+            f"[other]\nmodel = {external}\n"
+            f"[stale-tuning]\nctx-size = 16384\n"
+            f"[deleted-file]\nmodel = {self.home}/extra/gone.gguf\n",
+        )
         self.write(".config/systemd/user/llama-server.service",
                    f"[Service]\nEnvironment=LLAMA_ARG_MODELS_DIR={folder}\nExecStart=%h/.local/bin/llama-server\n")
         rt = invmod.llamacpp([])
         self.assertEqual(rt.models, ["Qwen-7B-Q4_K_M", "other"])
         self.assertEqual(rt.service, "llama-server")
+        # Deleting the files removes them on rescan even when their sections stay in models.ini.
+        (folder / "Qwen-7B-Q4_K_M.gguf").unlink()
+        external.unlink()
+        self.assertEqual(invmod.llamacpp([]).models, [])
 
     def test_mcp_never_takes_env_or_headers(self):
         self.write(".claude.json", json.dumps({"mcpServers": {

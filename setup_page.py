@@ -131,6 +131,11 @@ class SetupPage:
         self.reset_map_layout_unless_pinned()
         self.refresh_map()
         self.refresh_setup()
+        if self.page_name() == "models" and self.models_state is not None:
+            rt = next((r for r in self.inventory.runtimes if r.key == self.models_state["rt"].key), None)
+            if rt is not None:
+                self.models_state["rt"] = rt
+                self.fill_model_list(rt)
         self.sync_provider_watch()
         self.ai_check_mcp_updates()
         self.refresh_mcp_list()

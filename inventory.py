@@ -279,10 +279,57 @@ def gguf_files(folder: Path) -> list[Path]:
     return found
 
 
-def llama_presets() -> list[str]:
-    """Model sections of llama.cpp's router presets (~/.config/llama.cpp/models.ini)."""
-    text = ad._read(HOME / ".config/llama.cpp/models.ini") or ""
-    return [s for s in re.findall(r"^\[([^\]\n]{1,120})\]", text, re.MULTILINE) if s != "*"][:MAX_ITEMS]
+def _strip_ini_comment(raw: str) -> str:
+    """Strip a whitespace-prefixed #/; comment outside quotes, then outer quotes."""
+    quote = None
+    for index, char in enumerate(raw):
+        if char in ('"', "'"):
+            quote = None if quote == char else char if quote is None else quote
+        elif char in "#;" and quote is None and (index == 0 or raw[index - 1].isspace()):
+            raw = raw[:index]
+            break
+    return raw.strip().strip("\"'")
+
+
+def preset_models(path: Path, base: Path | None = None) -> list[str]:
+    """Model sections of a llama.cpp router preset file (`models.ini`, Jan's
+    `router.preset.ini`) whose `model = <path>` points to an existing file.
+    Sections without `model =` are per-model tuning for files in `--models-dir`
+    (listed by `gguf_names` when present), not standalone models."""
+    text = ad._read(path) or ""
+    found, current = [], None
+    for line in text.splitlines():
+        header = re.match(r"^\s*\[([^\]\n]{1,120})\]\s*(?:[;#].*)?$", line)
+        if header:
+            current = header.group(1)
+            continue
+        if not current or current == "*":
+            continue
+        pair = re.match(r"^\s*model\s*=\s*(.*?)\s*$", line)
+        if not pair:
+            continue
+        raw = _strip_ini_comment(pair.group(1).strip())
+        if not raw:
+            continue
+        target = Path(os.path.expanduser(raw))
+        if not target.is_absolute():
+            if base is None:
+                continue
+            target = base / target
+        try:
+            exists = target.is_file()
+        except OSError:
+            exists = False
+        if exists and current not in found:
+            found.append(current)
+            if len(found) >= MAX_ITEMS:
+                break
+    return found
+
+
+def llama_presets(folder: Path | None = None) -> list[str]:
+    """Model sections of llama.cpp's router presets (~/.config/llama.cpp/models.ini) backed by an existing file."""
+    return preset_models(HOME / ".config/llama.cpp/models.ini", folder)
 
 
 def absolute_files(paths) -> list[str]:
@@ -338,10 +385,11 @@ def llamacpp(processes) -> Runtime:
     if not rt.address and (env.get("LLAMA_PORT") or env.get("LLAMA_ARG_PORT")):
         rt.address = f"{env.get('LLAMA_HOST') or env.get('LLAMA_ARG_HOST') or '127.0.0.1'}:" \
                      f"{env.get('LLAMA_PORT') or env.get('LLAMA_ARG_PORT')}"
-    if folder:
+    models_root = Path(os.path.expanduser(folder)) if folder else None
+    if models_root is not None:
         rt.models_dir = tilde(folder)
-        models += gguf_names(Path(os.path.expanduser(folder)))
-    models += llama_presets()
+        models += gguf_names(models_root)
+    models += llama_presets(models_root)
     models += gguf_names(HOME / ".cache/llama.cpp")
     rt.models = dedupe_models(models)
     rt.model_files = absolute_files([*served, *([env["LLAMA_ARG_MODEL"]] if env.get("LLAMA_ARG_MODEL") else []),
@@ -468,6 +516,8 @@ def models_stamp(runtimes) -> tuple:
     for rt in runtimes:
         if rt.key == "lmstudio":
             paths.append(HOME / ".lmstudio/.internal/model-index-cache.json")
+        if rt.key == "llamacpp":
+            paths.append(HOME / ".config/llama.cpp/models.ini")
         if rt.models_dir:
             paths.append(Path(os.path.expanduser(rt.models_dir)))
     stamp = []
@@ -585,7 +635,7 @@ def jan(processes) -> Runtime:
     rt.address = f"127.0.0.1:{port or JAN_PORT}"
     data = jan_data_folder()
     preset = data / "llamacpp/router.preset.ini"
-    names = [s for s in re.findall(r"^\[([^\]\n]{1,120})\]", ad._read(preset) or "", re.MULTILINE) if s != "*"]
+    names = preset_models(preset, data)
     models = data / "llamacpp/models"
     names += jan_model_ids(models)
     if models.is_dir():
