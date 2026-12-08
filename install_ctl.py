@@ -22,6 +22,7 @@ Everything here is blocking; the popup runs it on a thread and passes a
 progress(fraction, text) callback and a cancelled() check.
 """
 
+import errno
 import hashlib
 import json
 import os
@@ -364,41 +365,45 @@ def download(url: str, target: Path, size: int, progress, cancelled, done_before
         if have > limit_bytes:                  # more than announced: start again
             os.ftruncate(fd, 0)
             have = 0
-        # The size from the release list caps the download (a wrong or endless body stops there).
-        # Deadlines in curl itself: connection setup, a transfer that stalls or only trickles (below
-        # 1 KiB/s for a minute), and the whole transfer (resumable: Install again continues).
-        argv = ["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
-                "--max-filesize", str(limit_bytes), "--connect-timeout", str(CONNECT_TIMEOUT),
-                "--speed-limit", "1024", "--speed-time", str(STALL_SECONDS), "--max-time", str(TRANSFER_TIMEOUT)]
-        if have:
-            argv += ["-C", str(have)]           # resume at the checked size of our own file
-        proc = subprocess.Popen([*argv, "--", url], stdin=subprocess.DEVNULL, stdout=fd, stderr=subprocess.PIPE)
-        deadline = time.monotonic() + TRANSFER_TIMEOUT + 60      # curl's own --max-time, plus a margin
-        try:
-            while proc.poll() is None:
-                if cancelled():
-                    raise Cancelled()
-                if time.monotonic() > deadline:
-                    raise DownloadError("the download took too long; Install again continues it")
-                have = os.fstat(fd).st_size
-                if have > limit_bytes:
-                    raise RuntimeError("the download is larger than announced")
-                if total or size:
-                    progress((done_before + have) / max(1, total or size), None)
-                else:
-                    # No size announced: a bar that keeps moving but never reaches the end, and the MB.
-                    progress(have / (have + 200 * 1024 * 1024), f"{have // (1024 * 1024)} MB")
-                time.sleep(0.4)
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()                     # reaped on cancel, error and deadline alike
-        try:
-            error_text = proc.stderr.read(400).decode("utf-8", "replace").strip()
-        finally:
-            proc.stderr.close()
-        if proc.returncode != 0:
-            raise DownloadError(f"download failed: {error_text}")
+        # A checked download's staging file that already holds every announced byte (stopped after
+        # the download, before it was placed) is not asked for again (a range past the end fails);
+        # its checksum decides below, as for any download.
+        if not (size and sha256 and have == size):
+            # The size from the release list caps the download (a wrong or endless body stops there).
+            # Deadlines in curl itself: connection setup, a transfer that stalls or only trickles (below
+            # 1 KiB/s for a minute), and the whole transfer (resumable: Install again continues).
+            argv = ["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
+                    "--max-filesize", str(limit_bytes), "--connect-timeout", str(CONNECT_TIMEOUT),
+                    "--speed-limit", "1024", "--speed-time", str(STALL_SECONDS), "--max-time", str(TRANSFER_TIMEOUT)]
+            if have:
+                argv += ["-C", str(have)]           # resume at the checked size of our own file
+            proc = subprocess.Popen([*argv, "--", url], stdin=subprocess.DEVNULL, stdout=fd, stderr=subprocess.PIPE)
+            deadline = time.monotonic() + TRANSFER_TIMEOUT + 60      # curl's own --max-time, plus a margin
+            try:
+                while proc.poll() is None:
+                    if cancelled():
+                        raise Cancelled()
+                    if time.monotonic() > deadline:
+                        raise DownloadError("the download took too long; Install again continues it")
+                    have = os.fstat(fd).st_size
+                    if have > limit_bytes:
+                        raise RuntimeError("the download is larger than announced")
+                    if total or size:
+                        progress((done_before + have) / max(1, total or size), None)
+                    else:
+                        # No size announced: a bar that keeps moving but never reaches the end, and the MB.
+                        progress(have / (have + 200 * 1024 * 1024), f"{have // (1024 * 1024)} MB")
+                    time.sleep(0.4)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()                     # reaped on cancel, error and deadline alike
+            try:
+                error_text = proc.stderr.read(400).decode("utf-8", "replace").strip()
+            finally:
+                proc.stderr.close()
+            if proc.returncode != 0:
+                raise DownloadError(f"download failed: {error_text}")
         st = os.fstat(fd)
         if size and st.st_size != size:
             raise DownloadError("download incomplete")
@@ -426,22 +431,47 @@ class TargetExists(RuntimeError):
 
 
 def _place_new(partial: Path, target: Path, st) -> None:
-    """Give the finished staging file target's name only if no file has that name: a hard link
-    (fails when the name exists) and the staging name removed. A file system without hard links
-    gets a check and a rename instead."""
+    """Give the finished staging file target's name only if no file has that name, atomically:
+    a hard link (fails when the name exists) and the staging name removed, or, on a file system
+    without hard links (e.g. exFAT), renameat2 with RENAME_NOREPLACE. Where neither works the
+    download stops and any file at target stays as it is (the staging file is kept)."""
+    def exists():
+        _remove_if_same(partial, st)
+        return TargetExists(f"{target.parent} already has a file named {target.name}; it was left as it is")
+
     try:
         os.link(partial, target, follow_symlinks=False)
     except FileExistsError:
-        _remove_if_same(partial, st)
-        raise TargetExists(f"{target.parent} already has a file named {target.name}; it was left as it is") \
-            from None
-    except OSError:                              # no hard links here (e.g. exFAT)
-        if os.path.lexists(target):
-            _remove_if_same(partial, st)
-            raise TargetExists(f"{target.parent} already has a file named {target.name}; it was left as it is")
-        os.replace(partial, target)
-        return
-    os.unlink(partial)
+        raise exists() from None
+    except OSError:                              # no hard links here: an atomic rename that never replaces
+        error = _rename_noreplace(partial, target)
+        if error == 0:
+            return
+        if error == errno.EEXIST:
+            raise exists() from None
+        raise RuntimeError(f"{target.parent} cannot take {target.name} without risking a file of that name "
+                           f"({os.strerror(error)}); nothing was replaced") from None
+    _remove_if_same(partial, st)
+
+
+RENAME_NOREPLACE = 1
+AT_FDCWD = -100
+
+
+def _rename_noreplace(source: Path, target: Path) -> int:
+    """renameat2(source, target, RENAME_NOREPLACE): 0 when renamed, else the errno (EEXIST when
+    target exists; ENOSYS when the C library has no renameat2)."""
+    import ctypes
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        renameat2 = libc.renameat2
+    except (OSError, AttributeError):
+        return errno.ENOSYS
+    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    renameat2.restype = ctypes.c_int
+    if renameat2(AT_FDCWD, os.fsencode(source), AT_FDCWD, os.fsencode(target), RENAME_NOREPLACE) == 0:
+        return 0
+    return ctypes.get_errno() or errno.EIO
 
 
 def _remove_if_same(path: Path, st):

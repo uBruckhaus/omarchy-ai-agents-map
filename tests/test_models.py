@@ -375,6 +375,42 @@ class PinnedDownloadTest(unittest.TestCase):
             self.run_download()
         self.assertEqual(self.urls, [])
 
+    def test_place_new_without_hard_links_is_atomic_and_never_replaces(self):
+        import errno
+        import install_ctl
+        target = self.folder / "y.gguf"
+        partial = self.folder / "y.gguf.part"
+        no_links = mock.patch.object(install_ctl.os, "link", side_effect=PermissionError(errno.EPERM, "no links"))
+        partial.write_bytes(b"new")
+        target.write_bytes(b"old")
+        with no_links, self.assertRaises(install_ctl.TargetExists):        # renameat2 refuses: EEXIST
+            install_ctl._place_new(partial, target, os.lstat(partial))
+        self.assertEqual(target.read_bytes(), b"old")
+        partial.write_bytes(b"new")
+        target.unlink()
+        with no_links:
+            install_ctl._place_new(partial, target, os.lstat(partial))
+        self.assertEqual(target.read_bytes(), b"new")
+        self.assertFalse(partial.exists())
+        # Neither hard links nor RENAME_NOREPLACE: it stops, the file at target stays.
+        partial.write_bytes(b"newer")
+        with no_links, mock.patch.object(install_ctl, "_rename_noreplace", return_value=errno.EINVAL), \
+                mock.patch.object(install_ctl.os, "replace", side_effect=AssertionError("replaced")), \
+                mock.patch.object(install_ctl.os, "rename", side_effect=AssertionError("renamed")):
+            with self.assertRaises(RuntimeError):
+                install_ctl._place_new(partial, target, os.lstat(partial))
+        self.assertEqual(target.read_bytes(), b"new")
+
+    def test_a_complete_staging_file_is_checked_not_asked_for_again(self):
+        import install_ctl
+        target = self.folder / "m.gguf"
+        install_ctl.staging_path(target, self.sha).write_bytes(self.good)
+        with mock.patch.object(install_ctl.subprocess, "Popen", side_effect=AssertionError("curl ran")):
+            install_ctl.download("https://hf.example/x", target, len(self.good), lambda *a: None, lambda: False,
+                                 sha256=self.sha, replace=False)
+        self.assertEqual(target.read_bytes(), self.good)
+        self.assertEqual([p.name for p in self.folder.iterdir()], ["m.gguf"])
+
     def test_place_new_never_replaces_a_file_that_appeared(self):
         import install_ctl
         target = self.folder / "x.gguf"

@@ -621,7 +621,9 @@ three tabs.
   checked against Hugging Face's SHA-256 for it (no checksum: nothing is downloaded); an
   unfinished download is resumed only by the same file (its `.part` name carries the checksum). A
   file of the same name already in the folder is kept only when it is exactly that file; any other
-  file stops the download before it starts, and an existing file is never replaced.
+  file stops the download before it starts, and an existing file is never replaced (the finished
+  file gets its name with a hard link, or on a disk without them such as exFAT an atomic rename that
+  refuses an existing name; where neither works the download stops).
 - **Installed**: each model with its size, file, context (now, best for your card, trained for;
   **Set context**) and what its name means. **Remove** asks first and moves the model's files to
   the desktop's trash (restorable); a model that is only a link loses only the link, and it says
