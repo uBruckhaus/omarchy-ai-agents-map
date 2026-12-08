@@ -155,8 +155,11 @@ class Engine(llm_engine.LlamaRouter):
     def start(self, rt):
         # An older unit of ours gets the model-folder and start-limit lines first (install_ctl).
         if rt.service == "llama-server":
-            import install_ctl
-            install_ctl.migrate_llama_unit()
+            try:                          # never in the way of the start itself
+                import install_ctl
+                install_ctl.migrate_llama_unit()
+            except Exception:                  # noqa: BLE001
+                pass
         return super().start(rt)
 
     def running_without_models(self, rt):

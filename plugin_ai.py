@@ -1281,28 +1281,71 @@ def _ok(code: int) -> bool:
     return 200 <= code < 300
 
 
-_LOAD_ARGS = ("-m", "--model", "-hf", "--hf-repo", "--model-url", "-mu")
+# Mirrors maprisma_core_kit's localServerModelLoadable (shared_ai.dart 0.4.3): keep the two the same.
+_MODEL_FLAGS = frozenset({"-m", "--model", "-hf", "-hfr", "--hf-repo", "-mu", "--model-url", "-dr", "--docker-repo"})
+_ALIAS_FLAGS = frozenset({"-a", "--alias"})      # their value is a name, never a flag
+_LIVE_STATES = frozenset({"loaded", "loading", "sleeping"})
+_MISSING_STATES = frozenset({"incomplete", "downloading", "download_failed", "failed"})
+
+
+def _model_value(value) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and not value.strip().startswith("-")
+
+
+def _shortcut_flag(arg: str) -> bool:
+    """A built-in model shortcut (--gpt-oss-20b-default, --fim-qwen-7b-spec, …); not --spec-default."""
+    if not arg.startswith("--") or arg == "--spec-default":
+        return False
+    stem = arg[2:]
+    if stem.endswith("-default"):
+        return len(stem) > len("-default")
+    return stem.startswith("fim-") and stem.endswith("-spec")
+
+
+def _names_model(args: list) -> bool:
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if isinstance(arg, str):
+            if arg in _ALIAS_FLAGS:
+                i += 2
+                continue
+            if _shortcut_flag(arg):
+                return True
+            if arg in _MODEL_FLAGS:
+                if i + 1 < len(args) and _model_value(args[i + 1]):
+                    return True
+            else:
+                flag, eq, value = arg.partition("=")
+                if eq and flag and flag in _MODEL_FLAGS and _model_value(value):
+                    return True
+        i += 1
+    return False
 
 
 def local_server_model_loadable(row) -> bool:
-    """Whether one row of a model server's /v1/models list is a model it can load. llama-server's
-    router lists every [section] of its models.ini even when no GGUF file is there (source
-    "preset", no model in status.args): such a row is no model. A row without a status (a
-    single-model llama-server, LM Studio, Ollama) is one; so is one whose status.args name a model
-    (-m/--model, -hf/--hf-repo, -mu/--model-url) or whose source is not "preset" ("models_dir")."""
+    """Whether one row of a model server's /v1/models (or llama.cpp /models) list can be loaded.
+    llama-server's router lists every [section] of its models.ini even when no GGUF file is there
+    (source "preset", no model in status.args): such a row is no model. True without a status dict
+    (single-model llama-server, LM Studio, Ollama); by status.value: loaded/loading/sleeping yes,
+    incomplete/downloading/download_failed/failed no; otherwise when status.args names a model
+    (-m/--model, -hf/-hfr/--hf-repo, -mu/--model-url, -dr/--docker-repo with a value, also as
+    --flag=value, or a built-in --…-default shortcut) or source is a string other than "preset"."""
     if not isinstance(row, dict):
         return False
     status = row.get("status")
     if not isinstance(status, dict):
         return True
+    value = status.get("value")
+    if value in _LIVE_STATES:
+        return True
+    if value in _MISSING_STATES:
+        return False
     args = status.get("args")
-    if isinstance(args, str):
-        args = args.split()
-    for arg in args if isinstance(args, list) else ():
-        if isinstance(arg, str) and (arg in _LOAD_ARGS or arg.partition("=")[0] in _LOAD_ARGS and "=" in arg):
-            return True       # "-m x", "--model x" or "--model=x"
-    return any(isinstance(src, str) and src.strip() and src.strip() != "preset"
-               for src in (row.get("source"), status.get("source")))
+    if isinstance(args, list) and _names_model(args):
+        return True
+    source = row.get("source")
+    return isinstance(source, str) and source != "" and source != "preset"
 
 
 def llama_models_folder(home=None, env=None) -> str:

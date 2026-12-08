@@ -173,10 +173,6 @@ class WhoseProcessTest(unittest.TestCase):
             groups = gpu_usage.runtime_pids(procs)
         self.assertEqual(groups, {"ollama": {10, 11, 12}, "llamacpp": {20}})
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LlamaWithoutModelFilesTest(unittest.TestCase):
     """llama-server's router lists models.ini sections without a model file (source "preset")."""
 
@@ -190,7 +186,8 @@ class LlamaWithoutModelFilesTest(unittest.TestCase):
                           "status": {"value": "loaded", "args": ["--model", "/m/g.gguf"]}}]}
         rt = self.runtime()
         with mock.patch.object(gpu_usage, "http_json", return_value=rows):
-            self.assertEqual(llm_engine.of(rt).loaded_models(rt), {"gemma": "loaded"})
+            # the router says it is loading it: in memory soon, whatever its args (the kit rule)
+            self.assertEqual(llm_engine.of(rt).loaded_models(rt), {"stale": "loading", "gemma": "loaded"})
         self.assertEqual(llm_engine.of(rt).running_without_models(rt),
                          "llama.cpp is running — no models in /data/models yet.")
         self.assertEqual(llm_engine.DEFAULT.running_without_models(rt), "")
@@ -203,3 +200,15 @@ class LlamaWithoutModelFilesTest(unittest.TestCase):
                 mock.patch.object(llm_engine, "_run", lambda argv: (order.append(argv[-1]), (True, ""))[1]):
             runtime_ctl.start(rt)
         self.assertEqual(order, ["migrate", "llama-server.service"])
+        order.clear()
+
+        def broken():
+            raise RuntimeError("x")
+        with mock.patch.object(install_ctl, "migrate_llama_unit", broken), \
+                mock.patch.object(llm_engine, "_run", lambda argv: (order.append(argv[-1]), (True, ""))[1]):
+            self.assertEqual(runtime_ctl.start(rt), (True, ""))            # a failed patch never blocks it
+        self.assertEqual(order, ["llama-server.service"])
+
+
+if __name__ == "__main__":
+    unittest.main()

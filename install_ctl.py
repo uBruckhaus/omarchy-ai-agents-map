@@ -1124,42 +1124,92 @@ WantedBy=default.target
 
 # llama-server's router stops at once when its model folder is missing; with Restart=on-failure it
 # would be started again every 3 s forever. The folder is made (one level only: a missing disk or
-# parent stays an error) before each start, and a failing start stops after 5 tries in 120 s.
-# Maprisma writes exactly the same three lines (its own code), so neither ever changes the other's.
-LLAMA_START_PRE = """ExecStartPre=/bin/sh -c 'test -d "$LLAMA_ARG_MODELS_DIR" || mkdir -- "$LLAMA_ARG_MODELS_DIR"'"""
+# parent stays an error; no folder set: nothing to make) before each start, and a failing start
+# stops after 5 tries in 120 s. Maprisma writes exactly the same three lines (its own code), and
+# both count any ExecStartPre= naming LLAMA_ARG_MODELS_DIR as there, so neither changes the other's.
+# "$$" is systemd's literal "$": the shell reads the variable from the EnvironmentFile.
+LLAMA_START_PRE = ("ExecStartPre=/bin/sh -c 'test -z \"$$LLAMA_ARG_MODELS_DIR\" || test -d \"$$LLAMA_ARG_MODELS_DIR\" "
+                   "|| mkdir -- \"$$LLAMA_ARG_MODELS_DIR\"'")
 LLAMA_START_LIMITS = ("StartLimitIntervalSec=120", "StartLimitBurst=5")
-_UNIT_OWNERS = re.compile(r"^Description=.*(AI Agents Map|Asterism|Maprisma)", re.MULTILINE)
+# Units of ours (the same rule as Maprisma): "(installed by …)" in the Description, or the old
+# connected unit (EnvironmentFile=%h/…) that AI Agents Map wrote for an existing llama.cpp.
+_UNIT_OWNERS = re.compile(r"^Description=(?:.*\(installed by (?:Maprisma|Asterism|AI Agents Map)\)"
+                          r"|AI Agents Map connected local AI: llama\.cpp\r?$)", re.MULTILINE)
+_LIMIT_KEYS = {"StartLimitIntervalSec": ("StartLimitIntervalSec", "StartLimitInterval"),
+               "StartLimitBurst": ("StartLimitBurst",)}      # any of them anywhere: that limit is set
+_HAS_START_PRE = re.compile(r"^\s*ExecStartPre\s*=.*LLAMA_ARG_MODELS_DIR", re.MULTILINE)
 
 
 def guard_llama_unit_text(text: str) -> str:
     """The unit with LLAMA_START_PRE in [Service] (before its first ExecStart=) and the start limits
-    in [Unit], each only when missing (a StartLimit key the unit already sets keeps its value);
-    every other line stays as it is."""
+    in [Unit], each only when missing: any ExecStartPre= that names LLAMA_ARG_MODELS_DIR counts as
+    there, and a StartLimit key the unit already sets keeps its value. Without a [Unit] section one
+    is added after the leading comment and blank lines (the owner line stays the first line). Every
+    other line stays as it is; the file's line endings (LF or CRLF) are kept."""
+    crlf = "\r\n" in text
+    end_of = "\r" if crlf else ""
     lines = text.split("\n")
 
+    def bare(line: str) -> str:
+        return line.rstrip("\r").strip()
+
     def section(name: str) -> tuple[int, int] | None:
-        start = next((i for i, line in enumerate(lines) if line.strip() == f"[{name}]"), None)
+        start = next((i for i, line in enumerate(lines) if bare(line) == f"[{name}]"), None)
         if start is None:
             return None
-        end = next((i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
-        while end > start + 1 and not lines[end - 1].strip():
+        end = next((i for i in range(start + 1, len(lines)) if bare(lines[i]).startswith("[")), len(lines))
+        while end > start + 1 and not bare(lines[end - 1]):
             end -= 1                         # after its last line, before the blank line(s)
         return start, end
 
     found = section("Service")
-    if found is not None and LLAMA_START_PRE not in (line.strip() for line in lines[found[0]:found[1]]):
+    if found is not None and not _HAS_START_PRE.search(text):
         start, end = found
-        first = next((i for i in range(start + 1, end) if lines[i].lstrip().startswith("ExecStart=")), end)
-        lines.insert(first, LLAMA_START_PRE)
-    missing = [line for line in LLAMA_START_LIMITS
-               if not re.search(rf"^\s*{line.split('=')[0]}\s*=", "\n".join(lines), re.MULTILINE)]
+        first = next((i for i in range(start + 1, end) if re.match(r"\s*ExecStart\s*=", lines[i])), end)
+        lines.insert(first, LLAMA_START_PRE + end_of)
+    joined = "\n".join(lines)
+    missing = [line + end_of for line in LLAMA_START_LIMITS
+               if not any(re.search(rf"^\s*{key}\s*=", joined, re.MULTILINE)
+                          for key in _LIMIT_KEYS[line.split("=")[0]])]
     if missing:
         found = section("Unit")
         if found is None:
-            lines[:0] = ["[Unit]", *missing, ""]
+            at = 0
+            while at < len(lines) - 1 and (not bare(lines[at]) or bare(lines[at])[0] in "#;"):
+                at += 1
+            lines[at:at] = ["[Unit]" + end_of, *missing, end_of]
         else:
             lines[found[1]:found[1]] = missing
     return "\n".join(lines)
+
+
+def _only_added(old: str, new: str) -> bool:
+    """Whether `new` is `old` with only guard lines (and a new [Unit] header, a blank line) added."""
+    allowed = {LLAMA_START_PRE, *LLAMA_START_LIMITS, "[Unit]", ""}
+    old_lines, rest = old.split("\n"), []
+    i = 0
+    for line in new.split("\n"):
+        if i < len(old_lines) and line == old_lines[i]:
+            i += 1
+        else:
+            rest.append(line)
+    return i == len(old_lines) and all(line.rstrip("\r") in allowed for line in rest)
+
+
+def _replace_unit(path: Path, text: str, mode: int):
+    """Write the patched unit atomically, as it is (systemd specifiers such as %h, tabs and CRLF
+    stay: the strict check of _write is for the units this app writes from scratch)."""
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            os.fchmod(handle.fileno(), mode)
+            handle.write(text.encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def migrate_llama_unit(path: Path | None = None) -> bool:
@@ -1178,11 +1228,11 @@ def migrate_llama_unit(path: Path | None = None) -> bool:
     if not _UNIT_OWNERS.search(text):
         return False
     new = guard_llama_unit_text(text)
-    if new == text:
+    if new == text or not _only_added(text, new):
         return False
     try:
-        _write(path, new, stat.S_IMODE(info.st_mode) or 0o644)
-    except (OSError, ValueError):
+        _replace_unit(path, new, stat.S_IMODE(info.st_mode) or 0o644)
+    except OSError:
         return False
     if path.parent == UNIT_DIR:
         _systemctl("daemon-reload")

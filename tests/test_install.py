@@ -382,8 +382,8 @@ class LlamaInstallTest(InstallTest):
                 "Restart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n")
 
     def test_migrate_adds_only_missing_lines(self):
-        self.assertEqual(ic.LLAMA_START_PRE, "ExecStartPre=/bin/sh -c 'test -d \"$LLAMA_ARG_MODELS_DIR\" || "
-                                             "mkdir -- \"$LLAMA_ARG_MODELS_DIR\"'")
+        self.assertEqual(ic.LLAMA_START_PRE, "ExecStartPre=/bin/sh -c 'test -z \"$$LLAMA_ARG_MODELS_DIR\" || "
+                                             "test -d \"$$LLAMA_ARG_MODELS_DIR\" || mkdir -- \"$$LLAMA_ARG_MODELS_DIR\"'")
         self.assertEqual(ic.LLAMA_START_LIMITS, ("StartLimitIntervalSec=120", "StartLimitBurst=5"))
         unit = self.home / ".config/systemd/user/llama-server.service"
         unit.parent.mkdir(parents=True)
@@ -405,6 +405,41 @@ class LlamaInstallTest(InstallTest):
             self.assertFalse(ic.migrate_llama_unit())                       # idempotent
             self.assertEqual(unit.read_text(), new)
 
+    def test_migrate_specifiers_tabs_and_crlf(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = ("[Unit]\r\nDescription=AI Agents Map connected local AI: llama.cpp\r\n\r\n[Service]\r\n"
+               "EnvironmentFile=%h/.config/llama.cpp/server.env\r\n# 100% local\r\n"
+               "ExecStart=\"%h/.local/bin/llama-server\"\t--models-dir %h/m\r\nRestart=on-failure\r\n\r\n"
+               "[Install]\r\nWantedBy=default.target\r\n")
+        unit.write_bytes(old.encode())
+        unit.chmod(0o640)
+        self.assertTrue(ic.migrate_llama_unit())
+        new = unit.read_bytes().decode()
+        self.assertEqual(new.count("\n"), new.count("\r\n"))              # CRLF kept, no mixed endings
+        self.assertIn(ic.LLAMA_START_PRE + "\r\nExecStart=\"%h/.local/bin/llama-server\"\t--models-dir", new)
+        self.assertIn("Description=AI Agents Map connected local AI: llama.cpp\r\nStartLimitIntervalSec=120\r\n"
+                      "StartLimitBurst=5\r\n\r\n[Service]", new)
+        self.assertEqual([l for l in new.split("\r\n") if l not in (ic.LLAMA_START_PRE, *ic.LLAMA_START_LIMITS)],
+                         old.split("\r\n"))
+        self.assertEqual(unit.stat().st_mode & 0o777, 0o640)
+        self.assertFalse(ic.migrate_llama_unit())
+
+    def test_migrate_without_a_unit_section_keeps_the_owner_line(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        llama = ic.LlamaCpp()
+        old = (llama.owner_line() + "\n# note\n\n[Service]\nDescription=llama.cpp (installed by AI Agents Map)\n"
+               "ExecStart=/x/llama-server\n")
+        unit.write_text(old)
+        self.assertTrue(ic.migrate_llama_unit())
+        new = unit.read_text()
+        self.assertEqual(new.split("\n")[0], llama.owner_line())
+        self.assertTrue(llama.owns(unit))
+        self.assertIn("# note\n\n[Unit]\nStartLimitIntervalSec=120\nStartLimitBurst=5\n\n[Service]", new)
+        self.assertTrue(ic._only_added(old, new))
+        self.assertFalse(ic._only_added(old, new.replace("ExecStart=/x", "ExecStart=/y")))
+
     def test_migrate_keeps_own_limits_and_foreign_units(self):
         unit = self.home / ".config/systemd/user/llama-server.service"
         unit.parent.mkdir(parents=True)
@@ -417,12 +452,27 @@ class LlamaInstallTest(InstallTest):
         self.assertNotIn("StartLimitBurst=5", text)
         self.assertIn("StartLimitIntervalSec=120", text)
         self.assertEqual(text.count(ic.LLAMA_START_PRE), 1)
+        for desc in ("my own llama", "llama.cpp for Maprisma", "Asterism-like llama", "AI Agents Map connected local AI: x"):
+            unit.write_text(self.OLD_UNIT.format(desc=desc))
+            self.assertFalse(ic.migrate_llama_unit(), desc)                 # only the shared owner rule
+        unit.write_text(self.OLD_UNIT.format(desc="llama.cpp (installed by Asterism)").replace(
+            "After=network.target\n", "After=network.target\nStartLimitInterval=60\n").replace(
+            "RestartSec=3\n", "RestartSec=3\nStartLimitBurst = 9\n"))
+        self.assertTrue(ic.migrate_llama_unit())                            # the old interval key counts
+        text = unit.read_text()
+        self.assertNotIn("StartLimitIntervalSec", text)
+        self.assertNotIn("StartLimitBurst=5", text)
+        self.assertIn(ic.LLAMA_START_PRE, text)
         foreign = self.OLD_UNIT.format(desc="my own llama")
         unit.write_text(foreign)
         self.assertFalse(ic.migrate_llama_unit())
         self.assertEqual(unit.read_text(), foreign)
         unit.unlink()
         self.assertFalse(ic.migrate_llama_unit())                           # none there
+        unit.write_text(mine.replace("[Service]\n", "[Service]\nExecStartPre = /bin/sh -c 'mkdir -p \"${LLAMA_ARG_MODELS_DIR}\"'\n"))
+        self.assertTrue(ic.migrate_llama_unit())            # the limits only: its own models-dir step counts
+        self.assertNotIn(ic.LLAMA_START_PRE, unit.read_text())
+        unit.unlink()
         target = self.home / "elsewhere.service"
         target.write_text(self.OLD_UNIT.format(desc="x (installed by Maprisma)"))
         unit.symlink_to(target)
