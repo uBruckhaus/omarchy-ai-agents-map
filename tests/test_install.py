@@ -425,6 +425,27 @@ class LlamaInstallTest(InstallTest):
         self.assertEqual(unit.stat().st_mode & 0o777, 0o640)
         self.assertFalse(ic.migrate_llama_unit())
 
+    def test_migrate_crlf_without_a_last_line_break(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        cases = {
+            "[Service]\r\nExecStart=/x/llama-server\r\n[Unit]\r\nDescription=llama (installed by Maprisma)":
+                "[Service]\r\n" + ic.LLAMA_START_PRE + "\r\nExecStart=/x/llama-server\r\n[Unit]\r\n"
+                "Description=llama (installed by Maprisma)\r\nStartLimitIntervalSec=120\r\nStartLimitBurst=5",
+            "[Unit]\r\nDescription=llama (installed by Maprisma)\r\n[Service]\r\nType=exec":
+                "[Unit]\r\nDescription=llama (installed by Maprisma)\r\nStartLimitIntervalSec=120\r\n"
+                "StartLimitBurst=5\r\n[Service]\r\nType=exec\r\n" + ic.LLAMA_START_PRE,
+            "[Unit]\nDescription=llama (installed by Maprisma)\n[Service]\nType=exec":
+                "[Unit]\nDescription=llama (installed by Maprisma)\nStartLimitIntervalSec=120\n"
+                "StartLimitBurst=5\n[Service]\nType=exec\n" + ic.LLAMA_START_PRE,
+        }
+        for old, want in cases.items():
+            self.assertEqual(ic.guard_llama_unit_text(old), want)
+            unit.write_bytes(old.encode())
+            self.assertTrue(ic.migrate_llama_unit(), old)
+            self.assertEqual(unit.read_bytes().decode(), want)
+            self.assertFalse(ic.migrate_llama_unit())
+
     def test_migrate_without_a_unit_section_keeps_the_owner_line(self):
         unit = self.home / ".config/systemd/user/llama-server.service"
         unit.parent.mkdir(parents=True)

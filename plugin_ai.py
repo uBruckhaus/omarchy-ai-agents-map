@@ -1337,9 +1337,9 @@ def local_server_model_loadable(row) -> bool:
     if not isinstance(status, dict):
         return True
     value = status.get("value")
-    if value in _LIVE_STATES:
+    if isinstance(value, str) and value in _LIVE_STATES:       # a list or dict value is no state
         return True
-    if value in _MISSING_STATES:
+    if isinstance(value, str) and value in _MISSING_STATES:
         return False
     args = status.get("args")
     if isinstance(args, list) and _names_model(args):

@@ -1153,6 +1153,14 @@ def guard_llama_unit_text(text: str) -> str:
     def bare(line: str) -> str:
         return line.rstrip("\r").strip()
 
+    def insert(at: int, new: list):
+        """Lines in at `at`; at the end of a file without a last line break the last line gets
+        the break and the inserted lines end without one (no mixed endings, no stray CR)."""
+        if at >= len(lines) and lines and lines[-1]:
+            lines[-1] += end_of
+            new = [*new[:-1], new[-1][:-1] if end_of else new[-1]]
+        lines[at:at] = new
+
     def section(name: str) -> tuple[int, int] | None:
         start = next((i for i, line in enumerate(lines) if bare(line) == f"[{name}]"), None)
         if start is None:
@@ -1166,7 +1174,7 @@ def guard_llama_unit_text(text: str) -> str:
     if found is not None and not _HAS_START_PRE.search(text):
         start, end = found
         first = next((i for i in range(start + 1, end) if re.match(r"\s*ExecStart\s*=", lines[i])), end)
-        lines.insert(first, LLAMA_START_PRE + end_of)
+        insert(first, [LLAMA_START_PRE + end_of])
     joined = "\n".join(lines)
     missing = [line + end_of for line in LLAMA_START_LIMITS
                if not any(re.search(rf"^\s*{key}\s*=", joined, re.MULTILINE)
@@ -1179,7 +1187,7 @@ def guard_llama_unit_text(text: str) -> str:
                 at += 1
             lines[at:at] = ["[Unit]" + end_of, *missing, end_of]
         else:
-            lines[found[1]:found[1]] = missing
+            insert(found[1], missing)
     return "\n".join(lines)
 
 
@@ -1189,7 +1197,9 @@ def _only_added(old: str, new: str) -> bool:
     old_lines, rest = old.split("\n"), []
     i = 0
     for line in new.split("\n"):
-        if i < len(old_lines) and line == old_lines[i]:
+        # the old last line without a line break may have got its CR (guard_llama_unit_text)
+        if i < len(old_lines) and (line == old_lines[i] or i == len(old_lines) - 1 and old_lines[i]
+                                   and line == old_lines[i] + "\r" and "\r\n" in old):
             i += 1
         else:
             rest.append(line)
