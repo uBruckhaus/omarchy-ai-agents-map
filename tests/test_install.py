@@ -428,7 +428,7 @@ class IntegrityTest(unittest.TestCase):
         downloads.mkdir()
         victim = self.home / "victim.txt"
         victim.write_bytes(b"keep")
-        (downloads / "app.AppImage.part").symlink_to(victim)
+        ic.staging_path(downloads / "app.AppImage", self.digest).symlink_to(victim)
         with self.assertRaises(RuntimeError):
             self.fetch(self.GOOD)
         self.assertEqual(victim.read_bytes(), b"keep")
@@ -439,7 +439,7 @@ class IntegrityTest(unittest.TestCase):
         downloads.mkdir()
         other = self.home / "elsewhere"
         other.write_bytes(b"gen")
-        os.link(other, downloads / "app.AppImage.part")
+        os.link(other, ic.staging_path(downloads / "app.AppImage", self.digest))
         with self.assertRaises(RuntimeError):
             self.fetch(self.GOOD)
         self.assertEqual(other.read_bytes(), b"gen")
@@ -447,7 +447,7 @@ class IntegrityTest(unittest.TestCase):
     def test_own_part_file_resumes_at_its_size(self):
         downloads = self.home / "downloads"
         downloads.mkdir()
-        (downloads / "app.AppImage.part").write_bytes(self.GOOD[:7])
+        ic.staging_path(downloads / "app.AppImage", self.digest).write_bytes(self.GOOD[:7])
         curl = FakeCurl(self.GOOD)
         target = downloads / "app.AppImage"
         with mock.patch.object(ic.subprocess, "Popen", curl):

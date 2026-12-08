@@ -617,7 +617,11 @@ three tabs.
   (works, slower) or likely too large; the one that fits best is chosen, and **Download** gets it
   into the model folder, with progress (Stop download stops it). LM Studio gets the folder layout
   it expects; a llama.cpp model folder that only holds links (a router folder) gets the file next
-  to the originals and a link.
+  to the originals and a link. A download is pinned to the repo's current commit and every file is
+  checked against Hugging Face's SHA-256 for it (no checksum: nothing is downloaded); an
+  unfinished download is resumed only by the same file (its `.part` name carries the checksum). A
+  file of the same name already in the folder is kept only when it is exactly that file; any other
+  file stops the download before it starts, and an existing file is never replaced.
 - **Installed**: each model with its size, file, context (now, best for your card, trained for;
   **Set context**) and what its name means. **Remove** asks first and moves the model's files to
   the desktop's trash (restorable); a model that is only a link loses only the link, and it says
@@ -863,8 +867,9 @@ the backup and Undo), and the agent is told the same context. A context you set 
   llama.cpp, Jan, KoboldCpp and mise from `github.com/<owner>/<repo>/releases/download/…` (each
   checked against its pinned SHA-256; no release API is asked;
   every download, models included, goes into a `.part` file that is created new without following
-  links, or resumed only when it is your own regular file, and curl writes into that open file),
-  `huggingface.co` for model search, a model's page (its numbers and GGUF facts) and its model card (`/raw/main/README.md`, at most 200 kB, shown as plain text), and downloads; for Antigravity CLI its pinned tarball on `storage.googleapis.com` (checked against the pinned SHA-512); the local Ollama on
+  links, or resumed only when it is your own regular file, and curl writes into that open file;
+  a checked download's `.part` name carries its checksum, so only the same bytes resume it),
+  `huggingface.co` for model search, a model's page (its numbers and GGUF facts) and its model card (`/raw/main/README.md`, at most 200 kB, shown as plain text), and downloads (`/api/models/<repo>` for the current commit, `/api/models/<repo>/tree/<commit>` for each file's SHA-256 and size, then `/<repo>/resolve/<commit>/<file>`); for Antigravity CLI its pinned tarball on `storage.googleapis.com` (checked against the pinned SHA-512); the local Ollama on
   127.0.0.1 only after checking that the listening socket belongs to you (before a Hugging Face
   model's download options are shown for Ollama, `huggingface.co/v2/<repo>/manifests/<quant>` is
   asked for each of its files, the same request Ollama sends first, at most 256 KiB, 15 s, 30 files

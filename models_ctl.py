@@ -370,16 +370,6 @@ def _private_folder(path: Path) -> bool:
     return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022
 
 
-def _own_regular_of_size(path: Path, size: int) -> bool:
-    """Single lstat check: own regular file with one hard link and the expected byte size."""
-    import stat
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return False
-    return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1 and st.st_size == size
-
-
 def _ensure_trusted_dir(path: Path) -> None:
     """Create `path` only inside trusted folders and verify again afterwards (no symlink leaf,
     no `..`, owned by this user and not group/world-writable)."""
@@ -426,31 +416,88 @@ def download_gguf(runtime_key: str, models_dir: Path | None, repo: str, entry: G
     _ensure_trusted_dir(folder)
     if link_dir is not None:
         _ensure_trusted_dir(link_dir)
+    # The exact revision of the repo and each part's SHA-256 (Hugging Face's LFS checksum): what is
+    # kept, resumed or downloaded is bound to those bytes, never to a file name alone.
+    revision, parts = pinned_parts(repo, entry, base)
+    total = sum(size for _path, size, _digest in parts)
+    targets = [(folder / Path(path).name, path, size, digest) for path, size, digest in parts]
+    # Before anything is downloaded: a file of that name in the folder must be this very file
+    # (kept, not downloaded again); any other file stops it, and nothing is replaced.
+    have = set()
+    for target, _path, size, digest in targets:
+        if not os.path.lexists(target):
+            continue
+        if cancelled():
+            raise install_ctl.Cancelled()
+        if not _same_bytes(target, size, digest):
+            raise install_ctl.TargetExists(
+                f"{folder} already has another file named {target.name}; it was left as it is. "
+                "Move or rename it, or choose another folder")
+        have.add(target)
     done = 0
-    first = None
-    sizes = _part_sizes(repo, entry, base)
-    for path, size in zip(entry.paths, sizes):
-        target = folder / Path(path).name
-        first = first or target
-        # Downloaded before: only an own regular file of that size counts (not a link someone put there).
-        if not _own_regular_of_size(target, size):
-            install_ctl.download(f"{base}/{repo}/resolve/main/{urllib.parse.quote(path)}", target, size,
-                                 progress, cancelled, done, entry.size)
+    for target, path, size, digest in targets:
+        if target not in have:
+            install_ctl.download(f"{base}/{repo}/resolve/{revision}/{urllib.parse.quote(path)}", target, size,
+                                 progress, cancelled, done, total, sha256=digest, replace=False)
         done += size
+    first = targets[0][0]
     if link_dir is not None:
         for path in entry.paths:
             _link_into(link_dir, Path(path).name, folder / Path(path).name)
     return first
 
 
-def _part_sizes(repo: str, entry: GgufFile, base: str = HF) -> list[int]:
-    """Sizes of the parts of a split file (one total size is known; ask again for the parts)."""
-    if len(entry.paths) == 1:
-        return [entry.size]
-    data = _json_list(f"{base}/api/models/{repo}/tree/main?recursive=1")
-    sizes = {i.get("path"): int((i.get("lfs") or {}).get("size") or i.get("size") or 0)
-             for i in data if isinstance(i, dict)}
-    return [sizes.get(p, 0) for p in entry.paths]
+REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def pinned_parts(repo: str, entry: GgufFile, base: str = HF) -> tuple[str, list]:
+    """(the repo's current commit, [(path, size, sha256) for each part of entry]) at that commit.
+    Every part must have Hugging Face's LFS checksum and size, else nothing is downloaded."""
+    import netfetch
+    if not REPO_RE.fullmatch(repo):
+        raise ValueError("not a Hugging Face model name")
+    host = urllib.parse.urlsplit(base).hostname
+    try:
+        info = netfetch.fetch_json(f"{base}/api/models/{repo}", max_bytes=5_000_000, timeout=20)
+    except netfetch.FetchError as error:
+        raise RuntimeError(f"{host} did not answer") from error
+    revision = info.get("sha") if isinstance(info, dict) else None
+    if not isinstance(revision, str) or not REVISION_RE.fullmatch(revision):
+        raise RuntimeError(f"{host} did not say which revision of {repo} to download; nothing was downloaded")
+    found = {}
+    for item in _json_list(f"{base}/api/models/{repo}/tree/{revision}?recursive=1"):
+        if isinstance(item, dict) and isinstance(item.get("path"), str) and item.get("type") == "file":
+            found[item["path"]] = item.get("lfs") if isinstance(item.get("lfs"), dict) else {}
+    parts = []
+    for path in entry.paths:
+        lfs = found.get(path)
+        name = Path(path).name
+        if lfs is None:
+            raise RuntimeError(f"{name} is no longer in {repo}; nothing was downloaded")
+        digest, size = lfs.get("oid"), lfs.get("size")
+        if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest) \
+                or not isinstance(size, int) or isinstance(size, bool) or not 0 < size < 2 ** 50:
+            raise RuntimeError(f"{name}: no SHA-256 checksum to check it against; nothing was downloaded")
+        parts.append((path, size, digest))
+    return revision, parts
+
+
+def _same_bytes(path: Path, size: int, digest: str) -> bool:
+    """path is this account's own regular file with one name, `size` bytes and this SHA-256 (read
+    through one descriptor opened without following a link)."""
+    import stat
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or st.st_size != size:
+            return False
+        return install_ctl._sha256_of_fd(fd, digest) == digest
+    finally:
+        os.close(fd)
 
 
 # --- On this PC: GGUF files a local LLM does not have yet ----------------------------------

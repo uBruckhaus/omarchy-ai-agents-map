@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -221,10 +222,12 @@ class DownloadFolderTest(unittest.TestCase):
             router = root / "llama.cpp-router"          # does not exist yet
             entry = models_ctl.GgufFile("demo.gguf", ["demo.gguf"], 4)
             old_dl = install_ctl.download
+            old_pin = models_ctl.pinned_parts
 
-            def fake_download(_url, target, _size, *_rest):
+            def fake_download(_url, target, _size, *_rest, **_kw):
                 target.write_bytes(b"GGUF")
             install_ctl.download = fake_download
+            models_ctl.pinned_parts = lambda repo, e, base: ("a" * 40, [("demo.gguf", 4, DEMO_SHA)])
             try:
                 out = models_ctl.download_gguf("llamacpp", router, "owner/repo", entry, lambda *_: None,
                                                lambda: False, into=chosen)
@@ -268,4 +271,123 @@ class DownloadFolderTest(unittest.TestCase):
                                              lambda: False, into=shared)
             finally:
                 install_ctl.download = old_dl
+                models_ctl.pinned_parts = old_pin
+
+
+DEMO_SHA = __import__("hashlib").sha256(b"GGUF").hexdigest()
+REV = "0123456789abcdef0123456789abcdef01234567"
+
+
+class PinnedDownloadTest(unittest.TestCase):
+    """HANCORE 2.4.5: downloads bound to the exact repo revision and SHA-256; never a same-named
+    file of another model kept, resumed or replaced."""
+
+    def setUp(self):
+        import hashlib
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.folder = self.root / "models"
+        self.folder.mkdir()
+        self.good = b"GGUF-the-right-model"
+        self.sha = hashlib.sha256(self.good).hexdigest()
+        self.entry = mc.GgufFile("m", ["sub/m.gguf"], len(self.good))
+        self.urls = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fetch_json(self, url, **_kw):
+        self.assertEqual(url, "https://hf.example/api/models/owner/repo")
+        return {"sha": REV}
+
+    def tree(self, url):
+        self.assertEqual(url, f"https://hf.example/api/models/owner/repo/tree/{REV}?recursive=1")
+        return [{"type": "file", "path": "sub/m.gguf", "lfs": {"oid": self.sha, "size": len(self.good)}}]
+
+    def run_download(self, body=None):
+        import install_ctl
+        import netfetch
+        body = self.good if body is None else body
+
+        def fake_curl(argv, stdout, **_kw):
+            self.urls.append(argv[-1])
+            os.write(stdout, body)
+            return mock.Mock(poll=lambda: 0, returncode=0, wait=lambda: 0,
+                             stderr=mock.Mock(read=lambda n: b"", close=lambda: None))
+        with mock.patch.object(netfetch, "fetch_json", self.fetch_json), \
+                mock.patch.object(mc, "_json_list", self.tree), \
+                mock.patch.object(install_ctl.subprocess, "Popen", fake_curl):
+            return mc.download_gguf("lmstudio", None, "owner/repo", self.entry, lambda *a: None, lambda: False,
+                                    base="https://hf.example", into=self.folder)
+
+    def test_downloads_the_pinned_revision_and_checks_the_digest(self):
+        out = self.run_download()
+        self.assertEqual(out.read_bytes(), self.good)
+        self.assertEqual(self.urls, [f"https://hf.example/owner/repo/resolve/{REV}/sub/m.gguf"])
+        self.assertEqual([p.name for p in self.folder.iterdir()], ["m.gguf"])
+
+    def test_wrong_bytes_are_not_kept(self):
+        with self.assertRaises(RuntimeError):
+            self.run_download(body=b"GGUF-another-model!!")
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_same_named_file_of_same_size_from_another_model_is_refused_and_left(self):
+        other = self.folder / "m.gguf"
+        other.write_bytes(b"GGUF-another-model!!")              # same size, other bytes
+        self.assertEqual(len(other.read_bytes()), len(self.good))
+        import install_ctl
+        with self.assertRaises(install_ctl.TargetExists):
+            self.run_download()
+        self.assertEqual(other.read_bytes(), b"GGUF-another-model!!")
+        self.assertEqual(self.urls, [])                       # nothing downloaded
+
+    def test_same_named_file_of_other_size_is_never_replaced(self):
+        other = self.folder / "m.gguf"
+        other.write_bytes(b"a much larger different model file")
+        import install_ctl
+        with self.assertRaises(install_ctl.TargetExists):
+            self.run_download()
+        self.assertEqual(other.read_bytes(), b"a much larger different model file")
+
+    def test_the_same_file_is_kept_without_downloading(self):
+        (self.folder / "m.gguf").write_bytes(self.good)
+        out = self.run_download()
+        self.assertEqual(out.read_bytes(), self.good)
+        self.assertEqual(self.urls, [])
+
+    def test_a_partial_of_another_model_is_not_resumed(self):
+        import install_ctl
+        stale = self.folder / "m.gguf.part"                   # the old, name-only staging file
+        stale.write_bytes(b"GGUF-ano")
+        out = self.run_download()
+        self.assertEqual(out.read_bytes(), self.good)
+        self.assertEqual(stale.read_bytes(), b"GGUF-ano")     # not used
+        staging = install_ctl.staging_path(out, self.sha)
+        self.assertEqual(staging.name, f"m.gguf.{self.sha[:16]}.part")
+        self.assertFalse(staging.exists())
+
+    def test_no_checksum_or_revision_stops_before_downloading(self):
+        self.tree = lambda url: [{"type": "file", "path": "sub/m.gguf", "size": len(self.good)}]
+        with self.assertRaises(RuntimeError):
+            self.run_download()
+        self.fetch_json = lambda url, **kw: {"sha": "main"}
+        with self.assertRaises(RuntimeError):
+            self.run_download()
+        self.assertEqual(self.urls, [])
+
+    def test_place_new_never_replaces_a_file_that_appeared(self):
+        import install_ctl
+        target = self.folder / "x.gguf"
+        partial = self.folder / "x.gguf.part"
+        partial.write_bytes(b"new")
+        target.write_bytes(b"old")
+        with self.assertRaises(install_ctl.TargetExists):
+            install_ctl._place_new(partial, target, os.lstat(partial))
+        self.assertEqual(target.read_bytes(), b"old")
+        self.assertFalse(partial.exists())
+        partial.write_bytes(b"new")
+        target.unlink()
+        install_ctl._place_new(partial, target, os.lstat(partial))
+        self.assertEqual(target.read_bytes(), b"new")
+        self.assertFalse(partial.exists())
 

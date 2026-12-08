@@ -333,17 +333,30 @@ def _sha256_of_fd(fd: int, expected: str = "") -> str:
     return digest.hexdigest()
 
 
+def staging_path(target: Path, sha256: str = "") -> Path:
+    """Where target's bytes are staged. With a checksum the staging name carries it
+    (`<target>.<first 16 hex digits>.part`), so an unfinished download is only ever resumed by a
+    download of the same bytes, never by another file (or another revision) of the same name."""
+    if not sha256:
+        return target.with_name(target.name + ".part")
+    name = f"{target.name}.{sha256[:16].lower()}.part"
+    if len(name.encode("utf-8", "surrogateescape")) > 255:     # a long file name: the checksum alone
+        name = f".download-{sha256[:40].lower()}.part"
+    return target.with_name(name)
+
+
 def download(url: str, target: Path, size: int, progress, cancelled, done_before: int = 0, total: int = 0,
-             sha256: str = ""):
+             sha256: str = "", replace: bool = True):
     """curl into target, reporting how far along (of total bytes) it is. With sha256
     the file only becomes target when its bytes match it (else it is deleted).
 
-    The bytes go into a staging file `<target>.part` that this function opens itself (open_staging:
+    The bytes go into a staging file (staging_path) that this function opens itself (open_staging:
     exclusive and no-follow, or an own regular file to resume); curl writes to that open file on its
     standard output and never opens a path. The file is checked through the same descriptor and only
-    renamed into place while the name still points at it."""
+    renamed into place while the name still points at it. replace=False never replaces a file that
+    is already at target (RuntimeError instead; the finished download is removed)."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_name(target.name + ".part")
+    partial = staging_path(target, sha256)
     limit_bytes = size or MAX_DOWNLOAD
     fd = open_staging(partial)
     try:
@@ -400,9 +413,35 @@ def download(url: str, target: Path, size: int, progress, cancelled, done_before
             now = None
         if now is None or (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
             raise RuntimeError(f"{partial.name} was replaced while downloading; nothing was kept")
-        os.replace(partial, target)
+        if replace:
+            os.replace(partial, target)
+        else:
+            _place_new(partial, target, st)
     finally:
         os.close(fd)
+
+
+class TargetExists(RuntimeError):
+    """A file of that name is already where a download was to go; it was left as it is."""
+
+
+def _place_new(partial: Path, target: Path, st) -> None:
+    """Give the finished staging file target's name only if no file has that name: a hard link
+    (fails when the name exists) and the staging name removed. A file system without hard links
+    gets a check and a rename instead."""
+    try:
+        os.link(partial, target, follow_symlinks=False)
+    except FileExistsError:
+        _remove_if_same(partial, st)
+        raise TargetExists(f"{target.parent} already has a file named {target.name}; it was left as it is") \
+            from None
+    except OSError:                              # no hard links here (e.g. exFAT)
+        if os.path.lexists(target):
+            _remove_if_same(partial, st)
+            raise TargetExists(f"{target.parent} already has a file named {target.name}; it was left as it is")
+        os.replace(partial, target)
+        return
+    os.unlink(partial)
 
 
 def _remove_if_same(path: Path, st):
