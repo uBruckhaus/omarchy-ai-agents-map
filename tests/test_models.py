@@ -239,6 +239,33 @@ class DownloadFolderTest(unittest.TestCase):
                                                 lambda: False, into=chosen2)
                 self.assertEqual(out2, chosen2 / "demo.gguf")
                 self.assertTrue(out2.is_file())
+
+                # Replaces an own dangling symlink in link_dir instead of raising FileExistsError.
+                dangling_router = root / "router-dangling"
+                dangling_router.mkdir()
+                (dangling_router / "demo.gguf").symlink_to(root / "deleted/demo.gguf")
+                chosen3 = root / "custom3"
+                out3 = models_ctl.download_gguf("llamacpp", dangling_router, "owner/repo", entry, lambda *_: None,
+                                                lambda: False, into=chosen3)
+                self.assertEqual((dangling_router / "demo.gguf").resolve(), out3.resolve())
+
+                # Rejects symlink leaf directory, '..' traversal, and group/world-writable target.
+                real_dir = root / "real"
+                real_dir.mkdir()
+                link_leaf = root / "link-leaf"
+                link_leaf.symlink_to(real_dir)
+                with self.assertRaises(RuntimeError):
+                    models_ctl.download_gguf("llamacpp", None, "owner/repo", entry, lambda *_: None,
+                                             lambda: False, into=link_leaf)
+                with self.assertRaises(RuntimeError):
+                    models_ctl.download_gguf("llamacpp", None, "owner/repo", entry, lambda *_: None,
+                                             lambda: False, into=root / "a/../b")
+                shared = root / "world-writable"
+                shared.mkdir()
+                shared.chmod(0o777)
+                with self.assertRaises(RuntimeError):
+                    models_ctl.download_gguf("llamacpp", None, "owner/repo", entry, lambda *_: None,
+                                             lambda: False, into=shared)
             finally:
                 install_ctl.download = old_dl
 

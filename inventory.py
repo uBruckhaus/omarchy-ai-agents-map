@@ -297,13 +297,14 @@ def preset_models(path: Path, base: Path | None = None) -> list[str]:
     Sections without `model =` are per-model tuning for files in `--models-dir`
     (listed by `gguf_names` when present), not standalone models."""
     text = ad._read(path) or ""
-    found, current = [], None
+    found, current, probes = [], None, 0
+    max_probes = MAX_ITEMS * 4
     for line in text.splitlines():
         header = re.match(r"^\s*\[([^\]\n]{1,120})\]\s*(?:[;#].*)?$", line)
         if header:
             current = header.group(1)
             continue
-        if not current or current == "*":
+        if not current or current == "*" or current in found:
             continue
         pair = re.match(r"^\s*model\s*=\s*(.*?)\s*$", line)
         if not pair:
@@ -311,16 +312,26 @@ def preset_models(path: Path, base: Path | None = None) -> list[str]:
         raw = _strip_ini_comment(pair.group(1).strip())
         if not raw:
             continue
-        target = Path(os.path.expanduser(raw))
+        if raw == "~":
+            target = HOME
+        elif raw.startswith("~/"):
+            target = HOME / raw[2:]
+        elif raw.startswith("~"):
+            continue
+        else:
+            target = Path(raw)
         if not target.is_absolute():
             if base is None:
                 continue
             target = base / target
+        if probes >= max_probes:
+            break
+        probes += 1
         try:
             exists = target.is_file()
         except OSError:
             exists = False
-        if exists and current not in found:
+        if exists:
             found.append(current)
             if len(found) >= MAX_ITEMS:
                 break

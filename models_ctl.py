@@ -370,6 +370,44 @@ def _private_folder(path: Path) -> bool:
     return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022
 
 
+def _own_regular_of_size(path: Path, size: int) -> bool:
+    """Single lstat check: own regular file with one hard link and the expected byte size."""
+    import stat
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1 and st.st_size == size
+
+
+def _ensure_trusted_dir(path: Path) -> None:
+    """Create `path` only inside trusted folders and verify again afterwards (no symlink leaf,
+    no `..`, owned by this user and not group/world-writable)."""
+    install_ctl.check_trusted(path)
+    path.mkdir(parents=True, exist_ok=True)
+    install_ctl.check_trusted(path)
+
+
+def _link_into(link_dir: Path, name: str, target: Path) -> None:
+    """Create link_dir/name -> target; replace an own dangling symlink atomically, leave anything else."""
+    import stat
+    link = link_dir / name
+    try:
+        st = os.lstat(link)
+    except FileNotFoundError:
+        link.symlink_to(target)
+        return
+    if stat.S_ISLNK(st.st_mode) and st.st_uid == os.getuid() and not link.exists():
+        tmp = link_dir / f".{name}.{os.getpid()}.tmp"
+        try:
+            tmp.unlink(missing_ok=True)
+            tmp.symlink_to(target)
+            os.replace(tmp, link)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+
+
 def download_gguf(runtime_key: str, models_dir: Path | None, repo: str, entry: GgufFile, progress, cancelled,
                   base: str = HF, into: Path | None = None) -> Path:
     """into: a folder chosen on Setup or in the Models dialog; llama.cpp and KoboldCpp, which read
@@ -385,7 +423,9 @@ def download_gguf(runtime_key: str, models_dir: Path | None, repo: str, entry: G
         if models_dir is None:
             raise ValueError("no model folder configured")
         folder, link_dir = gguf_target(runtime_key, models_dir, repo)
-    folder.mkdir(parents=True, exist_ok=True)
+    _ensure_trusted_dir(folder)
+    if link_dir is not None:
+        _ensure_trusted_dir(link_dir)
     done = 0
     first = None
     sizes = _part_sizes(repo, entry, base)
@@ -393,16 +433,13 @@ def download_gguf(runtime_key: str, models_dir: Path | None, repo: str, entry: G
         target = folder / Path(path).name
         first = first or target
         # Downloaded before: only an own regular file of that size counts (not a link someone put there).
-        if not (install_ctl.own_regular_file(target) and target.stat().st_size == size):
+        if not _own_regular_of_size(target, size):
             install_ctl.download(f"{base}/{repo}/resolve/main/{urllib.parse.quote(path)}", target, size,
                                  progress, cancelled, done, entry.size)
         done += size
     if link_dir is not None:
-        link_dir.mkdir(parents=True, exist_ok=True)
         for path in entry.paths:
-            link = link_dir / Path(path).name
-            if not link.exists():
-                link.symlink_to(folder / Path(path).name)
+            _link_into(link_dir, Path(path).name, folder / Path(path).name)
     return first
 
 

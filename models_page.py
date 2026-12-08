@@ -272,6 +272,9 @@ class ModelsPage:
         inst = install_ctl.installer(rt.key)
         can_repoint = engine.own_model_folder and inst is not None and inst.installed_folder() is not None
         self.models_folder_btn.set_visible(engine.download == "file" or (engine.download == "pull" and can_repoint))
+        self.models_folder_btn.set_tooltip_text(
+            _("Choose or create the model folder for {0} (updates its setting and restarts it if running)").format(rt.name)
+            if can_repoint else _("Choose or create the folder where downloaded models are stored"))
 
     def choose_models_folder(self):
         """Choose or create the folder where downloaded models for this local LLM are stored."""
@@ -283,10 +286,14 @@ class ModelsPage:
         start = state.get("into") or rt.models_dir or "~"
 
         def picked(path: Path):
+            if self.models_state is not state or state["busy"] or self.model_job(state) is not None:
+                return
             try:
                 path = install_ctl.check_folder(str(path))
+                install_ctl.check_trusted(path)
                 path.mkdir(parents=True, exist_ok=True)
-            except (OSError, ValueError) as error:
+                install_ctl.check_trusted(path)
+            except (OSError, ValueError, RuntimeError) as error:
                 self.show_error(_("Folder could not be used: {0}").format(error))
                 return
             inst = install_ctl.installer(rt.key)
@@ -296,6 +303,15 @@ class ModelsPage:
                 self.remember_model_folders(add=[path])
                 self.update_models_folder_ui()
                 if can_repoint:
+                    if self.jobs.active(self.install_target(rt.key)):
+                        self.show_note(_("{0} is busy: downloads will be saved in {1}.").format(
+                            rt.name, inventory.tilde(str(path))))
+                        return
+                    if not self.rule_allows("update", "providers", rt.key):
+                        return
+                    state["busy"] = True
+                    self.update_model_buttons()
+
                     def repoint():
                         try:
                             inst.set_models_folder(path)
@@ -305,6 +321,7 @@ class ModelsPage:
                         GLib.idle_add(repointed, err)
 
                     def repointed(err: str):
+                        state["busy"] = False
                         if err:
                             self.show_note(_("Downloads go to {0} ({1}).").format(inventory.tilde(str(path)), err))
                         else:
@@ -318,11 +335,18 @@ class ModelsPage:
                             self.refresh_map()
                             self.refresh_setup()
                             self.toast(_("Model folder of {0} set to {1}").format(rt.name, inventory.tilde(str(path))), 5)
+                        if self.models_state is state:
+                            self.update_model_buttons()
                         return False
                     threading.Thread(target=repoint, daemon=True).start()
                 else:
                     self.toast(_("Downloads will be saved in {0}").format(inventory.tilde(str(path))), 5)
             elif engine.download == "pull" and can_repoint:
+                if self.jobs.active(self.install_target(rt.key)):
+                    self.show_note(_("{0} is busy: see the top of the main page.").format(rt.name))
+                    return
+                if not self.rule_allows("update", "providers", rt.key):
+                    return
                 state["busy"] = True
                 self.update_model_buttons()
 
@@ -348,7 +372,8 @@ class ModelsPage:
                         self.refresh_map()
                         self.refresh_setup()
                         self.toast(_("Model folder of {0} set to {1}").format(rt.name, inventory.tilde(str(path))), 5)
-                    self.update_model_buttons()
+                    if self.models_state is state:
+                        self.update_model_buttons()
                     return False
                 threading.Thread(target=repoint_pull, daemon=True).start()
 
@@ -1376,10 +1401,12 @@ class ModelsPage:
         label = entry.name if entry is not None else spec["name"]
         engine = llm_engine.of(rt)
         models_dir = Path(os.path.expanduser(rt.models_dir)) if rt.models_dir else None
-        try:                                   # a folder chosen on Setup (its card's Add model)
+        try:                                   # a folder chosen on Setup or in the Models dialog
             into = install_ctl.check_folder(spec["into"]) if spec.get("into") and engine.download == "file" \
                 else None
-        except ValueError as error:
+            if into is not None:
+                install_ctl.check_trusted(into)
+        except (ValueError, RuntimeError) as error:
             self.show_note(_("Not downloaded: {0}").format(error))
             return None
 
