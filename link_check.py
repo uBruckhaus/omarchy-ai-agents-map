@@ -24,6 +24,7 @@ import gpu_usage
 import llm_engine
 import mcp_ctl
 import models_ctl
+import plugin_ai
 import runtime_ctl
 import skills_ctl
 from i18n import _, ngettext
@@ -78,7 +79,8 @@ def offered_models(rt) -> list | None:
     rows = reply.get("data") if isinstance(reply, dict) else None
     if not isinstance(rows, list):
         return None
-    return [str(r.get("id", "")).lower() for r in rows[:1000] if isinstance(r, dict)]
+    # llama-server's router also lists models.ini sections without a model file: not offered
+    return [str(r.get("id", "")).lower() for r in rows[:1000] if plugin_ai.local_server_model_loadable(r)]
 
 
 def check_provider(agent: str, agent_name: str, rt, model: str, with_agents: bool | None = None,
@@ -127,6 +129,8 @@ def check_provider(agent: str, agent_name: str, rt, model: str, with_agents: boo
             if offered is None:
                 hints.append(hint("warning", _("{0} did not answer on {1}: it may still be starting. Test again "
                                                "in a moment.").format(rt.name, connect.base_url(rt.address))))
+            elif model and not offered and llm_engine.of(rt).running_without_models(rt):
+                hints.append(hint("error", llm_engine.of(rt).running_without_models(rt)))
             elif model and offered and model.lower() not in offered:
                 hints.append(hint("error", _("{0} runs but does not offer {1} on {2}.")
                                   .format(rt.name, model, connect.base_url(rt.address))))

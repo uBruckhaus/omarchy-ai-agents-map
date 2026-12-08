@@ -2015,6 +2015,9 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         wanted = bool(ai_core.setting("providers_with_agents")) and \
             any(rt.agents and runtime_ctl.can_control(rt) for rt in self.inventory.runtimes)
         threading.Thread(target=provider_watch.ensure_service, args=(wanted,), daemon=True).start()
+        if not getattr(self, "llama_unit_checked", False):    # once: an older llama-server unit of ours
+            self.llama_unit_checked = True                      # gets its missing guard lines
+            threading.Thread(target=install_ctl.migrate_llama_unit, daemon=True).start()
 
     def refresh_overview(self):
         """An empty Asterism's welcome above the map, and the hints (new on this PC, new versions,

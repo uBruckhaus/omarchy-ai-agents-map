@@ -88,7 +88,7 @@ class SharedLibraryTest(unittest.TestCase):
     accepting socket's owner with check_peer before the first byte; never ask(), helpers() or an agent)."""
 
     LOOPBACK_CLIENT = {"local_http", "AskError", "LOCAL_HOST", "LOCAL_PORTS", "port_is_trusted", "check_peer",
-                       "accepting_owners"}
+                       "accepting_owners", "local_server_model_loadable"}
 
     ROOT = Path(__file__).resolve().parent.parent
 

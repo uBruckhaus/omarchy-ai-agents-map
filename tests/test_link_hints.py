@@ -127,6 +127,24 @@ class CheckTest(unittest.TestCase):
             hints = link_check.check_provider("pi", "Pi", self.runtime(running=True), "gemma-4-e2b", with_agents=True)
         self.assertEqual(self.levels(hints), ["error"])
 
+    def test_llama_router_offers_no_model_without_a_file(self):
+        rows = {"data": [{"id": "Stale", "source": "preset", "status": {"value": "unloaded", "args": ["-c", "8192"]}},
+                         {"id": "Gemma", "source": "models_dir", "status": {"args": ["--model", "/m/g.gguf"]}},
+                         {"id": "Single"}]}
+        with mock.patch.object(link_check.gpu_usage, "port_of", lambda rt: 8080), \
+                mock.patch.object(link_check.gpu_usage, "http_json", lambda *a, **k: rows):
+            self.assertEqual(link_check.offered_models(self.runtime(running=True)), ["gemma", "single"])
+
+    def test_llama_running_without_models(self):
+        rt = inventory.Runtime("llamacpp", "llama.cpp", installed=True, running=True, service="llama-server",
+                               models=["gemma-4-e2b"], address="127.0.0.1:8080", models_dir="/data/models")
+        with mock.patch.object(link_check.connect, "is_connected", lambda a, k: True), \
+                mock.patch.object(link_check.models_ctl, "loopback_listeners", lambda port: [os.getuid()]), \
+                mock.patch.object(link_check, "offered_models", lambda rt: []), \
+                mock.patch.object(link_check, "model_context", lambda rt, m: 0):
+            hints = link_check.check_provider("pi", "Pi", rt, "gemma-4-e2b", with_agents=True)
+        self.assertEqual(hints, [{"level": "error", "text": "llama.cpp is running — no models in /data/models yet."}])
+
     def test_mcp(self):
         entry = {"transport": "stdio", "command": "/nowhere/x-cli", "args": ["mcp"], "env": {}, "headers": {}, "url": ""}
         with mock.patch.object(link_check.mcp_ctl, "raw_entries", lambda a: {"x": entry}), \

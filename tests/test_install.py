@@ -366,6 +366,68 @@ class LlamaInstallTest(InstallTest):
         self.assertEqual(ic.read_env(inst.env_file)["LLAMA_ARG_MODELS_DIR"], str(self.home / "Models"))
         unit = (self.home / ".config/systemd/user/llama-server.service").read_text()
         self.assertIn("--models-preset", unit)
+        lines = unit.splitlines()
+        self.assertIn(ic.LLAMA_START_PRE, lines)
+        self.assertLess(lines.index(ic.LLAMA_START_PRE), next(i for i, l in enumerate(lines)
+                                                              if l.startswith("ExecStart=")))
+        self.assertLess(lines.index("StartLimitBurst=5"), lines.index("[Service]"))
+        self.assertIn("StartLimitIntervalSec=120", lines)
+        self.assertFalse(ic.migrate_llama_unit())                      # nothing missing in a new unit
+        self.assertEqual(ic.guard_llama_unit_text(unit), unit)
+
+    OLD_UNIT = ("# Written by AI Agents Map (ubruckhaus.ai-agents-map) for llamacpp: it replaces or removes only "
+                "files that start with this line.\n[Unit]\nDescription={desc}\nAfter=network.target\n\n"
+                "[Service]\nType=exec\nEnvironmentFile=/h/.config/llama.cpp/server.env\n# a comment\n"
+                "ExecStart=\"/h/.local/bin/llama-server\" --models-preset \"/h/m.ini\" --gpu-layers 20\n"
+                "Restart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n")
+
+    def test_migrate_adds_only_missing_lines(self):
+        self.assertEqual(ic.LLAMA_START_PRE, "ExecStartPre=/bin/sh -c 'test -d \"$LLAMA_ARG_MODELS_DIR\" || "
+                                             "mkdir -- \"$LLAMA_ARG_MODELS_DIR\"'")
+        self.assertEqual(ic.LLAMA_START_LIMITS, ("StartLimitIntervalSec=120", "StartLimitBurst=5"))
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        for desc in ("llama.cpp model router (installed by AI Agents Map)", "llama.cpp (installed by Asterism)",
+                     "llama.cpp model router (installed by Maprisma)"):
+            old = self.OLD_UNIT.format(desc=desc)
+            unit.write_text(old)
+            self.calls.clear()
+            self.assertTrue(ic.migrate_llama_unit())
+            new = unit.read_text()
+            self.assertIn(("daemon-reload",), self.calls)
+            self.assertEqual([l for l in new.splitlines() if l not in (ic.LLAMA_START_PRE, *ic.LLAMA_START_LIMITS)],
+                             old.splitlines())                              # every other line as it was
+            lines = new.splitlines()
+            self.assertEqual(lines[lines.index(ic.LLAMA_START_PRE) + 1], "ExecStart=\"/h/.local/bin/llama-server\" "
+                                                                        "--models-preset \"/h/m.ini\" --gpu-layers 20")
+            self.assertEqual(lines[lines.index("[Unit]") + 3:lines.index("[Unit]") + 5], list(ic.LLAMA_START_LIMITS))
+            self.assertEqual(ic.LlamaCpp().owns(unit) is not False, True)
+            self.assertFalse(ic.migrate_llama_unit())                       # idempotent
+            self.assertEqual(unit.read_text(), new)
+
+    def test_migrate_keeps_own_limits_and_foreign_units(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        mine = self.OLD_UNIT.format(desc="llama.cpp (installed by Maprisma)").replace(
+            "After=network.target\n", "After=network.target\nStartLimitBurst=10\n")
+        unit.write_text(mine)
+        self.assertTrue(ic.migrate_llama_unit())
+        text = unit.read_text()
+        self.assertIn("StartLimitBurst=10", text)
+        self.assertNotIn("StartLimitBurst=5", text)
+        self.assertIn("StartLimitIntervalSec=120", text)
+        self.assertEqual(text.count(ic.LLAMA_START_PRE), 1)
+        foreign = self.OLD_UNIT.format(desc="my own llama")
+        unit.write_text(foreign)
+        self.assertFalse(ic.migrate_llama_unit())
+        self.assertEqual(unit.read_text(), foreign)
+        unit.unlink()
+        self.assertFalse(ic.migrate_llama_unit())                           # none there
+        target = self.home / "elsewhere.service"
+        target.write_text(self.OLD_UNIT.format(desc="x (installed by Maprisma)"))
+        unit.symlink_to(target)
+        self.assertFalse(ic.migrate_llama_unit())                           # a link stays
+        self.assertNotIn(ic.LLAMA_START_PRE, target.read_text())
 
     def test_default_builds(self):
         llama = ic.LlamaCpp()

@@ -152,6 +152,18 @@ class Engine(llm_engine.LlamaRouter):
     programs = ("llama-server",)
     start_command = "llama-server --models-dir <folder>"
 
+    def start(self, rt):
+        # An older unit of ours gets the model-folder and start-limit lines first (install_ctl).
+        if rt.service == "llama-server":
+            import install_ctl
+            install_ctl.migrate_llama_unit()
+        return super().start(rt)
+
+    def running_without_models(self, rt):
+        # The router lists models.ini sections even when no model file is there (link_check).
+        from i18n import _
+        return _("llama.cpp is running — no models in {0} yet.").format(rt.models_dir or _("its model folder"))
+
     def owns_process(self, comm, argv):
         # Other apps bundle llama-server too; theirs claim it by their path (BY_PATH).
         return llm_engine.BY_NAME if comm.startswith("llama-") or llm_engine.basename(argv[0] if argv else "") \

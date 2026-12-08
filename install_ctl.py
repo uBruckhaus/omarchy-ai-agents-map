@@ -1122,6 +1122,73 @@ WantedBy=default.target
 """
 
 
+# llama-server's router stops at once when its model folder is missing; with Restart=on-failure it
+# would be started again every 3 s forever. The folder is made (one level only: a missing disk or
+# parent stays an error) before each start, and a failing start stops after 5 tries in 120 s.
+# Maprisma writes exactly the same three lines (its own code), so neither ever changes the other's.
+LLAMA_START_PRE = """ExecStartPre=/bin/sh -c 'test -d "$LLAMA_ARG_MODELS_DIR" || mkdir -- "$LLAMA_ARG_MODELS_DIR"'"""
+LLAMA_START_LIMITS = ("StartLimitIntervalSec=120", "StartLimitBurst=5")
+_UNIT_OWNERS = re.compile(r"^Description=.*(AI Agents Map|Asterism|Maprisma)", re.MULTILINE)
+
+
+def guard_llama_unit_text(text: str) -> str:
+    """The unit with LLAMA_START_PRE in [Service] (before its first ExecStart=) and the start limits
+    in [Unit], each only when missing (a StartLimit key the unit already sets keeps its value);
+    every other line stays as it is."""
+    lines = text.split("\n")
+
+    def section(name: str) -> tuple[int, int] | None:
+        start = next((i for i, line in enumerate(lines) if line.strip() == f"[{name}]"), None)
+        if start is None:
+            return None
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
+        while end > start + 1 and not lines[end - 1].strip():
+            end -= 1                         # after its last line, before the blank line(s)
+        return start, end
+
+    found = section("Service")
+    if found is not None and LLAMA_START_PRE not in (line.strip() for line in lines[found[0]:found[1]]):
+        start, end = found
+        first = next((i for i in range(start + 1, end) if lines[i].lstrip().startswith("ExecStart=")), end)
+        lines.insert(first, LLAMA_START_PRE)
+    missing = [line for line in LLAMA_START_LIMITS
+               if not re.search(rf"^\s*{line.split('=')[0]}\s*=", "\n".join(lines), re.MULTILINE)]
+    if missing:
+        found = section("Unit")
+        if found is None:
+            lines[:0] = ["[Unit]", *missing, ""]
+        else:
+            lines[found[1]:found[1]] = missing
+    return "\n".join(lines)
+
+
+def migrate_llama_unit(path: Path | None = None) -> bool:
+    """Add the missing guard lines (guard_llama_unit_text) to an existing llama-server unit that AI
+    Agents Map, Asterism or Maprisma installed (its Description says so); anyone else's unit, a
+    link or an unreadable file stays as it is. Nothing else in it changes; drop-ins keep working.
+    True when it was changed (systemd then reloads it)."""
+    path = path or UNIT_DIR / "llama-server.service"
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 256 * 1024:
+            return False
+        text = ai_core.read_whole(path, 256 * 1024, follow=False).decode("utf-8")
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+    if not _UNIT_OWNERS.search(text):
+        return False
+    new = guard_llama_unit_text(text)
+    if new == text:
+        return False
+    try:
+        _write(path, new, stat.S_IMODE(info.st_mode) or 0o644)
+    except (OSError, ValueError):
+        return False
+    if path.parent == UNIT_DIR:
+        _systemctl("daemon-reload")
+    return True
+
+
 class LlamaCpp(Installer):
     """The official llama.cpp builds as a model router: llama-server serves
     every GGUF in the model folder and loads one on demand; per-model settings
@@ -1168,10 +1235,13 @@ class LlamaCpp(Installer):
         return f"""[Unit]
 Description=llama.cpp model router (installed by AI Agents Map)
 After=network.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=exec
 EnvironmentFile={self.env_file}
+{LLAMA_START_PRE}
 # Every GGUF in the model folder; how many are loaded at once is LLAMA_ARG_MODELS_MAX in the
 # env file (the app raises it when agents use different models); per-model settings in models.ini.
 ExecStart={unit_path(BIN_DIR / self.command)} --models-preset {unit_path(preset)} --gpu-layers all --flash-attn on

@@ -1281,10 +1281,47 @@ def _ok(code: int) -> bool:
     return 200 <= code < 300
 
 
+_LOAD_ARGS = ("-m", "--model", "-hf", "--hf-repo", "--model-url", "-mu")
+
+
+def local_server_model_loadable(row) -> bool:
+    """Whether one row of a model server's /v1/models list is a model it can load. llama-server's
+    router lists every [section] of its models.ini even when no GGUF file is there (source
+    "preset", no model in status.args): such a row is no model. A row without a status (a
+    single-model llama-server, LM Studio, Ollama) is one; so is one whose status.args name a model
+    (-m/--model, -hf/--hf-repo, -mu/--model-url) or whose source is not "preset" ("models_dir")."""
+    if not isinstance(row, dict):
+        return False
+    status = row.get("status")
+    if not isinstance(status, dict):
+        return True
+    args = status.get("args")
+    if isinstance(args, str):
+        args = args.split()
+    for arg in args if isinstance(args, list) else ():
+        if isinstance(arg, str) and (arg in _LOAD_ARGS or arg.partition("=")[0] in _LOAD_ARGS and "=" in arg):
+            return True       # "-m x", "--model x" or "--model=x"
+    return any(isinstance(src, str) and src.strip() and src.strip() != "preset"
+               for src in (row.get("source"), status.get("source")))
+
+
+def llama_models_folder(home=None, env=None) -> str:
+    """llama-server's model folder (LLAMA_ARG_MODELS_DIR in ~/.config/llama.cpp/server.env), "" when
+    none is set there; only for the text that says it is empty."""
+    home, env = _home_env(home, env)
+    config = env.get("XDG_CONFIG_HOME") or ""
+    base = config if config.startswith("/") else os.path.join(home, ".config")
+    data = _read_own(os.path.join(base, "llama.cpp/server.env"), 64 * 1024)
+    found = re.search(rb"^\s*LLAMA_ARG_MODELS_DIR=(.*)$", data or b"", re.MULTILINE)
+    value = found.group(1).decode("utf-8", "replace").strip().strip("'\"") if found else ""
+    return value if value and len(value) < 4096 and not _ANSI.search(value) and value.isprintable() else ""
+
+
 def _server_models(kind: str, port: int, cancel=None) -> list[str]:
     """The chat models a running model server offers (its model list). Ollama's cloud models
     (remote_host/remote_model, a "cloud" tag) are left out: a best-effort filter only, never the
-    basis of any promise (see FORWARDING_WARNING)."""
+    basis of any promise (see FORWARDING_WARNING). llama-server's models.ini sections without a
+    model file are left out too (local_server_model_loadable)."""
     code, data = local_http("GET", port, "/api/tags" if kind == "ollama" else "/v1/models", cancel=cancel)
     if not _ok(code) or not isinstance(data, dict):
         return []
@@ -1296,6 +1333,8 @@ def _server_models(kind: str, port: int, cancel=None) -> list[str]:
         name = str(item.get("name") or item.get("model") or "") if kind == "ollama" else str(item.get("id") or "")
         name = name.strip()
         if kind == "ollama" and (item.get("remote_host") or item.get("remote_model") or _REMOTE_TAG.search(name)):
+            continue
+        if kind != "ollama" and not local_server_model_loadable(item):
             continue
         if _NAME.match(name) and not _NOT_CHAT.search(name) and name not in out:
             out.append(name)
@@ -1371,8 +1410,10 @@ def helpers(*, home=None, env=None, probe_local=True, app: str = "") -> list[Hel
                     out.append(Helper(f"{kind}:{model}", f"{LOCAL_TITLES[kind]} · {model}", entry_kind, tokens, True,
                                       note, local=local, sealed=True))
                 if not models:
-                    out.append(Helper(f"{kind}:", name, entry_kind, tokens, False,
-                                      f"{name} is running without a chat model.", local=local))
+                    folder = llama_models_folder(home, env) if kind == "llama" else ""
+                    note = (f"llama.cpp is running — no models in {folder or 'its model folder'} yet."
+                            if kind == "llama" else f"{name} is running without a chat model.")
+                    out.append(Helper(f"{kind}:", name, entry_kind, tokens, False, note, local=local))
             elif trusted is False:
                 out.append(Helper(f"{kind}:", name, entry_kind, tokens, False,
                                   f"Port {port} belongs to another user's program: not used.", local=local))

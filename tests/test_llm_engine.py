@@ -175,3 +175,31 @@ class WhoseProcessTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LlamaWithoutModelFilesTest(unittest.TestCase):
+    """llama-server's router lists models.ini sections without a model file (source "preset")."""
+
+    def runtime(self):
+        return inventory.Runtime("llamacpp", "llama.cpp", True, True, service="llama-server",
+                                 address="127.0.0.1:8080", models_dir="/data/models")
+
+    def test_preset_rows_are_no_models(self):
+        rows = {"data": [{"id": "Stale", "source": "preset", "status": {"value": "loading", "args": ["-c", "1"]}},
+                         {"id": "Gemma", "source": "models_dir",
+                          "status": {"value": "loaded", "args": ["--model", "/m/g.gguf"]}}]}
+        rt = self.runtime()
+        with mock.patch.object(gpu_usage, "http_json", return_value=rows):
+            self.assertEqual(llm_engine.of(rt).loaded_models(rt), {"gemma": "loaded"})
+        self.assertEqual(llm_engine.of(rt).running_without_models(rt),
+                         "llama.cpp is running — no models in /data/models yet.")
+        self.assertEqual(llm_engine.DEFAULT.running_without_models(rt), "")
+
+    def test_start_adds_the_guard_lines_first(self):
+        import install_ctl
+        rt = self.runtime()
+        order = []
+        with mock.patch.object(install_ctl, "migrate_llama_unit", lambda: order.append("migrate")), \
+                mock.patch.object(llm_engine, "_run", lambda argv: (order.append(argv[-1]), (True, ""))[1]):
+            runtime_ctl.start(rt)
+        self.assertEqual(order, ["migrate", "llama-server.service"])

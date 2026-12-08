@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import re
+import plugin_ai
 
 # A model name given to a local LLM's API or CLI: never an option (a folder name in a shared
 # models folder could start with "-"), one plain word.
@@ -371,6 +372,11 @@ class Engine:
         from i18n import _
         return _("right-click {0} on the map → Models… and download one that fits your card.").format(rt.name)
 
+    def running_without_models(self, rt) -> str:
+        """What to tell the user when it runs but its API lists no model it can load ("": nothing,
+        an empty list may only mean none is loaded yet)."""
+        return ""
+
     def start_step(self, rt, agent_name: str) -> str:
         """How the user gets it running when the app cannot start it."""
         from i18n import _
@@ -387,6 +393,8 @@ class LlamaRouter(Engine):
     def loaded_models(self, rt) -> dict:
         found = {}
         for row in rows(_http(rt, "/models"), "data", 500):
+            if not plugin_ai.local_server_model_loadable(row):
+                continue                  # a models.ini section without a model file
             status = row.get("status") if isinstance(row, dict) else None
             state = status.get("value", "") if isinstance(status, dict) else ""
             if state in ("loaded", "loading", "sleeping"):
