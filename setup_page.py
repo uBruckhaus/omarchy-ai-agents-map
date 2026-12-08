@@ -561,12 +561,15 @@ class SetupPage:
         runtimes = [r for r in self.inventory.runtimes if r.installed]
         added = self.added_model_folders()
         shown = {model_folders.real(g) for g in groups if g}
+        served_keys = {p.id.partition(":")[2] for plist in servers.values() for p in plist
+                       if p.id.startswith("runtime:")}
+        empty_runtimes = [r for r in runtimes if r.key not in served_keys and llm_engine.of(r).models_page]
         # Only folders added by hand: the local LLMs' own folders are the map's groups above.
         extra = [m for m in model_folders.main_folders(model_folders.discover([], added), [], added)
                  if m.path not in shown]
-        count = sum(1 for nodes_ in groups.values() for n in nodes_ if n.kind == "model") + \
+        count = sum(1 for nodes_ in groups.values() for n in nodes_ if n.kind == "model" and n.status != "missing") + \
             sum(len(m.models) for m in extra)
-        if not groups and not extra:
+        if not groups and not extra and not empty_runtimes:
             return
         box = self.setup_section(box, "models", _("Models"), count)
         self.note(box, _("Your models as the map shows them: one card per folder, with who serves them in "
@@ -580,16 +583,21 @@ class SetupPage:
             providers = servers.get(folder, [])
             title = (self.tilde_path(folder) if folder else _("Online")) + \
                 (f" ({', '.join(p.label for p in providers)})" if providers else "")
-            real_models = [n for n in models if n.kind == "model"]
+            installed_models = [n for n in models if n.kind == "model" and n.status != "missing"]
+            missing_models = [n for n in models if n.kind == "model" and n.status == "missing"]
+            summary = ngettext("1 model", "{0} models", len(installed_models)).format(len(installed_models))
+            if missing_models:
+                summary += " · " + _("{0} missing").format(len(missing_models))
             card = self.group_card(box, f"setup-models:{folder or 'online'}", title,
-                                   summary=ngettext("1 model", "{0} models", len(real_models)).format(len(real_models)),
+                                   summary=summary,
                                    default_open=True)
             flow = self.setup_flow()
             for node in models:
                 if node.kind == "more":
                     flow.append(self.item_card(node.id, glyph("model"), node.label, "", None, dim=True, small=True))
                 else:
-                    flow.append(self.item_card(node.id, glyph("model"), node.label, "", None, small=True))
+                    flow.append(self.item_card(node.id, glyph("model"), node.label, node.detail, None,
+                                               dim=(node.status == "missing"), small=True))
             # Last: a new model for a local LLM of this folder, and its folder somewhere else.
             for provider in providers:
                 rt = next((r for r in runtimes if f"runtime:{r.key}" == provider.id), None)
@@ -603,7 +611,23 @@ class SetupPage:
                     flow.append(self.add_tile(_("Model folder…"), _("Another or a new folder for {0}").format(rt.name),
                                               "folder", lambda r=rt: self.open_install(r, "models"), small=True))
             card.append(flow)
+        for rt in empty_runtimes:
+            title = (f"{self.tilde_path(rt.models_dir)} ({rt.name})" if rt.models_dir else rt.name)
+            card = self.group_card(box, f"setup-models-runtime:{rt.key}", title,
+                                   summary=ngettext("1 model", "{0} models", 0).format(0),
+                                   default_open=True)
+            flow = self.setup_flow()
+            flow.append(self.add_tile(_("Add model"), _("Download for {0}").format(rt.name), "model",
+                                      lambda r=rt: self.open_models(r), small=True))
+            inst = install_ctl.installer(rt.key)
+            if llm_engine.of(rt).own_model_folder and inst is not None and inst.installed_folder() is not None:
+                flow.append(self.add_tile(_("Model folder…"), _("Another or a new folder for {0}").format(rt.name),
+                                          "folder", lambda r=rt: self.open_install(r, "models"), small=True))
+            card.append(flow)
         gguf = [r for r in runtimes if model_folders.reads_gguf(r)]
+        selected_rt = next((nid.partition(":")[2] for nid in getattr(self, "selection", ())
+                            if nid.startswith("runtime:")), "")
+        gguf_pick = next((r for r in gguf if r.key == selected_rt), gguf[0] if gguf else None)
         for folder in extra:                    # added by hand, not on the map (no local LLM reads it yet)
             card = self.group_card(box, f"setup-folder:{folder.path}", self.tilde_path(str(folder.path)),
                                    summary=ngettext("1 model", "{0} models", len(folder.models)).format(len(folder.models)),
@@ -611,9 +635,9 @@ class SetupPage:
             flow = self.setup_flow()
             for model, part in folder.models:
                 flow.append(self.item_card(f"file:{part.path}/{model}", glyph("model"), model, "", None, small=True))
-            if gguf:
+            if gguf_pick is not None:
                 flow.append(self.add_tile(_("Add model"), _("Download into this folder"), "model",
-                                          lambda f=folder: self.open_models(gguf[0], into=f.path), small=True))
+                                          lambda f=folder, r=gguf_pick: self.open_models(r, into=f.path), small=True))
             own = folder.own
             if own is not None and own.files:
                 flow.append(self.add_tile(_("Change folder…"), _("Its models move along"), "folder",

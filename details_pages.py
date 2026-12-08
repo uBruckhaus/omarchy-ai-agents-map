@@ -577,9 +577,14 @@ class DetailsPages:
         config.add_css_class("am-boxed")
         self.fill_runtime(config, rt, names, summary=True)
         group.append(config)
+        actions = Gtk.Box(spacing=8)
+        if rt.installed and llm_engine.of(rt).models_page:
+            actions.append(self.action_button(_("Models…"), on_click=lambda: self.open_models(rt)))
         if rt.installed and llm_engine.of(rt).config:
-            group.append(self.action_button(_("Configure for this PC"),
-                                            on_click=lambda: self.open_provider_config(rt)))
+            actions.append(self.action_button(_("Configure for this PC"),
+                                              on_click=lambda: self.open_provider_config(rt)))
+        if actions.get_first_child() is not None:
+            group.append(actions)
         self.fill_runtime_performance(body, rt)
         for card in dict.fromkeys(h[3] for h in hooks if h[3] not in ("statistics", "health")):
             found = [h for h in hooks if h[3] == card]

@@ -58,8 +58,12 @@ class ModelsPage:
         self.models_folder_label = Gtk.Label(xalign=0, hexpand=True)
         self.models_folder_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         self.models_folder_label.add_css_class("am-agent-detail")
+        self.models_folder_btn = Gtk.Button(label=_("Choose folder…"), valign=Gtk.Align.CENTER)
+        self.models_folder_btn.add_css_class("am-small-btn")
+        self.models_folder_btn.set_tooltip_text(_("Choose or create the folder where downloaded models are stored"))
+        self.models_folder_btn.connect("clicked", lambda *_: self.choose_models_folder())
         page.append(self.page_header(self.models_title, self.close_models, _("Back (Backspace, Esc)"),
-                                     end=(self.models_folder_label,)))
+                                     end=(self.models_folder_label, self.models_folder_btn)))
 
         # The tabs (the choice is kept, as on the other Add pages).
         switch = Gtk.Box(spacing=0, halign=Gtk.Align.START)
@@ -225,8 +229,7 @@ class ModelsPage:
         self.models_local_status.set_label("")
         self.models_title.set_label(_("Models of {0}").format(rt.name).upper())
         engine = llm_engine.of(rt)
-        folder = _("Model folder: {0}").format(inventory.tilde(into or rt.models_dir)) if into or rt.models_dir else ""
-        self.models_folder_label.set_label(" · ".join(x for x in (folder, engine.models_page_note(rt)) if x))
+        self.update_models_folder_ui()
         self.models_pull_row.set_visible(engine.download == "pull")
         self.set_models_note("")
         self.models_status.set_label("")
@@ -241,7 +244,8 @@ class ModelsPage:
         self.fill_model_ask()
         stored = ai_core.setting("add_where")
         start = stored.get("models") if isinstance(stored, dict) else None
-        start = start if start in self.models_tab_buttons else ("installed" if rt.models else "web")
+        start = start if start in self.models_tab_buttons else (
+            "installed" if (rt.models or self.missing_models_for(rt)) else "web")
         self.show_page("models")
         if self.models_tab_buttons[start].get_active():
             self.show_models_tab(start)
@@ -249,6 +253,106 @@ class ModelsPage:
             self.models_tab_buttons[start].set_active(True)
         if start == "web":
             self.models_search.grab_focus()
+
+    def update_models_folder_ui(self):
+        """Show the target model folder in the Models header and toggle the Choose folder… button."""
+        state = self.models_state
+        if state is None:
+            return
+        rt = state["rt"]
+        engine = llm_engine.of(rt)
+        target = state.get("into") or rt.models_dir
+        if target:
+            folder = _("Model folder: {0}").format(inventory.tilde(target))
+            if engine.download == "file" and not Path(os.path.expanduser(target)).is_dir():
+                folder += " " + _("(will be created)")
+        else:
+            folder = _("Model folder: not set")
+        self.models_folder_label.set_label(" · ".join(x for x in (folder, engine.models_page_note(rt)) if x))
+        inst = install_ctl.installer(rt.key)
+        can_repoint = engine.own_model_folder and inst is not None and inst.installed_folder() is not None
+        self.models_folder_btn.set_visible(engine.download == "file" or (engine.download == "pull" and can_repoint))
+
+    def choose_models_folder(self):
+        """Choose or create the folder where downloaded models for this local LLM are stored."""
+        state = self.models_state
+        if state is None or state["busy"] or self.model_job(state) is not None:
+            return
+        rt = state["rt"]
+        engine = llm_engine.of(rt)
+        start = state.get("into") or rt.models_dir or "~"
+
+        def picked(path: Path):
+            try:
+                path = install_ctl.check_folder(str(path))
+                path.mkdir(parents=True, exist_ok=True)
+            except (OSError, ValueError) as error:
+                self.show_error(_("Folder could not be used: {0}").format(error))
+                return
+            inst = install_ctl.installer(rt.key)
+            can_repoint = engine.own_model_folder and inst is not None and inst.installed_folder() is not None
+            if engine.download == "file":
+                state["into"] = str(path)
+                self.remember_model_folders(add=[path])
+                self.update_models_folder_ui()
+                if can_repoint:
+                    def repoint():
+                        try:
+                            inst.set_models_folder(path)
+                            err = ""
+                        except (OSError, ValueError, RuntimeError) as exc:
+                            err = str(exc)
+                        GLib.idle_add(repointed, err)
+
+                    def repointed(err: str):
+                        if err:
+                            self.show_note(_("Downloads go to {0} ({1}).").format(inventory.tilde(str(path)), err))
+                        else:
+                            self.collect()
+                            fresh = next((r for r in self.inventory.runtimes if r.key == rt.key), rt)
+                            if self.models_state is state:
+                                state["rt"] = fresh
+                                state["into"] = ""
+                                self.update_models_folder_ui()
+                                self.fill_model_list(fresh)
+                            self.refresh_map()
+                            self.refresh_setup()
+                            self.toast(_("Model folder of {0} set to {1}").format(rt.name, inventory.tilde(str(path))), 5)
+                        return False
+                    threading.Thread(target=repoint, daemon=True).start()
+                else:
+                    self.toast(_("Downloads will be saved in {0}").format(inventory.tilde(str(path))), 5)
+            elif engine.download == "pull" and can_repoint:
+                state["busy"] = True
+                self.update_model_buttons()
+
+                def repoint_pull():
+                    try:
+                        inst.set_models_folder(path)
+                        err = ""
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        err = str(exc)
+                    GLib.idle_add(repointed_pull, err)
+
+                def repointed_pull(err: str):
+                    state["busy"] = False
+                    if err:
+                        self.show_error(_("Could not change model folder: {0}").format(err))
+                    else:
+                        self.collect()
+                        fresh = next((r for r in self.inventory.runtimes if r.key == rt.key), rt)
+                        if self.models_state is state:
+                            state["rt"] = fresh
+                            self.update_models_folder_ui()
+                            self.fill_model_list(fresh)
+                        self.refresh_map()
+                        self.refresh_setup()
+                        self.toast(_("Model folder of {0} set to {1}").format(rt.name, inventory.tilde(str(path))), 5)
+                    self.update_model_buttons()
+                    return False
+                threading.Thread(target=repoint_pull, daemon=True).start()
+
+        self.pick_folder(_("Choose model folder"), start, picked)
 
     @staticmethod
     def models_empty(text: str) -> Gtk.Widget:
@@ -411,15 +515,26 @@ class ModelsPage:
             column += 1
         box.append(grid)
 
+    def missing_models_for(self, rt) -> list:
+        """Missing model nodes on the map still referenced by agents on `rt`."""
+        built = getattr(getattr(self, "side_map", None), "graph", None)
+        if built is None:
+            return []
+        prefix = f"model:runtime:{rt.key}:"
+        return [n for n in built.nodes if n.kind == "model" and n.status == "missing" and n.id.startswith(prefix)]
+
     def fill_model_list(self, rt):
-        """Installed: each model with its size and context; its page on the right when chosen."""
+        """Installed (and any missing models still referenced by agents); its page on the right when chosen."""
         listbox = self.models_installed
         while (row := listbox.get_first_child()) is not None:
             listbox.remove(row)
-        self.models_have_heading.set_label(
-            ngettext("1 model installed", "{0} models installed", len(rt.models)).format(len(rt.models)).upper())
+        missing = self.missing_models_for(rt)
+        heading = ngettext("1 model installed", "{0} models installed", len(rt.models)).format(len(rt.models))
+        if missing:
+            heading += " · " + _("{0} missing").format(len(missing))
+        self.models_have_heading.set_label(heading.upper())
         self.clear_box(self.models_installed_detail)
-        if not rt.models:
+        if not rt.models and not missing:
             self.models_installed_detail.append(self.models_empty(
                 _("No models yet. Get one from Hugging Face, or add one another local LLM has (On this PC).")))
             return
@@ -428,43 +543,97 @@ class ModelsPage:
             quant = models_ctl.QUANT_RE.search(name)
             row = self.model_row(name, quant.group(1).upper() if quant else "", right="", icon="model")
             row.model_name = name
+            row.missing_node = None
             row.context = None
             listbox.append(row)
             rows[name] = row
+        runtime_id = f"runtime:{rt.key}"
+        for node in missing:
+            users = self.side_map.model_users(runtime_id, node.id)
+            who = ", ".join(a.name for a in self.agent_list if f"agent:{a.command}" in users)
+            sub = _("Missing · {0}").format(who) if who else _("Missing")
+            row = self.model_row(node.label, sub, right=_("missing"), icon="model")
+            row.model_name = node.label
+            row.missing_node = node
+            row.context = None
+            listbox.append(row)
         state = self.models_state
         vram = state["vram"] if state else 0
 
-        def work():
-            results = {}
-            for name in rt.models:
-                try:
-                    results[name] = self.context_for(rt, name, vram)
-                except (OSError, ValueError, KeyError, struct.error) as problem:
-                    results[name] = (None, None, str(problem))
-            GLib.idle_add(done, results)
+        if rt.models:
+            def work():
+                results = {}
+                for name in rt.models:
+                    try:
+                        results[name] = self.context_for(rt, name, vram)
+                    except (OSError, ValueError, KeyError, struct.error) as problem:
+                        results[name] = (None, None, str(problem))
+                GLib.idle_add(done, results)
 
-        def done(results):
-            if self.models_state is not state:
+            def done(results):
+                if self.models_state is not state:
+                    return False
+                for name, result in results.items():
+                    row = rows[name]
+                    row.context = result
+                    now, fit_info, _error = result
+                    if fit_info is not None and fit_info.known:
+                        row.value_label.set_label(_("context {0}").format(context_ctl.short_context(now) if now
+                                                                          else _("default")))
+                selected = listbox.get_selected_row()
+                if selected is not None:
+                    self.show_installed_model(selected)
                 return False
-            for name, result in results.items():
-                row = rows[name]
-                row.context = result
-                now, fit_info, _error = result
-                if fit_info is not None and fit_info.known:
-                    row.value_label.set_label(_("context {0}").format(context_ctl.short_context(now) if now
-                                                                      else _("default")))
-            selected = listbox.get_selected_row()
-            if selected is not None:
-                self.show_installed_model(selected)
-            return False
 
-        threading.Thread(target=work, daemon=True).start()
+            threading.Thread(target=work, daemon=True).start()
         listbox.select_row(listbox.get_row_at_index(0))
+
+    def show_missing_model(self, rt, node):
+        """A missing model still named by one or more agents: explain and offer 1-click Disconnect / Switch / Download."""
+        box = self.models_installed_detail
+        self.clear_box(box)
+        title = Gtk.Label(label=node.label, xalign=0, wrap=True, max_width_chars=1, selectable=True)
+        title.add_css_class("am-model-title")
+        box.append(title)
+        note = Gtk.Label(label=_("This model is no longer on this PC."), xalign=0, wrap=True, max_width_chars=1)
+        note.add_css_class("am-agent-detail")
+        box.append(note)
+        runtime_id = f"runtime:{rt.key}"
+        users = self.side_map.model_users(runtime_id, node.id)
+        all_users = [a for a in self.agent_list if f"agent:{a.command}" in users]
+        supported = [a for a in all_users if a.command in connect.SUPPORTED]
+        if all_users:
+            who = ", ".join(a.name for a in all_users)
+            used = Gtk.Label(label=_("Still set in: {0}").format(who), xalign=0, wrap=True, max_width_chars=1)
+            used.add_css_class("am-detail-value")
+            box.append(used)
+        actions = Gtk.Box(spacing=8, margin_top=6)
+        if supported:
+            names = ", ".join(a.name for a in supported)
+            disc = Gtk.Button(label=_("Disconnect {0}…").format(names))
+            disc.add_css_class("am-small-btn")
+            disc.add_css_class("am-danger")
+            disc.connect("clicked", lambda *_: self.on_map_remodel(runtime_id, node.id, None))
+            actions.append(disc)
+            for alt in connect.chat_models(rt.models)[:3]:
+                sw = Gtk.Button(label=_("Switch to {0}").format(alt))
+                sw.add_css_class("am-small-btn")
+                sw.connect("clicked", lambda _b, m=alt: self.on_map_remodel(
+                    runtime_id, node.id, f"model:{runtime_id}:{m.lower()}"))
+                actions.append(sw)
+        get_btn = Gtk.Button(label=_("Get from Hugging Face"))
+        get_btn.add_css_class("am-small-btn")
+        get_btn.connect("clicked", lambda *_: self.models_tab_buttons["web"].set_active(True))
+        actions.append(get_btn)
+        box.append(actions)
 
     def show_installed_model(self, row):
         """An installed model's page: what its name means, file and size, context, Remove."""
         state = self.models_state
         if state is None:
+            return
+        if getattr(row, "missing_node", None) is not None:
+            self.show_missing_model(state["rt"], row.missing_node)
             return
         rt, name = state["rt"], row.model_name
         box = self.models_installed_detail
@@ -1135,6 +1304,7 @@ class ModelsPage:
         self.models_get.set_sensitive(not busy and file_row is not None and rt_ok
                                       and not getattr(file_row, "pull_problem", ""))
         self.models_add.set_sensitive(not busy and self.models_local.get_selected_row() is not None and rt_ok)
+        self.models_folder_btn.set_sensitive(not busy)
         where = self.where_models()
         if where == "local" and state is not None and self.models_local.get_first_child() is None \
                 and not state.get("scanned") and not state.get("scanning"):
@@ -1165,8 +1335,8 @@ class ModelsPage:
                 except ValueError as problem:
                     self.show_error(str(problem))
                     return
-        if not pulls and not rt.models_dir:
-            self.show_notice(_("{0} has no model folder yet.").format(rt.name))
+        if not pulls and not (state.get("into") or rt.models_dir):
+            self.show_notice(_("{0} has no model folder yet. Use Choose folder… above.").format(rt.name))
             return
         spec = {"kind": "pull" if pulls else "model", "runtime": rt.key, "name": name,
                 "repo": state["repo"] or "", "base": state.get("base") or models_ctl.HF,
@@ -1222,7 +1392,7 @@ class ModelsPage:
             if spec["kind"] == "pull":
                 engine.pull(rt, spec["name"], show, cancelled)
             else:
-                if models_dir is None:
+                if models_dir is None and into is None:
                     raise RuntimeError(_("{0} has no model folder yet.").format(rt.name))
                 models_ctl.download_gguf(rt.key, models_dir, spec["repo"], entry, show, cancelled,
                                          base=spec["base"], into=into)
@@ -1441,9 +1611,25 @@ class ModelsPage:
             and folder != rt.models_dir and bool(self.folder_owners(folder))
 
     def model_menu(self, view, rect, node_id: str, popover) -> tuple[list, list]:
-        """A model's own entries: (Move to…, Delete…)."""
+        """A model's own entries: (Move to…, Delete…), or Disconnect for a missing model still named by an agent."""
         rt, name = self.model_runtime(node_id)
         if rt is None:
+            rest = node_id.partition(":")[2]
+            if rest.startswith("runtime:"):
+                runtime_id = f"runtime:{rest.split(':', 2)[1]}"
+                users = self.side_map.model_users(runtime_id, node_id)
+                all_users = [a for a in self.agent_list if f"agent:{a.command}" in users]
+                supported = [a for a in all_users if a.command in connect.SUPPORTED]
+                if supported:
+                    names = ", ".join(a.name for a in supported)
+                    return [], [self.menu_item(
+                        _("Disconnect {0}…").format(names), popover,
+                        lambda r=runtime_id, m=node_id: self.on_map_remodel(r, m, None),
+                        _("This model is no longer on this PC. Disconnect clears the agent's setting."))]
+                if all_users:
+                    names = ", ".join(a.name for a in all_users)
+                    return [self.menu_note(
+                        _("This model is no longer on this PC. Change the model in {0}.").format(names))], []
             return [], []
         built = getattr(self.side_map, "graph", None)
         folders = [f for f in dict.fromkeys(r.models_dir for r in self.inventory.runtimes if r.models_dir)
@@ -1583,6 +1769,7 @@ class ModelsPage:
             self.collect()
             self.refresh_overview()
             self.refresh_map()
+            self.refresh_setup()
             self.show_note(_("Not removed: {0}").format(error) if error else
                            _("Removed: {0}").format(name) + ("" if plan is None else " " + _("(in the trash)")))
             return False

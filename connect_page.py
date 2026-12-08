@@ -472,6 +472,12 @@ class ConnectPage:
         self.collect()
         self.refresh_overview()
         self.refresh_map()
+        self.refresh_setup()
+        if self.page_name() == "models" and self.models_state is not None:
+            rt = next((r for r in self.inventory.runtimes if r.key == self.models_state["rt"].key), None)
+            if rt is not None:
+                self.models_state["rt"] = rt
+                self.fill_model_list(rt)
         if not backups:
             return
         message = (_("{0}: no longer connected to {1}").format(names, runtime.name) if model is None else
@@ -493,6 +499,7 @@ class ConnectPage:
             self.collect()
             self.refresh_overview()
             self.refresh_map()
+            self.refresh_setup()
             note = _("GPU memory freed") if ok else _("GPU memory not freed ({0})").format(why)
             self.toast(message + " · " + note, 30, _("Undo"), lambda: self.undo_many(backups))
             return False
@@ -554,6 +561,12 @@ class ConnectPage:
         self.collect()
         self.refresh_overview()
         self.refresh_map()
+        self.refresh_setup()
+        if self.page_name() == "models" and self.models_state is not None:
+            rt = next((r for r in self.inventory.runtimes if r.key == self.models_state["rt"].key), None)
+            if rt is not None:
+                self.models_state["rt"] = rt
+                self.fill_model_list(rt)
 
     def on_map_pick_model(self, agent_id: str, runtime_id: str, model: str):
         """A model clicked while an agent connected to its local LLM is selected:

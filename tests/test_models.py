@@ -208,3 +208,37 @@ class LmStudioAutoContextTest(unittest.TestCase):
         import context_ctl as c
         self.assertEqual(c.lmstudio_auto_context("other", 24 * 2**30, self.root, self.defaults), (0, None, "", ""))
         self.assertEqual(c.lmstudio_auto_context("m", 0, self.root, self.defaults), (0, None, "", ""))
+
+
+class DownloadFolderTest(unittest.TestCase):
+    def test_download_gguf_into_chosen_folder_creates_missing_dirs_and_links(self):
+        from pathlib import Path
+        import install_ctl
+        import models_ctl
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            chosen = root / "custom/sub"
+            router = root / "llama.cpp-router"          # does not exist yet
+            entry = models_ctl.GgufFile("demo.gguf", ["demo.gguf"], 4)
+            old_dl = install_ctl.download
+
+            def fake_download(_url, target, _size, *_rest):
+                target.write_bytes(b"GGUF")
+            install_ctl.download = fake_download
+            try:
+                out = models_ctl.download_gguf("llamacpp", router, "owner/repo", entry, lambda *_: None,
+                                               lambda: False, into=chosen)
+                self.assertEqual(out, chosen / "demo.gguf")
+                self.assertTrue(out.is_file())
+                self.assertTrue((router / "demo.gguf").is_symlink())
+                self.assertEqual((router / "demo.gguf").resolve(), out.resolve())
+
+                # Also works when runtime has no models_dir yet (e.g. LM Studio).
+                chosen2 = root / "lm-custom"
+                out2 = models_ctl.download_gguf("lmstudio", None, "owner/repo", entry, lambda *_: None,
+                                                lambda: False, into=chosen2)
+                self.assertEqual(out2, chosen2 / "demo.gguf")
+                self.assertTrue(out2.is_file())
+            finally:
+                install_ctl.download = old_dl
+

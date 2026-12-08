@@ -157,6 +157,8 @@ def choose_folder(parent, title: str, initial, done):
             except Exception:              # GLib.Error: a folder GTK already lists; that is fine
                 pass
         start = Path(os.path.expanduser(str(initial))) if initial else None
+        while start is not None and not start.is_dir() and start != start.parent:
+            start = start.parent
         if start is not None and start.is_dir():
             try:
                 dialog.set_current_folder(Gio.File.new_for_path(str(start)))

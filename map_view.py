@@ -47,6 +47,7 @@ import graph as graph_model
 import map_3d
 import usage_box
 from glyphs import MCP_GLYPHS, glyph
+from i18n import _
 
 import gi
 
@@ -144,7 +145,8 @@ class MapView(Gtk.DrawingArea):
         self.status_rects = {}
         self.on_status = None
         self.on_add = None       # on_add(kind, target): a card's + card ("mcp", "skills", "model" + runtime key)
-        self.add_rects = {}      # card key -> ((x, y, w, h), (kind, target))
+        self.add_rects = {}      # card key -> [((x, y, w, h), (kind, target)), ...]
+        self.add_model_runtimes = None  # optional set of runtime keys that support adding models
         # Programs switched on but not installed: card key -> [(kind, command, name, add-on id)], shown
         # as dashed rows with a menu (Install…, Add-on…, Switch off); on_missing(item, rect) opens it.
         self.missing = {}
@@ -591,26 +593,67 @@ class MapView(Gtk.DrawingArea):
         key = self.group_key(nodes[0])
         return 0 if key in self.collapsed else len(self.card_nodes(key, nodes))
 
-    def add_of(self, nodes):
-        """(kind, target) of a card's + card (Maprisma's MapAddCard), or None: MCP servers and skills
-        always, a model folder's card when a local LLM serves its models (Add model for it). Only while
-        the app takes them (on_add), and not on a folded card."""
+    def adds_of(self, nodes) -> list[tuple[str, str]]:
+        """[(kind, target), ...] of a card's + cards (Maprisma's MapAddCard): MCP servers and skills
+        always, a model folder's card for each local LLM that serves its models (Add model for it).
+        Only while the app takes them (on_add), and not on a folded card."""
         if getattr(self, "on_add", None) is None or not nodes:
-            return None
+            return []
         key = self.group_key(nodes[0])
         if key in self.collapsed:
-            return None
+            return []
         if key in ("mcp", "mcp-online"):
-            return "mcp", ""
+            return [("mcp", "")]
         if key == "skills":
-            return "skills", ""
+            return [("skills", "")]
         if key.startswith("models:"):
             ids = {n.id for n in nodes}
-            runtime = next((e.source for e in self.graph.edges
-                            if e.kind == "serves" and e.target in ids and e.source.startswith("runtime:")), None)
-            if runtime is not None:
-                return "model", runtime.partition(":")[2]
-        return None
+            allowed = getattr(self, "add_model_runtimes", None)
+            runtimes = []
+            for e in self.graph.edges:
+                if e.kind == "serves" and e.target in ids and e.source.startswith("runtime:"):
+                    rt_key = e.source.partition(":")[2]
+                    if (allowed is None or rt_key in allowed) and rt_key not in runtimes:
+                        runtimes.append(rt_key)
+            return [("model", rt_key) for rt_key in runtimes]
+        return []
+
+    def add_of(self, nodes):
+        """First (kind, target) of a card's + card, or None."""
+        adds = self.adds_of(nodes)
+        return adds[0] if adds else None
+
+    def empty_model_runtimes(self) -> list[str]:
+        """Installed local LLMs on the map that have no model card in column 3 yet (0 models):
+        they still get + Add model rows in a Local models card so adding a model stays one click away."""
+        if getattr(self, "on_add", None) is None or self.graph is None:
+            return []
+        layers = getattr(self, "layers", {"models"})
+        mode_off = getattr(self, "mode_off", set())
+        if "models" not in (layers - mode_off):
+            return []
+        shown_models = {n.id for n in self.shown(3) if n.kind == "model"}
+        served = {e.source.partition(":")[2] for e in self.graph.edges
+                  if e.kind == "serves" and e.source.startswith("runtime:") and e.target in shown_models}
+        allowed = getattr(self, "add_model_runtimes", None)
+        missing_rts = []
+        for node in self.graph.column(2):
+            if node.kind != "runtime" or node.status in ("missing", "not_installed"):
+                continue
+            rt_key = node.id.partition(":")[2]
+            if allowed is not None and rt_key not in allowed:
+                continue
+            if rt_key not in served and rt_key not in missing_rts:
+                missing_rts.append(rt_key)
+        return missing_rts
+
+    def empty_models_card_height(self) -> int:
+        runtimes = self.empty_model_runtimes()
+        if not runtimes:
+            return 0
+        if "models-local" in self.collapsed:
+            return CARD_HEAD
+        return GROUP_LABEL_H + len(runtimes) * ADD_H + max(0, len(runtimes) - 1) * NODE_GAP + CARD_PAD
 
     def card_box_height(self, nodes) -> int:
         """A card's height with its boxes and its + card."""
@@ -618,13 +661,30 @@ class MapView(Gtk.DrawingArea):
         if not rows:
             return self.card_height(rows)
         extra = len(getattr(self, "missing", {}).get(self.group_key(nodes[0]), []))
-        return self.card_height(rows) + (extra + (1 if self.add_of(nodes) else 0)) * (ADD_H + NODE_GAP)
+        adds = self.adds_of(nodes) if hasattr(self, "adds_of") else ([self.add_of(nodes)] if self.add_of(nodes) else [])
+        return self.card_height(rows) + (extra + len(adds)) * (ADD_H + NODE_GAP)
+
+    def online_model_in_use(self, index: int, edge, nodes: dict, active_edges: set) -> bool:
+        """Whether an online cloud->model serves edge belongs to a model an agent actually uses."""
+        if index in active_edges or edge.target in getattr(self, "defaults", ()):
+            return True
+        node = nodes.get(edge.target)
+        return bool(node is not None and (node.active or node.status == "running"))
 
     def node_used(self, node_id: str) -> bool:
-        """Connected (a line other than an offer) or pinned: what a card's filter keeps."""
+        """Connected (a line other than an offer or an unused online model's serves) or pinned."""
         if node_id in self.pinned:
             return True
-        return any(e.kind != "offer" and node_id in (e.source, e.target) for e in self.graph.edges)
+        nodes = {n.id: n for n in self.graph.nodes}
+        active_edges = {i for s in getattr(self, "active", {}).values() for i in s}
+        for i, e in enumerate(self.graph.edges):
+            if e.kind == "offer" or node_id not in (e.source, e.target):
+                continue
+            if e.kind == "serves" and e.source.startswith("cloud:") and not e.failed \
+                    and not self.online_model_in_use(i, e, nodes, active_edges):
+                continue
+            return True
+        return False
 
     def card_nodes(self, key: str, nodes) -> list:
         """A card's boxes as shown: all, or with its filter on (Maprisma's "Show only what is connected
@@ -715,8 +775,12 @@ class MapView(Gtk.DrawingArea):
 
     def column_height(self, column: int) -> int:
         """The height of a column's cards that stay in it (a card moved by hand is out of it)."""
-        groups = [g for g in self.groups(column) if self.group_key(g[0]) not in self.cards]
-        return sum(self.card_box_height(g) for g in groups) + max(0, len(groups) - 1) * GROUP_GAP
+        heights = [self.card_box_height(g) for g in self.groups(column) if self.group_key(g[0]) not in self.cards]
+        if column == 3 and "models-local" not in self.cards and hasattr(self, "empty_models_card_height"):
+            empty_h = self.empty_models_card_height()
+            if empty_h:
+                heights.append(empty_h)
+        return sum(heights) + max(0, len(heights) - 1) * GROUP_GAP
 
     def needed_height(self) -> int:
         if self.graph is None:
@@ -727,6 +791,8 @@ class MapView(Gtk.DrawingArea):
                 key = self.group_key(nodes[0])
                 if key in self.cards:      # a card moved down by hand: the map is as tall as needed
                     height = max(height, self.cards[key][1] + self.card_box_height(nodes) + PAD)
+        if "models-local" in self.cards and hasattr(self, "empty_model_runtimes") and self.empty_model_runtimes():
+            height = max(height, self.cards["models-local"][1] + self.empty_models_card_height() + PAD)
         return int(height)
 
     # --- layout -----------------------------------------------------------------------
@@ -772,7 +838,8 @@ class MapView(Gtk.DrawingArea):
         if self.graph is None:
             return 0, 0
         # Only columns with something to show take room; they share the width.
-        active = [c for c in range(4) if self.shown(c)]
+        empty_rts_all = self.empty_model_runtimes() if hasattr(self, "empty_model_runtimes") else []
+        active = [c for c in range(4) if self.shown(c) or (c == 3 and empty_rts_all)]
         count = max(1, len(active))
         # Arrows between agents run along the left of their card: room for them when it is the first.
         room = AGENT_LINK_ROOM if self.agent_links and active and active[0] == 1 else 0
@@ -825,8 +892,13 @@ class MapView(Gtk.DrawingArea):
                     y += card_h + GROUP_GAP
                 self.card_rects[key] = (cx, cy, card_w, card_h)
                 title, detail = self.group_title(nodes)
+                installed_n = sum(1 for n in nodes if n.kind != "more" and n.status != "missing")
+                missing_n = sum(1 for n in nodes if n.kind != "more" and n.status == "missing")
+                if not hasattr(self, "group_missing"):
+                    self.group_missing = {}
+                self.group_missing[key] = missing_n
                 self.group_labels.append((key, (cx, cy, card_w, card_h), title, detail,
-                                          sum(1 for n in nodes if n.kind != "more"), nodes[0].kind))
+                                          installed_n, nodes[0].kind))
                 by = cy + GROUP_LABEL_H
                 for node in (nodes if key in self.collapsed else self.card_nodes(key, nodes)):
                     if key in self.collapsed:
@@ -837,15 +909,40 @@ class MapView(Gtk.DrawingArea):
                     self.boxes[node.id] = (cx + CARD_PAD, by, column_w, NODE_H)
                     by += NODE_H + NODE_GAP
                 if key not in self.collapsed and self.card_rows(nodes):
-                    # Programs switched on but not installed (Maprisma's MapMissingCard), then the + card.
+                    # Programs switched on but not installed (Maprisma's MapMissingCard), then the + cards.
                     for item in self.missing.get(key, []):
                         self.missing_rects[(item[0], item[1])] = ((cx + CARD_PAD, by, column_w, ADD_H), item)
                         by += ADD_H + NODE_GAP
-                    add = self.add_of(nodes)
-                    if add is not None:
-                        self.add_rects[key] = ((cx + CARD_PAD, by, column_w, ADD_H), add)
+                    adds = self.adds_of(nodes) if hasattr(self, "adds_of") else ([self.add_of(nodes)] if self.add_of(nodes) else [])
+                    if adds:
+                        self.add_rects[key] = []
+                        for add in adds:
+                            self.add_rects[key].append(((cx + CARD_PAD, by, column_w, ADD_H), add))
+                            by += ADD_H + NODE_GAP
                 if column == 3 and nodes[0].group:
                     self.group_rects[nodes[0].group] = (cx, cy, card_w, card_h)
+            if column == 3 and empty_rts_all:
+                key = "models-local"
+                card_h = self.empty_models_card_height()
+                if key in self.cards:
+                    cx, cy = self.cards[key]
+                    cx = max(0.0, min(float(cx), width - card_w))
+                    cy = max(0.0, float(cy))
+                else:
+                    cx, cy = x - CARD_PAD, y
+                    y += card_h + GROUP_GAP
+                self.card_rects[key] = (cx, cy, card_w, card_h)
+                if not hasattr(self, "group_missing"):
+                    self.group_missing = {}
+                self.group_missing[key] = 0
+                title = self.group_titles.get("models", "Models")
+                self.group_labels.append((key, (cx, cy, card_w, card_h), title, _("Local"), 0, "model"))
+                if key not in self.collapsed:
+                    by = cy + GROUP_LABEL_H
+                    self.add_rects[key] = []
+                    for rt_key in empty_rts_all:
+                        self.add_rects[key].append(((cx + CARD_PAD, by, column_w, ADD_H), ("model", rt_key)))
+                        by += ADD_H + NODE_GAP
             x += column_w + gap
         # Drawn in this order (the last on top): cards in their columns, then the ones moved by hand,
         # the latest last (self.cards keeps that order).
@@ -1702,7 +1799,7 @@ class MapView(Gtk.DrawingArea):
         if missing is not None and self.on_missing is not None:
             self.on_missing(missing[1], self.to_pixels(missing[0]))     # Install…, Add-on…, Switch off
             return
-        added = next((add for (ax, ay, aw, ah), add in self.add_rects.values()
+        added = next((add for entries in self.add_rects.values() for (ax, ay, aw, ah), add in entries
                       if ax <= x <= ax + aw and ay <= y <= ay + ah), None)
         if added is not None and self.on_add is not None:
             self.on_add(*added)                       # a card's + card
@@ -1831,12 +1928,14 @@ class MapView(Gtk.DrawingArea):
         to those models and the agents' lines to it are violet (EDGE_COLORS["models"]): it keeps
         several models loaded at once, or swaps them (model_slots). One model only: the usual lines."""
         index = {(e.source, e.target): i for i, e in enumerate(graph.edges)}
+        nodes = {n.id: n for n in graph.nodes}
         tints = {}
         for runtime in (n.id for n in graph.nodes if n.kind == "runtime"):
             users = {}                               # model id -> agent ids
             for edge in graph.edges:
                 if edge.kind == "default" and (runtime, edge.target) in index \
                         and graph.edges[index[(runtime, edge.target)]].kind == "serves" \
+                        and not (edge.target in nodes and nodes[edge.target].status == "missing") \
                         and (edge.source, runtime) in index and graph.edges[index[(edge.source, runtime)]].kind == "uses":
                     users.setdefault(edge.target, []).append(edge.source)
             if len(users) < 2:
@@ -2202,6 +2301,7 @@ class MapView(Gtk.DrawingArea):
         collab = self.collab_edges()
         markers = []                 # failed lines: a "!" on each, drawn over all lines
         dimmed = {n.id for n in self.graph.nodes if n.dim and n.kind == "subagent"}
+        nodes_by_id = {n.id: n for n in self.graph.nodes}
         drawn = set()                # edge indexes drawn this time
         for index in order:
             edge = self.graph.edges[index]
@@ -2209,6 +2309,12 @@ class MapView(Gtk.DrawingArea):
                 continue
             if edge.kind == "offer" and (lit_edges is None or index not in lit_edges):
                 continue                     # what an agent could switch to: only while it is in view
+            if edge.kind == "serves" and edge.source.startswith("cloud:") and not edge.failed \
+                    and not self.online_model_in_use(index, edge, nodes_by_id, active_edges):
+                continue                     # available online models have no connection line until in use
+            target_node = nodes_by_id.get(edge.target)
+            missing_target = edge.kind == "serves" and not edge.failed \
+                and target_node is not None and target_node.status == "missing"
             x1, y1, x2, y2 = self.edge_points(edge)
             bend = (x2 - x1) * 0.5
             picked = (edge.source, edge.target) == self.selected_edge
@@ -2233,6 +2339,10 @@ class MapView(Gtk.DrawingArea):
                 line_w = 3.2 if picked else 2.4
                 cr.set_line_cap(cairo.LINE_CAP_ROUND)
                 dash = [0.1, 5]
+            elif missing_target:
+                line_rgba = self.color("red", max(alpha, 0.85) if not (lit_edges is not None and alpha < 0.5) else alpha)
+                line_w = 3.2 if picked else 2.4
+                dash = [5, 4]
             else:
                 # Loaded in its local LLM but no agent's: solid and light (EDGE_COLORS["loaded"]).
                 # Agents on different models: violet; the one picked agent's own path stays in the accent;
@@ -2389,7 +2499,7 @@ class MapView(Gtk.DrawingArea):
                 hiding.append((map_3d.top_rounded(x, y, w, CARD_HEAD, radius), layer, None))
                 rows = [rect for rect, item in self.missing_rects.values() if item in self.missing.get(key, [])]
                 if key in self.add_rects:
-                    rows.append(self.add_rects[key][0])
+                    rows.extend(rect for rect, _add in self.add_rects[key])
                 hiding += [((*rect, self.radius), layer, None) for rect in rows]
             mine = []                # (cable, from t, to t) of this layer, the part to paint
             under_ends = {}          # cable -> the cards over its ends (its caps stay under them too)
@@ -2542,13 +2652,14 @@ class MapView(Gtk.DrawingArea):
         bottom right."""
         selected = node.id in self.selected
         running = node.status == "running"
+        missing = node.status == "missing"
         dim_factor = 0.4 if faded else 1.0
         joined = lit_nodes is not None and node.id in lit_nodes
         focused = node.id == getattr(self, "focused", None)
         framed = node.id == self.hover or selected or joined or focused
         tint = ("accent", 0.22 * dim_factor) if running else ("fg", (0.07 if node.kind == "agent" else 0.045) * dim_factor)
         pal = self.palette_3d()
-        recessed = map_3d.recessed(faded and not focused, node.dim, joined or node.id == self.hover or selected
+        recessed = map_3d.recessed(faded and not focused, node.dim or missing, joined or node.id == self.hover or selected
                                    or focused)
         elevated = (node.id == self.hover or selected or running or focused) and not recessed
         if pal is not None:
@@ -2569,10 +2680,14 @@ class MapView(Gtk.DrawingArea):
             self.rounded(cr, x, y, w, h, self.radius)
         else:
             cr.fill_preserve()
-        border = "accent" if framed or running else "fg"
-        cr.set_source_rgba(*self.color(border, (0.9 if framed else 0.6 if running else 0.16) * (0.3 if faded else 1)))
-        cr.set_line_width(3 if selected or focused else 2 if framed else 1.2 if running else 1)
+        border = "accent" if framed or running else "red" if missing else "fg"
+        cr.set_source_rgba(*self.color(border, (0.9 if framed else 0.75 if missing else 0.6 if running else 0.16)
+                                       * (0.3 if faded else 1)))
+        cr.set_line_width(3 if selected or focused else 2 if framed else 1.4 if missing else 1.2 if running else 1)
+        if missing and not (selected or focused):
+            cr.set_dash([4, 3])
         cr.stroke()
+        cr.set_dash([])
         if focused:
             self.draw_pulse(cr, x, y, w, h)
         use = self.runtime_use(node)
@@ -2630,7 +2745,8 @@ class MapView(Gtk.DrawingArea):
             layout.set_width(int((w - 16) * Pango.SCALE))
             layout.set_font_description(Pango.FontDescription.from_string("Sans 8"))
             layout.set_text(detail, -1)
-            cr.set_source_rgba(*self.color("outside" if outside and not node.detail else "dim", alpha))
+            cr.set_source_rgba(*self.color("red" if missing else "outside" if outside and not node.detail else "dim",
+                                           max(alpha, 0.85) if missing and not faded else alpha))
             cr.move_to(x + 8, y + 26)
             PangoCairo.show_layout(cr, layout)
         layout.set_width(-1)
@@ -2734,7 +2850,9 @@ class MapView(Gtk.DrawingArea):
         """The kind's or agent's icon before the name (Uwe, 2026-11-11: Maprisma's box with a small icon in
         place of its drag handle), in the colour of the kind's lines; a stopped local LLM's in yellow."""
         tone = TILE_TONES.get(node.kind, "accent")
-        if node.status in ("stopped", "noserver"):
+        if node.status == "missing":
+            tone = "red"
+        elif node.status in ("stopped", "noserver"):
             tone = "yellow"
         text, font = self.tile_glyph(node)
         colour = self.color(tone if tone != "muted" else "fg", alpha)
@@ -2831,28 +2949,31 @@ class MapView(Gtk.DrawingArea):
             self.draw_chevron(cr, x + 12, y + CARD_HEAD / 2, folded)
             gx = x + 24
             fx = x + w - 20
-            self.filter_rects[key] = (fx - 4, y, 20, CARD_HEAD)
-            on = key in self.used_only
-            cr.set_source_rgba(*self.color("accent" if on else "dim", 0.95))
-            cr.new_path()
-            fy = y + CARD_HEAD / 2 - 5
-            cr.move_to(fx, fy)
-            cr.line_to(fx + 11, fy)
-            cr.line_to(fx + 7, fy + 5)
-            cr.line_to(fx + 7, fy + 10)
-            cr.line_to(fx + 4, fy + 9)
-            cr.line_to(fx + 4, fy + 5)
-            cr.close_path()
-            cr.fill() if on else (cr.set_line_width(1.1), cr.stroke())
+            if key != "models-local":
+                self.filter_rects[key] = (fx - 4, y, 20, CARD_HEAD)
+                on = key in self.used_only
+                cr.set_source_rgba(*self.color("accent" if on else "dim", 0.95))
+                cr.new_path()
+                fy = y + CARD_HEAD / 2 - 5
+                cr.move_to(fx, fy)
+                cr.line_to(fx + 11, fy)
+                cr.line_to(fx + 7, fy + 5)
+                cr.line_to(fx + 7, fy + 10)
+                cr.line_to(fx + 4, fy + 9)
+                cr.line_to(fx + 4, fy + 5)
+                cr.close_path()
+                cr.fill() if on else (cr.set_line_width(1.1), cr.stroke())
+            missing_n = getattr(self, "group_missing", {}).get(key, 0)
+            badge = f"{count} · " + _("{0} missing").format(missing_n) if missing_n else str(count)
             layout.set_width(-1)
             layout.set_font_description(Pango.FontDescription.from_string("Sans Bold 8"))
-            layout.set_text(str(count), -1)
+            layout.set_text(badge, -1)
             cw, ch = layout.get_pixel_size()
-            bx = fx - 10 - cw - 8
+            bx = (x + w - 10 if key == "models-local" else fx - 10) - cw - 8
             self.rounded(cr, bx, y + (CARD_HEAD - ch - 2) / 2, cw + 8, ch + 2, (ch + 2) / 2)
-            cr.set_source_rgba(*self.color("fg", 0.10))
+            cr.set_source_rgba(*self.color("red", 0.18) if missing_n else self.color("fg", 0.10))
             cr.fill()
-            cr.set_source_rgba(*self.color("dim"))
+            cr.set_source_rgba(*self.color("red", 0.95) if missing_n else self.color("dim"))
             cr.move_to(bx + 4, y + (CARD_HEAD - ch) / 2)
             PangoCairo.show_layout(cr, layout)
             room = bx - 8 - gx
@@ -2905,41 +3026,41 @@ class MapView(Gtk.DrawingArea):
         layout.set_width(-1)
 
     def draw_add_card(self, cr, layout, key):
-        """A card's + card at its end (Maprisma's MapAddCard): dashed, + in the accent colour, what it
-        adds and where from; before it the programs not installed yet."""
+        """A card's + card(s) at its end (Maprisma's MapAddCard): dashed, + in the accent colour, what
+        each adds and where from; before them the programs not installed yet."""
         self.draw_missing(cr, layout, key)
         if key not in self.add_rects:
             return
-        (x, y, w, h), (kind, target) = self.add_rects[key]
-        self.rounded(cr, x, y, w, h, self.radius)
-        cr.set_source_rgba(*self.color("fg", 0.4))
-        cr.set_line_width(1)
-        cr.set_dash([4, 3])
-        cr.stroke()
-        cr.set_dash([])
-        label, hint = self.add_texts.get(kind, ("", ""))
-        if kind == "model":
-            name = next((n.label for n in self.graph.nodes if n.id == f"runtime:{target}"), target)
-            hint = hint.format(name)
-        layout.set_width(-1)
-        layout.set_font_description(Pango.FontDescription.from_string("Sans Bold 12"))
-        layout.set_text("+", -1)
-        cr.set_source_rgba(*self.color("accent"))
-        cr.move_to(x + 10, y + (h - layout.get_pixel_size()[1]) / 2)
-        PangoCairo.show_layout(cr, layout)
-        layout.set_ellipsize(Pango.EllipsizeMode.END)
-        layout.set_width(int((w - 40) * Pango.SCALE))
-        layout.set_font_description(Pango.FontDescription.from_string("Sans Bold 8.5"))
-        layout.set_text(label, -1)
-        cr.set_source_rgba(*self.color("fg", 0.9))
-        cr.move_to(x + 28, y + 4)
-        PangoCairo.show_layout(cr, layout)
-        layout.set_font_description(Pango.FontDescription.from_string("Sans 7.5"))
-        layout.set_text(hint, -1)
-        cr.set_source_rgba(*self.color("dim"))
-        cr.move_to(x + 28, y + 18)
-        PangoCairo.show_layout(cr, layout)
-        layout.set_width(-1)
+        for (x, y, w, h), (kind, target) in self.add_rects[key]:
+            self.rounded(cr, x, y, w, h, self.radius)
+            cr.set_source_rgba(*self.color("fg", 0.4))
+            cr.set_line_width(1)
+            cr.set_dash([4, 3])
+            cr.stroke()
+            cr.set_dash([])
+            label, hint = self.add_texts.get(kind, ("", ""))
+            if kind == "model":
+                name = next((n.label for n in self.graph.nodes if n.id == f"runtime:{target}"), target)
+                hint = hint.format(name)
+            layout.set_width(-1)
+            layout.set_font_description(Pango.FontDescription.from_string("Sans Bold 12"))
+            layout.set_text("+", -1)
+            cr.set_source_rgba(*self.color("accent"))
+            cr.move_to(x + 10, y + (h - layout.get_pixel_size()[1]) / 2)
+            PangoCairo.show_layout(cr, layout)
+            layout.set_ellipsize(Pango.EllipsizeMode.END)
+            layout.set_width(int((w - 40) * Pango.SCALE))
+            layout.set_font_description(Pango.FontDescription.from_string("Sans Bold 8.5"))
+            layout.set_text(label, -1)
+            cr.set_source_rgba(*self.color("fg", 0.9))
+            cr.move_to(x + 28, y + 4)
+            PangoCairo.show_layout(cr, layout)
+            layout.set_font_description(Pango.FontDescription.from_string("Sans 7.5"))
+            layout.set_text(hint, -1)
+            cr.set_source_rgba(*self.color("dim"))
+            cr.move_to(x + 28, y + 18)
+            PangoCairo.show_layout(cr, layout)
+            layout.set_width(-1)
 
     def status_at(self, x, y):
         """The column whose state symbol is at (x, y), or None."""
@@ -2960,7 +3081,7 @@ class MapView(Gtk.DrawingArea):
         available (or found on this PC), and Expand (⤢) to the column's own page. A column with nothing
         on it yet: a dashed card that says so."""
         for column, (x, y, w, h) in self.summaries.items():
-            on = sum(1 for n in self.shown(column) if n.kind != "more" and not n.dim)
+            on = sum(1 for n in self.shown(column) if n.kind != "more" and not n.dim and n.status != "missing")
             available, found = self.summary_counts(column) if self.summary_counts is not None else (0, 0)
             empty = on == 0
             pal = self.palette_3d()

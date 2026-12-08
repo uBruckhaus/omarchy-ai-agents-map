@@ -370,15 +370,21 @@ def _private_folder(path: Path) -> bool:
     return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022
 
 
-def download_gguf(runtime_key: str, models_dir: Path, repo: str, entry: GgufFile, progress, cancelled,
+def download_gguf(runtime_key: str, models_dir: Path | None, repo: str, entry: GgufFile, progress, cancelled,
                   base: str = HF, into: Path | None = None) -> Path:
-    """into: a folder chosen on Setup (a folder card's Add model); llama.cpp and KoboldCpp, which read
+    """into: a folder chosen on Setup or in the Models dialog; llama.cpp and KoboldCpp, which read
     one flat folder, get a link in their model folder when it is another one."""
-    folder, link_dir = gguf_target(runtime_key, models_dir, repo)
     if into is not None:
         folder = into
-        same = Path(os.path.realpath(into)) == Path(os.path.realpath(models_dir))
-        link_dir = models_dir if llm_engine.layout(runtime_key) == "flat" and not same else None
+        if models_dir is not None:
+            same = Path(os.path.realpath(into)) == Path(os.path.realpath(models_dir))
+            link_dir = models_dir if llm_engine.layout(runtime_key) == "flat" and not same else None
+        else:
+            link_dir = None
+    else:
+        if models_dir is None:
+            raise ValueError("no model folder configured")
+        folder, link_dir = gguf_target(runtime_key, models_dir, repo)
     folder.mkdir(parents=True, exist_ok=True)
     done = 0
     first = None
@@ -392,6 +398,7 @@ def download_gguf(runtime_key: str, models_dir: Path, repo: str, entry: GgufFile
                                  progress, cancelled, done, entry.size)
         done += size
     if link_dir is not None:
+        link_dir.mkdir(parents=True, exist_ok=True)
         for path in entry.paths:
             link = link_dir / Path(path).name
             if not link.exists():

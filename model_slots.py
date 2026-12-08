@@ -58,6 +58,8 @@ def models_in_use(graph) -> dict:
     for edge in graph.edges:
         if edge.kind != "default" or edge.target not in served:
             continue
+        if edge.target in nodes and nodes[edge.target].status == "missing":
+            continue
         agent, model = edge.source, edge.target
         for runtime in served[model]:
             if any(e.source == agent and e.target == runtime and e.kind == "uses" for e in graph.edges):

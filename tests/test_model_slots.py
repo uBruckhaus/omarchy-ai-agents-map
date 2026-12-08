@@ -63,6 +63,12 @@ class PlanTest(unittest.TestCase):
                          {"runtime:llamacpp": {"big": ["Pi"], "small": ["DeepSeek Harness"]}})
         self.assertEqual(model_slots.models_in_use(two_agents(same=True)),
                          {"runtime:llamacpp": {"big": ["Pi", "DeepSeek Harness"]}})
+        # Missing models are excluded so deleted models never trigger multi-model slot warnings.
+        g = two_agents()
+        for n in g.nodes:
+            if n.kind == "model":
+                n.status = "missing"
+        self.assertEqual(model_slots.models_in_use(g), {})
 
     def need(self, engine, same=False):
         return model_slots.plan([RT], model_slots.models_in_use(two_agents(same)), lambda rt: engine)[0]

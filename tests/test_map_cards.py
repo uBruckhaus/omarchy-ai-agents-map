@@ -15,7 +15,8 @@ class Cards:
                  "reorder", "card_height", "column_height", "needed_height", "layout", "column_top",
                  "visible_rows", "group_title", "default_layout", "card_header_at", "card_at",
                  "agent_slots", "agent_width", "text_width", "card_rows", "toggle_card", "make_room",
-                 "card_nodes", "node_used", "add_of", "card_box_height", "order_bar", "moving_box"):
+                 "card_nodes", "node_used", "adds_of", "add_of", "empty_model_runtimes",
+                 "empty_models_card_height", "card_box_height", "order_bar", "moving_box"):
         locals()[name] = M.__dict__[name]
     del name
 
@@ -487,4 +488,37 @@ class UsedOnlyTest(unittest.TestCase):
             view.pinned.add(loose)
             view.layout(1200, 800)
             self.assertIn(loose, view.boxes)
+
+
+class EmptyLocalModelsTest(unittest.TestCase):
+    """Installed local LLMs with 0 models still get + Add model rows in column 3."""
+
+    def test_empty_local_llms_get_add_model_card(self):
+        g = graph.Graph()
+        g.add(graph.Node("cloud:anthropic", 2, "Anthropic", kind="cloud"))
+        g.add(graph.Node("runtime:ollama", 2, "Ollama", kind="runtime", status="stopped"))
+        g.add(graph.Node("runtime:llamacpp", 2, "llama.cpp", kind="runtime", status="stopped"))
+        g.add(graph.Node("model:cloud:anthropic:opus", 3, "opus", kind="model", group=""))
+        g.link("cloud:anthropic", "model:cloud:anthropic:opus", "serves")
+        view = Cards(g)
+        view.on_add = lambda *_a: None
+        view.layout(1200, 800)
+        self.assertIn("models-local", view.card_rects)
+        self.assertEqual([add for _rect, add in view.add_rects["models-local"]],
+                         [("model", "ollama"), ("model", "llamacpp")])
+
+    def test_only_runtimes_without_models_appear_in_local_add_card(self):
+        g = graph.Graph()
+        g.add(graph.Node("runtime:ollama", 2, "Ollama", kind="runtime", status="running"))
+        g.add(graph.Node("runtime:llamacpp", 2, "llama.cpp", kind="runtime", status="stopped"))
+        g.add(graph.Node("model:runtime:ollama:qwen", 3, "qwen", kind="model", group="~/.ollama/models"))
+        g.link("runtime:ollama", "model:runtime:ollama:qwen", "serves")
+        view = Cards(g)
+        view.on_add = lambda *_a: None
+        view.layout(1200, 800)
+        self.assertEqual([add for _rect, add in view.add_rects["models:~/.ollama/models"]],
+                         [("model", "ollama")])
+        self.assertEqual([add for _rect, add in view.add_rects["models-local"]],
+                         [("model", "llamacpp")])
+
 

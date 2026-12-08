@@ -118,6 +118,22 @@ class OnlineTest(unittest.TestCase):
         provider = next(e for e in g.edges if e.target == "cloud:anthropic" and e.kind == "uses")
         self.assertTrue(view.movable_edge(provider))                                  # drag away: sign out
         self.assertTrue(view.link_target_ok("agent:pi", "cloud:anthropic"))           # draw: sign in
+        # Only online models actually in use get a connection line; available-only choices have none.
+        view.online_model_in_use = types.MethodType(map_view.MapView.online_model_in_use, view)
+        view.node_used = types.MethodType(map_view.MapView.node_used, view)
+        view.pinned = []
+        view.defaults = {e.target for e in g.edges if e.kind == "default"}
+        view.active = map_view.MapView.active_paths(g)
+        active_edges = {i for s in view.active.values() for i in s}
+        nodes = {n.id: n for n in g.nodes}
+        opus_i, opus_e = next((i, e) for i, e in enumerate(g.edges)
+                              if e.target == "model:cloud:anthropic:opus" and e.kind == "serves")
+        sonnet_i, sonnet_e = next((i, e) for i, e in enumerate(g.edges)
+                                  if e.target == "model:cloud:anthropic:sonnet" and e.kind == "serves")
+        self.assertTrue(view.online_model_in_use(opus_i, opus_e, nodes, active_edges))
+        self.assertFalse(view.online_model_in_use(sonnet_i, sonnet_e, nodes, active_edges))
+        self.assertTrue(view.node_used("model:cloud:anthropic:opus"))
+        self.assertFalse(view.node_used("model:cloud:anthropic:sonnet"))
 
 
 class AttachTest(unittest.TestCase):

@@ -3322,6 +3322,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                                  "cloud": _("Online providers"), "local": _("Local LLMs"),
                                  "models": _("Models")}
             view.missing = self.map_missing(built)     # switched on, not installed: rows in their cards
+            view.add_model_runtimes = {r.key for r in self.inventory.runtimes
+                                       if r.installed and llm_engine.of(r).models_page}
             view.set_graph(built, headers)
             view.set_layers(self.map_view.layers)
         ids = {n.id for n in built.nodes}
@@ -4717,7 +4719,14 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         elif kind == "skills":
             self.open_add_skills()
         elif kind == "model":
+            if not target:
+                selected_rt = next((nid.partition(":")[2] for nid in getattr(self, "selection", ())
+                                    if nid.startswith("runtime:")), "")
+                target = selected_rt
             rt = next((r for r in self.inventory.runtimes if r.key == target), None)
+            if rt is None and not target:
+                rt = next((r for r in self.inventory.runtimes
+                           if r.installed and llm_engine.of(r).models_page), None)
             if rt is not None:
                 self.open_models(rt)
 
