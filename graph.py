@@ -231,19 +231,27 @@ def online_choices(graph, agent, aid: str, model: str, model_provider: str, loca
     import online_models
     local_keys = {key.lower() for key in providers.connect_keys().values()} | {n.lower() for n in local_names}
     current = f"{model_provider}/{model}" if model and model_provider else ""
+    by_cloud: dict[str, list[str]] = {}
+    cloud_names: dict[str, str] = {}
     for choice in online_models.choices(agent.command, current):
         provider, name = online_models.split(choice)
         if not provider or provider.lower() in local_keys:
             continue                      # a local LLM's models: its own box shows them
         service = provider_name(provider)
         cid = f"cloud:{service.lower()}"
-        graph.add(Node(cid, 2, service, "", "cloud"))
+        cloud_names[cid] = service
+        lst = by_cloud.setdefault(cid, [])
+        if not any(x.lower() == name.lower() for x in lst):
+            lst.append(name)
+    for cid, models_list in by_cloud.items():
+        graph.add(Node(cid, 2, cloud_names[cid], "", "cloud"))
         if not any(e.source == aid and e.target == cid for e in graph.edges):
             graph.link(aid, cid, "offer")
-        mid = f"model:{cid}:{name.lower()}"
-        graph.add(Node(mid, 3, name, "", "model"))
-        if not any(e.source == cid and e.target == mid for e in graph.edges):
-            graph.link(cid, mid, "serves")
+        for name in models_list:
+            mid = f"model:{cid}:{name.lower()}"
+            graph.add(Node(mid, 3, name, "", "model"))
+            if not any(e.source == cid and e.target == mid for e in graph.edges):
+                graph.link(cid, mid, "serves")
 
 
 def split_model(model: str) -> tuple[str, str]:

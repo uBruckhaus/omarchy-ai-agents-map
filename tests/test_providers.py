@@ -48,7 +48,7 @@ class SameTablesAsBeforeTest(unittest.TestCase):
             "gemini": "Google", "github-copilot": "GitHub Copilot", "xai": "xAI", "nous": "Nous Research",
             "openrouter": "OpenRouter", "groq": "Groq", "mistral": "Mistral", "deepseek": "DeepSeek", "deepseek-official": "DeepSeek", "deepseek-account": "DeepSeek",
             "fireworks": "Fireworks", "together": "Together AI", "opencode": "OpenCode Zen", "zai": "Z.ai",
-            "openclaw": "OpenClaw"})
+            "openclaw": "OpenClaw", "radius": "Radius", "google-ai-ultra": "Google"})
 
     def test_installers(self):
         self.assertEqual({k: type(v).__name__ for k, v in install_ctl.INSTALLERS.items()}, {

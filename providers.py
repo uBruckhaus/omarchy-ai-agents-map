@@ -226,4 +226,6 @@ def online_names() -> dict:
         if own.key in shown:
             for pid in own.ids:
                 names.setdefault(pid, shown[own.key])
+    names.setdefault("radius", "Radius")
+    names.setdefault("google-ai-ultra", "Google")
     return names

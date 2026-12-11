@@ -38,6 +38,15 @@ def pi_like(config_dir, details: "ad.Details"):
     for name, url, count in _omp_providers(ad._read(config_dir / "models.yml") or ""):
         if not any(p.name == name for p in details.providers):
             details.providers.append(ad.provider_for_url(name, url, count, active=not provider or name == provider))
+    store = ad.read_json(config_dir / "models-store.json")
+    if isinstance(store, dict):
+        for name, entry in list(store.items())[:50]:
+            if isinstance(entry, dict) and not any(p.name == name for p in details.providers):
+                count = ad._model_count(entry.get("models"))
+                if count > 0:
+                    details.providers.append(ad.provider_for_url(name, "", count,
+                                                                 active=not provider or name == provider,
+                                                                 source="models-store.json"))
 
 
 def _omp_default(text: str) -> str:

@@ -66,16 +66,39 @@ def skills_write(text: str, folder: str, remove: bool) -> str:
 # --- its online models on the map (online_models) ------------------------------------------------
 
 def models_choices(current="", home=None):
-    """"provider/model" of every model its models.json names (the map leaves the local LLMs' out:
-    their boxes show them); built-in providers it was not given a list for are not guessed."""
+    """"provider/model" of every model its models.json and optional models-store.json name (the map
+    leaves the local LLMs' out: their boxes show them); built-in providers it was not given a list
+    for are not guessed."""
     import connect
     from pathlib import Path
-    data = connect._json(connect._read((home or Path.home()) / ".pi/agent/models.json"))
+    root = (home or Path.home()) / ".pi/agent"
     found = []
-    for provider, entry in (data.get("providers") or {}).items():
-        for row in (entry.get("models") if isinstance(entry, dict) else None) or []:
-            if isinstance(row, dict) and isinstance(row.get("id"), str):
-                found.append(f"{provider}/{row['id']}")
+    try:
+        data = connect._json(connect._read(root / "models.json"))
+        provs = data.get("providers") if isinstance(data, dict) else None
+        if isinstance(provs, dict):
+            for provider, entry in list(provs.items())[:50]:
+                rows = entry.get("models") if isinstance(entry, dict) else None
+                if not isinstance(rows, list):
+                    continue
+                for row in rows[:200]:
+                    if isinstance(row, dict) and isinstance(row.get("id"), str):
+                        found.append(f"{provider}/{row['id']}")
+    except Exception:
+        pass
+    try:
+        store = connect._json(connect._read(root / "models-store.json"))
+        if isinstance(store, dict):
+            for provider, entry in list(store.items())[:50]:
+                rows = entry.get("models") if isinstance(entry, dict) else None
+                if not isinstance(rows, list):
+                    continue
+                for row in rows[:200]:
+                    mid = row.get("id") if isinstance(row, dict) else row
+                    if isinstance(mid, str):
+                        found.append(f"{provider}/{mid}")
+    except Exception:
+        pass
     return found
 
 

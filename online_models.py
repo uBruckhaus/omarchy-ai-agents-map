@@ -41,10 +41,18 @@ def target(command: str, service: str, model: str, current: str = "", home: Path
     service (Claude Code, Codex); None when the agent has no such choice."""
     import graph
     found = choices(command, current, home)
+    current_provider, _ = split(current)
+    matches = []
     for choice in found:
         provider, name = split(choice)
         if provider and name == model and graph.provider_name(provider).lower() == service.lower():
-            return choice
+            matches.append((provider, choice))
+    if matches:
+        if current_provider:
+            for provider, choice in matches:
+                if provider.lower() == current_provider.lower():
+                    return choice
+        return matches[0][1]
     return model if model in found and not any(split(c)[0] for c in found) else None
 
 
@@ -87,7 +95,7 @@ def choices(command: str, current: str = "", home: Path | None = None) -> list:
     """The models the agent can be switched to (the one in use first when it is not listed)."""
     switcher = _switcher(command)
     try:
-        found = list(switcher[0](current, home))[:MAX_CHOICES * 4] if switcher is not None else []
+        found = list(switcher[0](current, home))[:800] if switcher is not None else []
     except Exception:              # its settings unreadable or malformed: no choices, the map goes on
         found = []
     found = [c for c in found if isinstance(c, str) and (NAME.fullmatch(c) or QUALIFIED.fullmatch(c))]
