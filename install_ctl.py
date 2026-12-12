@@ -27,6 +27,7 @@ import datetime as dt
 import errno
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -116,8 +117,11 @@ def _nvidia_vram() -> dict:
     for line in out.decode("utf-8", "replace").splitlines() if ok else []:
         bus, _sep, total = line.partition(",")
         try:
-            found[bus.strip().lower()[-12:]] = int(float(total) * 1024 ** 2)
-        except ValueError:
+            mib = float(total.strip())
+            if not math.isfinite(mib) or mib < 0 or mib > 16 * 1024 * 1024:
+                continue
+            found[bus.strip().lower()[-12:]] = int(mib * 1024 ** 2)
+        except (ValueError, OverflowError):
             continue
     return found
 
@@ -146,10 +150,17 @@ def detect_gpu() -> Gpu:
     gpu = Gpu("amd" if vendor == "0x1002" else "nvidia", count=len(same), vram=vram)
     gpu.index = same.index((vendor, vram, _slot)) if len(same) > 1 else None
     try:
-        out = ai_core.read_bounded_output(["lspci"], max_bytes=256 * 1024, timeout=5)[0].decode("utf-8", "replace")
-        names = [l.split(": ", 1)[-1] for l in out.splitlines() if re.search(r"VGA|Display|3D", l)]
-        brand = ("AMD", "ATI") if gpu.vendor == "amd" else ("NVIDIA",)   # not the Intel chip beside it
-        gpu.name = next((n for n in names if any(b in n for b in brand)), "")[:120]
+        out, ok = ai_core.read_bounded_output(["lspci", "-D"], max_bytes=256 * 1024, timeout=5)
+        if ok:
+            lines = [l for l in out.decode("utf-8", "replace").splitlines() if re.search(r"VGA|Display|3D", l)]
+            slot_prefix = _slot.lower() + " "
+            by_slot = next((l.split(": ", 1)[-1] for l in lines if l.lower().startswith(slot_prefix)), "")
+            if by_slot:
+                gpu.name = by_slot[:120]
+            else:
+                names = [l.split(": ", 1)[-1] for l in lines]
+                brand = ("AMD", "ATI") if gpu.vendor == "amd" else ("NVIDIA",)   # not the Intel chip beside it
+                gpu.name = next((n for n in names if any(b in n for b in brand)), "")[:120]
     except (OSError, subprocess.SubprocessError):
         pass
     return gpu
@@ -1101,6 +1112,42 @@ def flatten(folder: Path):
         temp.rmdir()
 
 
+def _verify_tree_links(root: Path):
+    """Ensure every symlink under `root` is relative and stays inside `root` after resolution."""
+    resolved_root = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        for name in (*dirnames, *filenames):
+            entry = base / name
+            if entry.is_symlink():
+                target = os.readlink(entry)
+                if os.path.isabs(target):
+                    raise RuntimeError("archive symlink points outside the install folder")
+                resolved = (base / target).resolve()
+                try:
+                    resolved.relative_to(resolved_root)
+                except ValueError:
+                    raise RuntimeError("archive symlink escapes the install folder") from None
+
+
+def _merge_tree(src: Path, dst: Path):
+    """Move entries from `src` into `dst`, merging real directories without following symlinks."""
+    for child in list(src.iterdir()):
+        target = dst / child.name
+        if child.is_dir() and not child.is_symlink():
+            if target.exists() or target.is_symlink():
+                if not target.is_dir() or target.is_symlink():
+                    raise RuntimeError(f"archive conflict at {child.name}")
+                _merge_tree(child, target)
+                child.rmdir()
+            else:
+                os.replace(child, target)
+        else:
+            if (target.exists() or target.is_symlink()) and target.is_dir() and not target.is_symlink():
+                raise RuntimeError(f"archive conflict at {child.name}")
+            os.replace(child, target)
+
+
 class Ollama(Installer):
     key, name, command, service = "ollama", "Ollama", "ollama", "ollama"
     bin_rel = "bin/ollama"
@@ -1622,14 +1669,16 @@ class LlamaCpp(Installer):
 
     def unpack(self, archive: Path, folder: Path):
         """Each archive has its own top folder (llama-b11706/, cudart-llama-b11706-…/):
-        flattened one at a time, so the CUDA runtime lands beside llama-server."""
-        stage = folder / f".{archive.name}.unpack"
-        shutil.rmtree(stage, ignore_errors=True)
-        extract(archive, stage)
-        flatten(stage)
-        for child in stage.iterdir():
-            os.replace(child, folder / child.name)
-        stage.rmdir()
+        flattened one at a time in a private staging dir outside `folder`, with
+        post-flatten symlink checks, so the CUDA runtime lands beside llama-server."""
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".unpack-") as tmp:
+            stage = Path(tmp)
+            extract(archive, stage)
+            flatten(stage)
+            _verify_tree_links(stage)
+            _merge_tree(stage, folder)
+        _verify_tree_links(folder)
 
     def models_folder(self) -> str:
         return read_env(self.env_file).get("LLAMA_ARG_MODELS_DIR", "")

@@ -1,3 +1,4 @@
+import io
 import os
 import re
 import sys
@@ -799,6 +800,46 @@ class LlamaInstallTest(InstallTest):
             gpu = ic.detect_gpu()
         self.assertEqual((gpu.vendor, gpu.vram), ("nvidia", 4096 * 1024 ** 2))
         self.assertIn("T1200", gpu.name)
+
+    def test_llamacpp_unpack_blocks_post_flatten_symlink_escape(self):
+        inst = ic.LlamaCpp()
+        archive = self.home / "escape.tgz"
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo("llama-b1/escape")
+            info.type = tarfile.SYMTYPE
+            info.linkname = ".."
+            tar.addfile(info)
+        dest = self.home / "llama/b1-cuda"
+        dest.mkdir(parents=True)
+        with self.assertRaises(RuntimeError):
+            inst.unpack(archive, dest)
+
+    def test_llamacpp_unpack_ignores_preexisting_staging_symlink_and_keeps_valid_symlinks(self):
+        inst = ic.LlamaCpp()
+        dest = self.home / "llama/b1-cuda"
+        other = dest / "other"
+        other.mkdir(parents=True)
+        # Even if a previous archive left a symlink at the old staging path, unpack uses a private temp dir.
+        (dest / ".cudart.tgz.unpack").symlink_to("other")
+        archive = self.home / "cudart.tgz"
+        with tarfile.open(archive, "w:gz") as tar:
+            data = b"so\n"
+            f = tarfile.TarInfo("cudart-b1/libcudart.so.12.8")
+            f.size = len(data)
+            tar.addfile(f, io.BytesIO(data))
+            link = tarfile.TarInfo("cudart-b1/libcudart.so.12")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "libcudart.so.12.8"
+            tar.addfile(link)
+        inst.unpack(archive, dest)
+        self.assertTrue((dest / "libcudart.so.12.8").exists())
+        self.assertTrue((dest / "libcudart.so.12").is_symlink())
+        self.assertEqual(list(other.iterdir()), [])
+
+    def test_nvidia_vram_skips_malformed_values(self):
+        bad = b"00000000:01:00.0, inf\n00000000:02:00.0, -512\n00000000:03:00.0, 8192\n"
+        with mock.patch.object(ic.ai_core, "read_bounded_output", return_value=(bad, True)):
+            self.assertEqual(ic._nvidia_vram(), {"0000:03:00.0": 8192 * 1024 ** 2})
 
     def test_default_builds(self):
         llama = ic.LlamaCpp()
