@@ -192,21 +192,13 @@ class LlamaWithoutModelFilesTest(unittest.TestCase):
                          "llama.cpp is running — no models in /data/models yet.")
         self.assertEqual(llm_engine.DEFAULT.running_without_models(rt), "")
 
-    def test_start_adds_the_guard_lines_first(self):
+    def test_start_does_not_migrate_unit_silently(self):
         import install_ctl
         rt = self.runtime()
         order = []
-        with mock.patch.object(install_ctl, "migrate_llama_unit", lambda: order.append("migrate")), \
+        with mock.patch.object(install_ctl, "migrate_llama_unit", lambda *a, **kw: order.append("migrate")), \
                 mock.patch.object(llm_engine, "_run", lambda argv: (order.append(argv[-1]), (True, ""))[1]):
-            runtime_ctl.start(rt)
-        self.assertEqual(order, ["migrate", "llama-server.service"])
-        order.clear()
-
-        def broken():
-            raise RuntimeError("x")
-        with mock.patch.object(install_ctl, "migrate_llama_unit", broken), \
-                mock.patch.object(llm_engine, "_run", lambda argv: (order.append(argv[-1]), (True, ""))[1]):
-            self.assertEqual(runtime_ctl.start(rt), (True, ""))            # a failed patch never blocks it
+            self.assertEqual(runtime_ctl.start(rt), (True, ""))
         self.assertEqual(order, ["llama-server.service"])
 
 

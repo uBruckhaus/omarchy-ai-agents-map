@@ -152,16 +152,6 @@ class Engine(llm_engine.LlamaRouter):
     programs = ("llama-server",)
     start_command = "llama-server --models-dir <folder>"
 
-    def start(self, rt):
-        # An older unit of ours gets the model-folder and start-limit lines first (install_ctl).
-        if rt.service == "llama-server":
-            try:                          # never in the way of the start itself
-                import install_ctl
-                install_ctl.migrate_llama_unit()
-            except Exception:                  # noqa: BLE001
-                pass
-        return super().start(rt)
-
     def running_without_models(self, rt):
         # The router lists models.ini sections even when no model file is there (link_check).
         from i18n import _

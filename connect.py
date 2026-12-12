@@ -569,7 +569,7 @@ def undo(folder: Path) -> list[Path]:
         if _read(path) != item["written"]:
             continue            # changed by someone else since: leave it alone
         if item["copy"]:
-            _write(path, (folder / item["copy"]).read_text(encoding="utf-8"), restore_mode=item.get('mode'))
+            _write(path, (folder / item["copy"]).read_bytes().decode("utf-8"), restore_mode=item.get('mode'))
         else:
             with _write_parent(path) as parent:
                 try:

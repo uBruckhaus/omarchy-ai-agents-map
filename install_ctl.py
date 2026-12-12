@@ -22,16 +22,20 @@ Everything here is blocking; the popup runs it on a thread and passes a
 progress(fraction, text) callback and a cancelled() check.
 """
 
+import ctypes
+import datetime as dt
 import errno
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1162,23 +1166,85 @@ def guard_llama_unit_text(text: str) -> str:
         lines[at:at] = new
 
     def section(name: str) -> tuple[int, int] | None:
-        start = next((i for i, line in enumerate(lines) if bare(line) == f"[{name}]"), None)
+        start = None
+        in_cont = False
+        for i, line in enumerate(lines):
+            stripped = bare(line)
+            if stripped.startswith(("#", ";")):
+                continue
+            if not in_cont and stripped == f"[{name}]":
+                start = i
+                break
+            in_cont = line.rstrip("\r").endswith("\\")
         if start is None:
             return None
-        end = next((i for i in range(start + 1, len(lines)) if bare(lines[i]).startswith("[")), len(lines))
+        end = len(lines)
+        in_cont = False
+        for i in range(start + 1, len(lines)):
+            stripped = bare(lines[i])
+            if stripped.startswith(("#", ";")):
+                continue
+            if not in_cont and stripped.startswith("["):
+                end = i
+                break
+            in_cont = lines[i].rstrip("\r").endswith("\\")
         while end > start + 1 and not bare(lines[end - 1]):
             end -= 1                         # after its last line, before the blank line(s)
         return start, end
 
+    def logical_directives() -> list[tuple[str, str]]:
+        """Return (section, logical_line) pairs, joining backslash continuations and ignoring
+        comment lines inside continuations."""
+        out: list[tuple[str, str]] = []
+        sec = ""
+        buf = ""
+        in_cont = False
+        for raw_line in lines:
+            stripped = bare(raw_line)
+            if stripped.startswith(("#", ";")):
+                continue
+            if not in_cont:
+                if not stripped:
+                    continue
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    sec = stripped[1:-1].strip()
+                    continue
+                buf = raw_line.rstrip("\r")
+            else:
+                buf += " " + raw_line.rstrip("\r")
+            if raw_line.rstrip("\r").endswith("\\"):
+                buf = buf[:-1]
+                in_cont = True
+            else:
+                out.append((sec, buf))
+                buf = ""
+                in_cont = False
+        if buf:
+            out.append((sec, buf))
+        return out
+
+    directives = logical_directives()
+    has_start_pre = any(_HAS_START_PRE.match(d) for _sec, d in directives)
+
     found = section("Service")
-    if found is not None and not _HAS_START_PRE.search(text):
+    if found is not None and not has_start_pre:
         start, end = found
-        first = next((i for i in range(start + 1, end) if re.match(r"\s*ExecStart\s*=", lines[i])), end)
+        first = end
+        in_continuation = False
+        for i in range(start + 1, end):
+            stripped = bare(lines[i])
+            if stripped.startswith(("#", ";")):
+                continue
+            if not in_continuation and re.match(r"\s*ExecStart\s*=", lines[i]):
+                first = i
+                break
+            in_continuation = lines[i].rstrip("\r").endswith("\\")
         insert(first, [LLAMA_START_PRE + end_of])
-    joined = "\n".join(lines)
+    directives = logical_directives()
     missing = [line + end_of for line in LLAMA_START_LIMITS
-               if not any(re.search(rf"^\s*{key}\s*=", joined, re.MULTILINE)
-                          for key in _LIMIT_KEYS[line.split("=")[0]])]
+               if not any(re.match(rf"^\s*{key}\s*=", d)
+                          for key in _LIMIT_KEYS[line.split("=")[0]]
+                          for _sec, d in directives)]
     if missing:
         found = section("Unit")
         if found is None:
@@ -1206,47 +1272,305 @@ def _only_added(old: str, new: str) -> bool:
     return i == len(old_lines) and all(line.rstrip("\r") in allowed for line in rest)
 
 
-def _replace_unit(path: Path, text: str, mode: int):
-    """Write the patched unit atomically, as it is (systemd specifiers such as %h, tabs and CRLF
-    stay: the strict check of _write is for the units this app writes from scratch)."""
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}-", dir=str(path.parent))
+@contextmanager
+def _open_existing_parent(path: Path):
+    """Pin an existing trusted parent chain without following symlinks or creating directories."""
+    resolved = ai_core._resolve_private_parent(Path(os.path.abspath(path)).parent)
+    parent = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        ai_core._trusted_private_directory(parent)
+        for part in resolved.parts[1:]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+            os.close(parent)
+            parent = child
+            ai_core._trusted_private_directory(parent)
+        yield parent
+    finally:
+        os.close(parent)
+
+
+def _read_regular_in_dir(dir_fd: int, name: str, limit: int = 256 * 1024) -> tuple[bytes, str, os.stat_result] | None:
+    """Open `name` in `dir_fd` without following symlinks, verify owner and regular file,
+    and read up to `limit` bytes from the same descriptor."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > limit:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            raw = handle.read(limit + 1)
+        if len(raw) > limit:
+            return None
+        return raw, raw.decode("utf-8"), info
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def _same_file_snapshot(info1: os.stat_result, raw1: bytes, info2: os.stat_result, raw2: bytes) -> bool:
+    return (raw1 == raw2
+            and (info1.st_dev, info1.st_ino, info1.st_size, info1.st_mtime_ns, stat.S_IMODE(info1.st_mode))
+            == (info2.st_dev, info2.st_ino, info2.st_size, info2.st_mtime_ns, stat.S_IMODE(info2.st_mode)))
+
+
+_LIBC = ctypes.CDLL(None, use_errno=True)
+_RENAME_EXCHANGE = 2
+
+
+def _rename_exchange(dir_fd: int, first: str, second: str) -> bool:
+    """Atomically exchange two entries in `dir_fd` via renameat2(RENAME_EXCHANGE).
+    Returns False if the OS/filesystem does not support RENAME_EXCHANGE."""
+    fn = getattr(_LIBC, "renameat2", None)
+    if fn is None:
+        return False
+    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    fn.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    rc = fn(dir_fd, os.fsencode(first), dir_fd, os.fsencode(second), _RENAME_EXCHANGE)
+    if rc == 0:
+        return True
+    err = ctypes.get_errno()
+    if err in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+        return False
+    raise OSError(err, os.strerror(err))
+
+
+class MigrationRecoveryError(RuntimeError):
+    """Raised when a race occurred during atomic exchange and the live unit may have changed."""
+
+
+def _replace_unit_checked(parent: int, name: str, text: str, mode: int,
+                          orig_info: os.stat_result, orig_raw: bytes) -> str:
+    """Write `text` atomically in `parent`, keeping systemd specifiers, tabs, CRLF and mode.
+    Requires renameat2(RENAME_EXCHANGE) so the actually displaced file is verified against
+    `(orig_info, orig_raw)`. If a concurrent edit raced the replacement boundary, attempts a
+    verified rollback without ever unlinking a user edit (retaining a recovery file if rollback
+    cannot be verified). Returns a non-empty warning string only for post-commit cleanup/fsync."""
+    new_bytes = text.encode("utf-8")
+    tmp = f".{name}-{secrets.token_hex(16)}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+    scratch_at_tmp = True
+    post_warnings = []
     try:
         with os.fdopen(fd, "wb") as handle:
             os.fchmod(handle.fileno(), mode)
-            handle.write(text.encode("utf-8"))
+            handle.write(new_bytes)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-def migrate_llama_unit(path: Path | None = None) -> bool:
-    """Add the missing guard lines (guard_llama_unit_text) to an existing llama-server unit that AI
-    Agents Map, Asterism or Maprisma installed (its Description says so); anyone else's unit, a
-    link or an unreadable file stays as it is. Nothing else in it changes; drop-ins keep working.
-    True when it was changed (systemd then reloads it)."""
-    path = path or UNIT_DIR / "llama-server.service"
+        current = _read_regular_in_dir(parent, name)
+        if current is None or not _same_file_snapshot(orig_info, orig_raw, current[2], current[0]):
+            raise RuntimeError("Service file changed during migration; review again")
+        if not _rename_exchange(parent, tmp, name):
+            raise RuntimeError("Filesystem does not support safe atomic exchange for unit migration")
+        # Exchange succeeded: `tmp` now holds the displaced file, NOT our scratch file.
+        scratch_at_tmp = False
+        displaced = _read_regular_in_dir(parent, tmp)
+        if displaced is None or not _same_file_snapshot(orig_info, orig_raw, displaced[2], displaced[0]):
+            # Concurrent edit landed right before the exchange: roll back without losing any edit.
+            try:
+                rolled_back = _rename_exchange(parent, tmp, name)
+            except OSError:
+                rolled_back = False
+            if rolled_back:
+                after_rb = _read_regular_in_dir(parent, tmp)
+                if after_rb is not None and after_rb[0] == new_bytes:
+                    try:
+                        os.unlink(tmp, dir_fd=parent)
+                    except OSError:
+                        pass
+                    raise RuntimeError("Service file changed during migration; review again")
+                raise MigrationRecoveryError(
+                    f"Service file changed during migration; both versions kept (recovery file: {tmp})"
+                )
+            raise MigrationRecoveryError(
+                f"Service file changed during migration; live unit may have changed and displaced file is kept at {tmp}"
+            )
+        # Verified exchange committed: any cleanup or fsync failure below is post-commit only.
+        try:
+            os.unlink(tmp, dir_fd=parent)
+        except OSError as error:
+            post_warnings.append(str(error))
+    finally:
+        if scratch_at_tmp:
+            try:
+                os.unlink(tmp, dir_fd=parent)
+            except FileNotFoundError:
+                pass
     try:
-        info = os.lstat(path)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 256 * 1024:
-            return False
-        text = ai_core.read_whole(path, 256 * 1024, follow=False).decode("utf-8")
-    except (OSError, UnicodeDecodeError, ValueError):
-        return False
+        os.fsync(parent)
+    except OSError as error:
+        post_warnings.append(str(error))
+    return "; ".join(post_warnings)
+
+
+def llama_unit_migration_plan(path: Path | None = None) -> tuple[Path, str, str] | None:
+    """Read-only check: return (path, old_text, new_text) when an existing llama-server unit owned
+    by AI Agents Map, Asterism or Maprisma is missing guard lines; else None. Never writes or
+    reloads systemd."""
+    path = Path(path) if path is not None else UNIT_DIR / "llama-server.service"
+    try:
+        with _open_existing_parent(path) as parent:
+            found = _read_regular_in_dir(parent, path.name)
+    except OSError:
+        return None
+    if found is None:
+        return None
+    _raw, text, _info = found
     if not _UNIT_OWNERS.search(text):
-        return False
+        return None
     new = guard_llama_unit_text(text)
     if new == text or not _only_added(text, new):
-        return False
+        return None
+    return path, text, new
+
+
+def _migrate_llama_unit_impl(path: Path | None = None, *, expected_old: str | None = None,
+                             snapshot: tuple[os.stat_result, bytes] | None = None) -> tuple[bool, str]:
+    """Perform the checked replacement and systemd daemon-reload.
+    Returns (changed, post_commit_error). Raises only before the replacement commits."""
+    path = Path(path) if path is not None else UNIT_DIR / "llama-server.service"
     try:
-        _replace_unit(path, new, stat.S_IMODE(info.st_mode) or 0o644)
+        with _open_existing_parent(path) as parent:
+            found = _read_regular_in_dir(parent, path.name)
+            if found is None:
+                if expected_old is not None or snapshot is not None:
+                    raise RuntimeError("Service file changed in the meantime; review again")
+                return False, ""
+            raw1, text, info1 = found
+            if expected_old is not None and text != expected_old:
+                raise RuntimeError("Service file changed in the meantime; review again")
+            if snapshot is not None and not _same_file_snapshot(snapshot[0], snapshot[1], info1, raw1):
+                raise RuntimeError("Service file changed in the meantime; review again")
+            if not _UNIT_OWNERS.search(text):
+                return False, ""
+            new = guard_llama_unit_text(text)
+            if new == text or not _only_added(text, new):
+                return False, ""
+            post_err = _replace_unit_checked(parent, path.name, new, stat.S_IMODE(info1.st_mode) or 0o644, info1, raw1)
+    except RuntimeError:
+        raise
     except OSError:
-        return False
+        if expected_old is not None or snapshot is not None:
+            raise
+        return False, ""
     if path.parent == UNIT_DIR:
-        _systemctl("daemon-reload")
-    return True
+        try:
+            ok, why = _systemctl("daemon-reload")
+            if not ok:
+                post_err = "; ".join(p for p in (post_err, why or "systemctl daemon-reload failed") if p)
+        except Exception as error:            # noqa: BLE001 — write already committed; never discard backup
+            post_err = "; ".join(p for p in (post_err, str(error)) if p)
+    return True, post_err
+
+
+def migrate_llama_unit(path: Path | None = None, *, expected_old: str | None = None) -> bool:
+    """Explicitly add the missing guard lines (guard_llama_unit_text) to an existing llama-server
+    unit that AI Agents Map, Asterism or Maprisma installed (its Description says so); anyone
+    else's unit, a link or an unreadable file stays as it is. Nothing else in it changes; drop-ins
+    keep working. Refuses to overwrite if the file changed since `expected_old` or during
+    migration. True when it was changed (systemd then reloads it)."""
+    changed, _post_err = _migrate_llama_unit_impl(path, expected_old=expected_old)
+    return changed
+
+
+def apply_llama_unit_migration(expected_old: str, path: Path | None = None,
+                               backup_root: Path | None = None, *, rules=None) -> tuple[Path, str]:
+    """Confirmed UI apply: verify provider update rule, create a connect-compatible Undo backup
+    (preserving original mode from one validated snapshot), run checked migration, and reload
+    systemd. Removes the unused backup only on pre-commit failure; keeps the backup and returns
+    (backup_folder, post_commit_error) once committed."""
+    import connect
+    import provider_config
+    provider_config.require_allowed(LlamaCpp.key, rules)
+    target = Path(path) if path is not None else UNIT_DIR / "llama-server.service"
+    try:
+        with _open_existing_parent(target) as parent:
+            found = _read_regular_in_dir(parent, target.name)
+    except OSError as error:
+        raise RuntimeError("Service file changed in the meantime; review again") from error
+    if found is None:
+        raise RuntimeError("Service file changed in the meantime; review again")
+    raw, text, info = found
+    if text != expected_old:
+        raise RuntimeError("Service file changed in the meantime; review again")
+    if not _UNIT_OWNERS.search(text):
+        raise RuntimeError("Service file is not managed by AI Agents Map")
+    new = guard_llama_unit_text(text)
+    if new == text or not _only_added(text, new):
+        raise RuntimeError("Nothing to update in the service file")
+    mode = stat.S_IMODE(info.st_mode) or 0o644
+    root = backup_root or connect.BACKUP_ROOT
+    folder = root / dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    with connect._write_parent(folder / "manifest.json"):
+        pass
+    copy = folder / f"0-{target.name}"
+    for dest, payload in (
+        (copy, raw),
+        (folder / "manifest.json", json.dumps({
+            "files": [{"path": str(target), "copy": copy.name, "written": new, "mode": mode}],
+            "undo_commands": [],
+            "links": {"added": [], "removed": []},
+            "created": {"added": [], "dirs": []},
+            "retired": [],
+        }).encode("utf-8")),
+    ):
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+    try:
+        changed, post_err = _migrate_llama_unit_impl(target, expected_old=expected_old, snapshot=(info, raw))
+        if not changed:
+            raise RuntimeError("Service file changed in the meantime; review again")
+    except MigrationRecoveryError:
+        raise                                 # live unit may have changed: keep backup for recovery
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return folder, post_err
+
+
+def undo_llama_unit_migration(backup: Path, *, rules=None) -> tuple[bool, str]:
+    """Checked Undo for a llama-server unit migration: verifies provider update rule and uses
+    `_replace_unit_checked` so a concurrent edit made during Undo is never overwritten.
+    Returns (restored, post_commit_error)."""
+    import provider_config
+    provider_config.require_allowed(LlamaCpp.key, rules)
+    manifest = json.loads((backup / "manifest.json").read_bytes().decode("utf-8"))
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if not files or len(files) != 1:
+        raise ValueError("Invalid migration backup")
+    item = files[0]
+    target = Path(item["path"])
+    copy_name = item.get("copy")
+    written = item.get("written")
+    if not copy_name or written is None:
+        raise ValueError("Invalid migration backup")
+    old_text = (backup / copy_name).read_bytes().decode("utf-8")
+    orig_mode = item.get("mode")
+    undo_limit = 256 * 1024 + 4096            # headroom for added guard lines on units near 256 KiB
+    with _open_existing_parent(target) as parent:
+        found = _read_regular_in_dir(parent, target.name, limit=undo_limit)
+        if found is None or found[1] != written:
+            return False, ""
+        raw1, _text1, info1 = found
+        if isinstance(orig_mode, int) and stat.S_IMODE(info1.st_mode) != (orig_mode & 0o777):
+            return False, ""
+        mode = (orig_mode & 0o777) if isinstance(orig_mode, int) else (stat.S_IMODE(info1.st_mode) or 0o644)
+        post_err = _replace_unit_checked(parent, target.name, old_text, mode, info1, raw1)
+    if target.parent == UNIT_DIR:
+        try:
+            ok, why = _systemctl("daemon-reload")
+            if not ok:
+                post_err = "; ".join(p for p in (post_err, why or "systemctl daemon-reload failed") if p)
+        except Exception as error:            # noqa: BLE001
+            post_err = "; ".join(p for p in (post_err, str(error)) if p)
+    return True, post_err
 
 
 class LlamaCpp(Installer):

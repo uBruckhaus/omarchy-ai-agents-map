@@ -8,6 +8,7 @@ import ai_core
 import connect
 import guide_navigation
 import harnesses
+import install_ctl
 import inventory
 import link_check
 import link_hints
@@ -949,6 +950,30 @@ class ConnectPage:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def open_llama_unit_migration(self):
+        """Explicit review page for adding missing guard lines to our llama-server user unit."""
+        found = install_ctl.llama_unit_migration_plan()
+        if found is None:
+            self.refresh_overview()
+            return
+        file, old, new = found
+        self.connecting = {"llama_unit_migration": (file, old, new), "from": self.view,
+                           "remove_only": False, "page": self.page_name()}
+        self.connect_title.set_label(_("Update llama.cpp service file").upper())
+        self.connect_reset()
+        self.connect_intro.set_label(
+            _("Adds the missing model-folder and restart-limit guard lines to llama.cpp's user service file so it "
+              "does not loop on a missing model folder. Your existing lines and local customizations stay as they "
+              "are; a backup is kept for Undo, and systemd reloads its user units afterwards.")
+        )
+        self.connect_preview_heading.set_visible(True)
+        self.connect_preview_scroller.set_visible(True)
+        self.connect_ok.set_visible(True)
+        self.connect_ok.set_label(_("Update service file"))
+        self.connect_remove.set_visible(False)
+        self.update_connect_preview()
+        self.show_page("connect")
+
     def open_mcp_delete(self, name: str):
         """The card's Remove: the server goes from every agent and from the list."""
         server = next((m for m in self.inventory.mcp if m.name == name), None)
@@ -979,6 +1004,10 @@ class ConnectPage:
         info = self.connecting
         if "security" in info:
             return agent_security.plan(info["agent"].command, info["security"], info["value"])
+        if "llama_unit_migration" in info:
+            file, old, new = info["llama_unit_migration"]
+            return connect.Plan(install_ctl.LlamaCpp.name, install_ctl.LlamaCpp.key, "",
+                                changes=[connect.Change(file, old, new)])
         if "skill_update" in info:
             file, old, new = info["skill_update"]
             return connect.Plan("", "", info["server"], changes=[connect.Change(file, old, new)])
@@ -1062,6 +1091,62 @@ class ConnectPage:
                                              switches=active,
                                              replaces=getattr(replaced, "key", "") if replaced is not None else ""):
                 return
+        if "llama_unit_migration" in info:
+            file, old, _new = info["llama_unit_migration"]
+            self.connect_ok.set_sensitive(False)
+            self.connect_status.set_label(_("Updating service file…"))
+
+            def undo_migration(backup_dir):
+                def undo_work():
+                    try:
+                        restored, err = install_ctl.undo_llama_unit_migration(backup_dir)
+                    except (OSError, ValueError, RuntimeError, PermissionError) as error:
+                        GLib.idle_add(undo_done, False, "", str(error))
+                        return
+                    GLib.idle_add(undo_done, restored, err, "")
+
+                def undo_done(restored, reload_err, error):
+                    self.refresh_overview()
+                    if error:
+                        self.show_notice(_("Undo failed: {0}").format(error))
+                    elif not restored:
+                        self.show_notice(_("Service file changed since update; Undo left it untouched."))
+                    elif reload_err:
+                        self.show_notice(_("Undo restored the service file · systemd reload failed ({0})").format(reload_err))
+                    else:
+                        self.show_notice(_("Service file restored"))
+                    return False
+
+                threading.Thread(target=undo_work, daemon=True).start()
+
+            def work():
+                try:
+                    backup, reload_error = install_ctl.apply_llama_unit_migration(old, path=file)
+                except (OSError, ValueError, RuntimeError, PermissionError) as error:
+                    GLib.idle_add(done, None, "", str(error))
+                    return
+                GLib.idle_add(done, backup, reload_error, "")
+
+            def done(backup, reload_error, error):
+                same_page = self.connecting is info
+                if same_page:
+                    self.connect_ok.set_sensitive(True)
+                if error:
+                    if same_page:
+                        self.connect_status.set_label(_("Not changed: {0}").format(error))
+                    else:
+                        self.show_notice(_("Not changed: {0}").format(error))
+                    return False
+                if same_page:
+                    self.close_connect(navigate=self.page_name() == "connect")
+                self.refresh_overview()
+                msg = (_("llama.cpp service file updated · systemd reload failed ({0})").format(reload_error)
+                       if reload_error else _("llama.cpp service file updated"))
+                self.toast(msg, 30, _("Undo"), lambda b=backup: undo_migration(b))
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+            return
         link = self.link_of(info)
         drawn = link is not None and not remove and not info.get("remove_only")
         try:

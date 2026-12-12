@@ -2015,9 +2015,6 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         wanted = bool(ai_core.setting("providers_with_agents")) and \
             any(rt.agents and runtime_ctl.can_control(rt) for rt in self.inventory.runtimes)
         threading.Thread(target=provider_watch.ensure_service, args=(wanted,), daemon=True).start()
-        if not getattr(self, "llama_unit_checked", False):    # once: an older llama-server unit of ours
-            self.llama_unit_checked = True                      # gets its missing guard lines
-            threading.Thread(target=install_ctl.migrate_llama_unit, daemon=True).start()
 
     def refresh_overview(self):
         """An empty Asterism's welcome above the map, and the hints (new on this PC, new versions,
@@ -2099,6 +2096,11 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         for update in agent_updates.still_open(getattr(self, "updates", []), self.agent_list, inv.runtimes):
             self.hint_line(_("{0} {1} is available (you have {2})").format(update.name, update.available, update.current),
                            [(_("Update"), lambda u=update: self.run_update(u))])
+        if install_ctl.llama_unit_migration_plan() is not None:
+            self.hint_line(
+                _("llama.cpp's service file is missing the model-folder and restart-limit guards"),
+                [(_("Review…"), self.open_llama_unit_migration)],
+            )
         # The daily AI checks (Settings): MCP servers' updates an agent found on the web.
         for update in self.open_ai_mcp_updates():
             self.hint_line(self.mcp_update_text(update), self.mcp_update_buttons(update), tip=update.notes)

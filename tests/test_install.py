@@ -500,6 +500,258 @@ class LlamaInstallTest(InstallTest):
         self.assertFalse(ic.migrate_llama_unit())                           # a link stays
         self.assertNotIn(ic.LLAMA_START_PRE, target.read_text())
 
+    def test_llama_unit_migration_plan_is_read_only(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = self.OLD_UNIT.format(desc="llama.cpp model router (installed by AI Agents Map)")
+        unit.write_text(old)
+        self.calls.clear()
+        plan = ic.llama_unit_migration_plan()
+        self.assertIsNotNone(plan)
+        path, before, after = plan
+        self.assertEqual(path, unit)
+        self.assertEqual(before, old)
+        self.assertIn(ic.LLAMA_START_PRE, after)
+        self.assertEqual(unit.read_text(), old)                             # untouched on disk
+        self.assertEqual(self.calls, [])                                    # no systemctl reload
+
+    def test_migrate_rejects_intervening_edit_since_preview(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = self.OLD_UNIT.format(desc="llama.cpp model router (installed by AI Agents Map)")
+        unit.write_text(old)
+        plan = ic.llama_unit_migration_plan()
+        self.assertIsNotNone(plan)
+        edited = old + "# user customization added after preview\n"
+        unit.write_text(edited)
+        self.calls.clear()
+        with self.assertRaises(RuntimeError):
+            ic.migrate_llama_unit(expected_old=plan[1])
+        self.assertEqual(unit.read_text(), edited)                          # user edit preserved
+        self.assertEqual(self.calls, [])                                    # no daemon-reload
+
+    def test_migrate_rejects_intervening_edit_during_replace(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = self.OLD_UNIT.format(desc="llama.cpp model router (installed by AI Agents Map)")
+        unit.write_text(old)
+        edited = old + "# concurrent edit during migration\n"
+        real_read = ic._read_regular_in_dir
+        reads = [0]
+
+        def racing_read(dir_fd, name, limit=256 * 1024):
+            reads[0] += 1
+            if reads[0] == 2:
+                unit.write_text(edited)                                     # simulate concurrent edit before replace
+            return real_read(dir_fd, name, limit)
+
+        self.calls.clear()
+        with mock.patch.object(ic, "_read_regular_in_dir", side_effect=racing_read):
+            with self.assertRaises(RuntimeError):
+                ic.migrate_llama_unit(expected_old=old)
+        self.assertEqual(unit.read_text(), edited)
+        self.assertEqual(self.calls, [])
+        self.assertEqual([p.name for p in unit.parent.iterdir()], ["llama-server.service"])  # no stray temp file
+
+    def test_apply_llama_unit_migration_backup_undo_and_failure_cleanup(self):
+        import connect
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = self.OLD_UNIT.format(desc="llama.cpp model router (installed by AI Agents Map)")
+        unit.write_text(old)
+        unit.chmod(0o640)
+        backups = self.home / "backups"
+        self.calls.clear()
+        backup, reload_err = ic.apply_llama_unit_migration(old, backup_root=backups)
+        self.assertEqual(reload_err, "")
+        self.assertTrue(backup.is_dir())
+        self.assertEqual((backup / "manifest.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((backup / "0-llama-server.service").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(unit.stat().st_mode & 0o777, 0o640)
+        self.assertIn(ic.LLAMA_START_PRE, unit.read_text())
+        self.assertIn(("daemon-reload",), self.calls)
+        restored = connect.undo(backup)
+        self.assertEqual(restored, [unit])
+        self.assertEqual(unit.read_text(), old)
+        self.assertEqual(unit.stat().st_mode & 0o777, 0o640)
+        # Intervening edit before apply leaves no backup behind and preserves edit
+        edited = old + "# custom line\n"
+        unit.write_text(edited)
+        before_count = len(list(backups.iterdir()))
+        with self.assertRaises(RuntimeError):
+            ic.apply_llama_unit_migration(old, backup_root=backups)
+        self.assertEqual(unit.read_text(), edited)
+        self.assertEqual(len(list(backups.iterdir())), before_count)
+
+    def test_migrate_rejects_edit_at_replacement_boundary(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = self.OLD_UNIT.format(desc="llama.cpp model router (installed by AI Agents Map)")
+        unit.write_text(old)
+        edited = old + "# saved right at rename boundary\n"
+        real_exchange = ic._rename_exchange
+        first = [True]
+
+        def racing_exchange(dir_fd, src, dst):
+            if first[0]:
+                first[0] = False
+                unit.write_text(edited)                                     # race right before renameat2
+            return real_exchange(dir_fd, src, dst)
+
+        self.calls.clear()
+        with mock.patch.object(ic, "_rename_exchange", side_effect=racing_exchange):
+            with self.assertRaises(RuntimeError):
+                ic.migrate_llama_unit(expected_old=old)
+        self.assertEqual(unit.read_text(), edited)                          # boundary edit restored!
+        self.assertEqual(self.calls, [])
+        self.assertEqual([p.name for p in unit.parent.iterdir()], ["llama-server.service"])
+
+    def test_apply_keeps_backup_when_reload_fails_and_undo_preserves_crlf(self):
+        import connect
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = ("[Unit]\r\nDescription=llama.cpp (installed by AI Agents Map)\r\n\r\n"
+               "[Service]\r\nExecStart=/h/.local/bin/llama-server\r\n")
+        unit.write_bytes(old.encode("utf-8"))
+        backups = self.home / "backups"
+        with mock.patch.object(ic, "_systemctl", return_value=(False, "systemd bus busy")):
+            backup, reload_err = ic.apply_llama_unit_migration(old, backup_root=backups)
+        self.assertTrue(backup.is_dir())                                    # backup kept after commit
+        self.assertIn("systemd bus busy", reload_err)
+        self.assertIn(ic.LLAMA_START_PRE + "\r\n", unit.read_bytes().decode("utf-8"))
+        restored = connect.undo(backup)
+        self.assertEqual(restored, [unit])
+        self.assertEqual(unit.read_bytes(), old.encode("utf-8"))            # CRLF preserved byte-for-byte
+
+    def test_guard_skips_commented_continuation_before_real_execstart(self):
+        old = (
+            "[Unit]\nDescription=llama.cpp (installed by AI Agents Map)\n\n"
+            "[Service]\n"
+            "Environment=FOO=bar \\\n"
+            "# comment inside continuation\n"
+            "[router] \\\n"
+            "ExecStartPre=LLAMA_ARG_MODELS_DIR \\\n"
+            "ExecStart=/not/a/directive\n"
+            "ExecStart=/h/.local/bin/llama-server\n"
+        )
+        new = ic.guard_llama_unit_text(old)
+        lines = new.splitlines()
+        guard_idx = lines.index(ic.LLAMA_START_PRE)
+        self.assertEqual(lines[guard_idx - 1], "ExecStart=/not/a/directive")
+        self.assertEqual(lines[guard_idx + 1], "ExecStart=/h/.local/bin/llama-server")
+
+    def test_failed_rollback_and_second_save_retain_recovery_files(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = self.OLD_UNIT.format(desc="llama.cpp model router (installed by AI Agents Map)")
+        unit.write_text(old)
+        edit1 = old + "# edit 1 at boundary\n"
+        edit2 = old + "# edit 2 before rollback\n"
+        real_exchange = ic._rename_exchange
+
+        # Case 1: rollback exchange fails — displaced edit1 is preserved at recovery file
+        call = [0]
+
+        def fail_rollback(dir_fd, src, dst):
+            call[0] += 1
+            if call[0] == 1:
+                unit.write_text(edit1)
+                return real_exchange(dir_fd, src, dst)
+            raise OSError("simulated rollback failure")
+
+        with mock.patch.object(ic, "_rename_exchange", side_effect=fail_rollback):
+            with self.assertRaises(RuntimeError) as ctx:
+                ic.migrate_llama_unit(expected_old=old)
+        self.assertIn("displaced file is kept at", str(ctx.exception))
+        recovery = [p for p in unit.parent.iterdir() if p.name != "llama-server.service"]
+        self.assertEqual(len(recovery), 1)
+        self.assertEqual(recovery[0].read_text(), edit1)
+        recovery[0].unlink()
+
+        # Case 2: second save lands before rollback — both edit1 and edit2 are retained
+        unit.write_text(old)
+        call[0] = 0
+
+        def second_save_before_rollback(dir_fd, src, dst):
+            call[0] += 1
+            if call[0] == 1:
+                unit.write_text(edit1)
+                return real_exchange(dir_fd, src, dst)
+            unit.write_text(edit2)
+            return real_exchange(dir_fd, src, dst)
+
+        with mock.patch.object(ic, "_rename_exchange", side_effect=second_save_before_rollback):
+            with self.assertRaises(RuntimeError) as ctx:
+                ic.migrate_llama_unit(expected_old=old)
+        self.assertIn("both versions kept", str(ctx.exception))
+        self.assertEqual(unit.read_text(), edit1)
+        recovery = [p for p in unit.parent.iterdir() if p.name != "llama-server.service"]
+        self.assertEqual(len(recovery), 1)
+        self.assertEqual(recovery[0].read_text(), edit2)
+        recovery[0].unlink()
+
+    def test_checked_undo_preserves_crlf_and_rejects_concurrent_edit(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = ("[Unit]\r\nDescription=llama.cpp (installed by AI Agents Map)\r\n\r\n"
+               "[Service]\r\nExecStart=/h/.local/bin/llama-server\r\n")
+        unit.write_bytes(old.encode("utf-8"))
+        unit.chmod(0o640)
+        backups = self.home / "backups"
+        # Reload raising RuntimeError still keeps the Undo backup
+        with mock.patch.object(ic, "_systemctl", side_effect=RuntimeError("thread spawn failed")):
+            backup, err = ic.apply_llama_unit_migration(old, backup_root=backups)
+        self.assertTrue(backup.is_dir())
+        self.assertIn("thread spawn failed", err)
+        restored, undo_err = ic.undo_llama_unit_migration(backup)
+        self.assertTrue(restored)
+        self.assertEqual(undo_err, "")
+        self.assertEqual(unit.read_bytes(), old.encode("utf-8"))
+        self.assertEqual(unit.stat().st_mode & 0o777, 0o640)
+        # Re-apply, then simulate a user edit before Undo: Undo leaves the user edit untouched
+        backup2, _ = ic.apply_llama_unit_migration(old, backup_root=backups)
+        edited = unit.read_text() + "# edited after migration\n"
+        unit.write_text(edited)
+        restored2, _ = ic.undo_llama_unit_migration(backup2)
+        self.assertFalse(restored2)
+        self.assertEqual(unit.read_text(), edited)
+
+    def test_migrate_refuses_when_rename_exchange_unavailable(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = self.OLD_UNIT.format(desc="llama.cpp model router (installed by AI Agents Map)")
+        unit.write_text(old)
+        self.calls.clear()
+        with mock.patch.object(ic, "_rename_exchange", return_value=False):
+            with self.assertRaises(RuntimeError):
+                ic.migrate_llama_unit(expected_old=old)
+        self.assertEqual(unit.read_text(), old)
+        self.assertEqual(self.calls, [])
+        self.assertEqual([p.name for p in unit.parent.iterdir()], ["llama-server.service"])
+
+    def test_apply_respects_provider_update_rule_and_post_commit_unlink_warning(self):
+        unit = self.home / ".config/systemd/user/llama-server.service"
+        unit.parent.mkdir(parents=True)
+        old = self.OLD_UNIT.format(desc="llama.cpp model router (installed by AI Agents Map)")
+        unit.write_text(old)
+        backups = self.home / "backups"
+        denied = [{"action": "update", "category": "providers", "item": "llamacpp", "agent": "*", "effect": "deny"}]
+        with self.assertRaises(PermissionError):
+            ic.apply_llama_unit_migration(old, backup_root=backups, rules=denied)
+        self.assertEqual(unit.read_text(), old)
+        # Post-commit unlink failure keeps backup and still reloads systemd
+        self.calls.clear()
+        with mock.patch.object(ic.os, "unlink", side_effect=OSError("simulated EIO")):
+            backup, warn = ic.apply_llama_unit_migration(old, backup_root=backups)
+        self.assertTrue(backup.is_dir())
+        self.assertIn("simulated EIO", warn)
+        self.assertIn(ic.LLAMA_START_PRE, unit.read_text())
+        self.assertIn(("daemon-reload",), self.calls)
+
+    def test_sync_provider_watch_does_not_call_migrate_llama_unit(self):
+        src = (Path(__file__).resolve().parent.parent / "ai_popup.py").read_text(encoding="utf-8")
+        self.assertNotIn("install_ctl.migrate_llama_unit", src)
+
     def test_default_builds(self):
         llama = ic.LlamaCpp()
         self.assertEqual(llama.default_build(ic.Gpu("nvidia")), "cuda")
