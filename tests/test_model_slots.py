@@ -172,6 +172,78 @@ class LlamaCppSlotsTest(unittest.TestCase):
         self.assertEqual(self.engine.slot_changes(self.rt, 2), [])
 
 
+class LmStudioSlotsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.settings = self.home / ".lmstudio" / "settings.json"
+        self.settings.parent.mkdir(parents=True)
+        import provider_lmstudio
+        self.rt = inventory.Runtime("lmstudio", "LM Studio", True)
+        self.engine = provider_lmstudio.Engine()
+        patcher = mock.patch.object(self.engine, "SETTINGS", self.settings)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_valid_snapshot_updates_flag_and_preserves_other_settings(self):
+        import connect
+        raw = '{\n  "theme": "dark",\n  "developer": {\n    "port": 1234,\n    "unloadPreviousJITModelOnLoad": true\n  }\n}\n'
+        self.settings.write_text(raw, encoding="utf-8")
+        reads = []
+        real_read = connect._read
+
+        def counting_read(path):
+            reads.append(path)
+            return real_read(path)
+
+        with mock.patch.object(connect, "_read", side_effect=counting_read):
+            changes = self.engine.slot_changes(self.rt, 2)
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0].old, raw)
+        import json
+        updated = json.loads(changes[0].new)
+        self.assertEqual(updated["theme"], "dark")
+        self.assertEqual(updated["developer"]["port"], 1234)
+        self.assertIs(updated["developer"]["unloadPreviousJITModelOnLoad"], False)
+
+    def test_unreadable_or_unparseable_settings_skips_slot_update(self):
+        import connect
+        for payload in (b"", b"{truncated", b"[1, 2]", b"null", b"\xff\xfe",
+                        b'{"theme": "dark", "developer": null}',
+                        b'{"theme": "dark", "developer": "bad"}'):
+            self.settings.write_bytes(payload)
+            self.assertEqual(self.engine.slot_changes(self.rt, 2), [], payload)
+        # Read error (OSError) and oversized file (ValueError) both skip cleanly.
+        self.settings.write_text('{"theme": "dark"}\n', encoding="utf-8")
+        with mock.patch.object(connect, "_read", side_effect=OSError("busy")):
+            self.assertEqual(self.engine.slot_changes(self.rt, 2), [])
+        with mock.patch.object(connect, "_read", side_effect=ValueError("too large")):
+            self.assertEqual(self.engine.slot_changes(self.rt, 2), [])
+
+    def test_symlink_settings_is_refused(self):
+        real = self.home / "real.json"
+        real.write_text('{"theme": "dark"}\n', encoding="utf-8")
+        self.settings.symlink_to(real)
+        self.assertEqual(self.engine.slots_fixed_by(self.rt), "LM Studio")
+        self.assertEqual(self.engine.slot_changes(self.rt, 2), [])
+
+    def test_concurrent_save_is_not_overwritten(self):
+        import connect
+        initial = '{"theme": "dark", "developer": {"unloadPreviousJITModelOnLoad": true}}\n'
+        concurrent = '{"theme": "light", "developer": {"unloadPreviousJITModelOnLoad": true, "port": 5555}}\n'
+        self.settings.write_text(initial, encoding="utf-8")
+        changes = self.engine.slot_changes(self.rt, 2)
+        self.assertEqual(len(changes), 1)
+        # LM Studio saves concurrently before connect.apply() runs.
+        self.settings.write_text(concurrent, encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "changed in the meantime"):
+            connect.apply(connect.Plan("LM Studio", "lmstudio", "", changes),
+                          backup_root=self.home / "backups")
+        self.assertEqual(self.settings.read_text(encoding="utf-8"), concurrent)
+
+
 class TintsTest(unittest.TestCase):
     def test_different_models_one_violet_on_all_their_lines(self):
         import map_view

@@ -235,13 +235,24 @@ class Engine(llm_engine.Engine):
     slots_kind = "switch"
     SETTINGS = Path.home() / ".lmstudio/settings.json"
 
-    def _settings(self) -> dict:
+    def _settings_snapshot(self) -> tuple[str, dict] | None:
+        """Read and parse LM Studio's settings.json once; None if missing, unsafe, unreadable, or not a JSON object."""
+        import connect
         try:
-            import ai_core
-            data = json.loads(ai_core.read_head(self.SETTINGS, 2_000_000))
+            raw = connect._read(self.SETTINGS)
         except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
+            return None
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return None
+        return (raw, data) if isinstance(data, dict) else None
+
+    def _settings(self) -> dict:
+        snapshot = self._settings_snapshot()
+        return snapshot[1] if snapshot is not None else {}
 
     def slots(self, rt):
         developer = self._settings().get("developer")
@@ -249,17 +260,25 @@ class Engine(llm_engine.Engine):
         return 1 if one is not False else 0
 
     def slots_fixed_by(self, rt):
-        return "" if self.SETTINGS.is_file() else "LM Studio"
+        return "" if self.SETTINGS.is_file() and not self.SETTINGS.is_symlink() else "LM Studio"
 
     def slot_changes(self, rt, count):
         if self.slots_fixed_by(rt) or count < 1:
             return []
-        data = self._settings()
-        developer = v if isinstance(v := data.get("developer"), dict) else {}
+        snapshot = self._settings_snapshot()
+        if snapshot is None:
+            return []
+        old_text, data = snapshot
+        if "developer" in data:
+            if not isinstance(data["developer"], dict):
+                return []
+            developer = data["developer"]
+        else:
+            developer = {}
         if developer.get("unloadPreviousJITModelOnLoad", True) is not False and count > 1 or \
                 developer.get("unloadPreviousJITModelOnLoad", True) is False and count == 1:
-            data["developer"] = {**developer, "unloadPreviousJITModelOnLoad": count == 1}
-            found = llm_engine.change(self.SETTINGS, json.dumps(data, indent=2) + "\n")
+            updated = {**data, "developer": {**developer, "unloadPreviousJITModelOnLoad": count == 1}}
+            found = llm_engine.change(self.SETTINGS, json.dumps(updated, indent=2) + "\n", old_text=old_text)
             return [found] if found is not None else []
         return []
 

@@ -192,13 +192,15 @@ class Engine(llm_engine.Engine):
 
     def tuning_changes(self, rt, section, key, value):
         import re
+        import connect
         import install_ctl
         if self.slots_fixed_by(rt):
             raise ValueError("not the app's own Ollama service: change it where it was set up")
         if section != "*" or key not in self.tuning or not re.fullmatch(self.tuning[key][0], value):
             raise ValueError(f"{key} = {value} is not a setting the app changes")
         env_file = install_ctl.Ollama.env_file
-        found = llm_engine.change(env_file, llm_engine.env_with(env_file.read_text(encoding="utf-8"), key, value))
+        text = connect._read(env_file)
+        found = llm_engine.change(env_file, llm_engine.env_with(text, key, value), old_text=text)
         return [found] if found is not None else []
 
     def gpu_build(self, vendor):
@@ -215,12 +217,14 @@ class Engine(llm_engine.Engine):
         return "" if install_ctl.Ollama.env_file.is_file() else "OLLAMA_MAX_LOADED_MODELS"
 
     def slot_changes(self, rt, count):
+        import connect
         import install_ctl
         if self.slots_fixed_by(rt) or count < 1:
             return []
         env_file = install_ctl.Ollama.env_file
-        text = env_file.read_text(encoding="utf-8")
-        found = llm_engine.change(env_file, llm_engine.env_with(text, "OLLAMA_MAX_LOADED_MODELS", str(count)))
+        text = connect._read(env_file)
+        found = llm_engine.change(env_file, llm_engine.env_with(text, "OLLAMA_MAX_LOADED_MODELS", str(count)),
+                                  old_text=text)
         return [found] if found is not None else []
 
     def model_size(self, rt, name):

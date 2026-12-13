@@ -334,22 +334,26 @@ class Engine(llm_engine.LlamaRouter):
 
     def slot_changes(self, rt, count):
         import re
+        import connect
         import install_ctl
         if self.slots_fixed_by(rt) or count < 1:
             return []
         env_file = install_ctl.LlamaCpp.env_file
         try:
-            env_text = env_file.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            env_text = ""
-        except OSError:
+            env_text = connect._read(env_file)
+        except (OSError, ValueError):
             return []
-        changes = [llm_engine.change(env_file, llm_engine.env_with(env_text, "LLAMA_ARG_MODELS_MAX", str(count)))]
+        changes = [llm_engine.change(env_file, llm_engine.env_with(env_text, "LLAMA_ARG_MODELS_MAX", str(count)),
+                                     old_text=env_text)]
         unit = self._unit(rt)
         if unit is not None and self._ours(rt):
-            text = unit.read_text(encoding="utf-8")
-            # Made by an older version with the number on the command line: it would win over the env file.
-            changes.append(llm_engine.change(unit, re.sub(r" --models-max(?:\s+|=)\d+", "", text)))
+            try:
+                text = connect._read(unit)
+            except (OSError, ValueError):
+                pass
+            else:
+                # Made by an older version with the number on the command line: it would win over the env file.
+                changes.append(llm_engine.change(unit, re.sub(r" --models-max(?:\s+|=)\d+", "", text), old_text=text))
         return [c for c in changes if c is not None]
 
     def after_slot_change(self, rt):

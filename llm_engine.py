@@ -60,18 +60,18 @@ def basename(path: str) -> str:
     return os.path.basename(path or "")
 
 
-def change(path, new_text: str):
-    """A connect.Change of one settings file (its text now, then new_text); None when it stays."""
+def change(path, new_text: str, old_text: str | None = None):
+    """A connect.Change of one settings file (its text now, then new_text); None when it stays.
+    Callers that build `new_text` from a file snapshot pass `old_text` from that same read so
+    `connect.apply()` detects any concurrent save instead of overwriting it."""
     import connect
-    import ai_core
     from pathlib import Path
     path = Path(path)
-    try:
-        old_text = ai_core.read_whole(path, 1_000_000).decode("utf-8", "replace")   # larger: no change offered
-    except FileNotFoundError:
-        old_text = ""
-    except OSError:
-        return None
+    if old_text is None:
+        try:
+            old_text = connect._read(path)
+        except (OSError, ValueError):
+            return None
     return connect.Change(path, old_text, new_text) if new_text != old_text else None
 
 
