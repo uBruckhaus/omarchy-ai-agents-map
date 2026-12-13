@@ -176,7 +176,7 @@ class AgentTablesTest(unittest.TestCase):
                                         "omp": "Oh My Pi", "pi": "Pi", "agy": "Antigravity CLI"})
         self.assertEqual(agents.SPECS, {
             "omp": "github:can1357/oh-my-pi", "grok": "npm:@xai-official/grok",
-            "muse": "http:muse[url=https://api.meta.ai/muse-launcher.sh,bin=muse]",
+            "muse": "http:muse",
             "hermes": "pipx:hermes-agent[extras=all]", "goose": "github:aaif-goose/goose",
         "agy": "antigravity-cli"})
         self.assertEqual(agents.FALLBACK[0], ("claude", "Claude", "\U000f06c4", ""))

@@ -98,6 +98,12 @@ def mise_outdated(run=None) -> dict:
     return found
 
 
+def _safe_mise_tool(tool: str) -> bool:
+    """Reject unpinned mise http(s) backend tools (mutable URL without verified digest)."""
+    low = str(tool or "").strip().lower()
+    return bool(low) and not low.startswith(("http:", "https:")) and "url=" not in low
+
+
 def mise_command_of(tool: str) -> str:
     """The agent command a mise tool name stands for: "http:muse" -> "muse"."""
     return tool.rsplit(":", 1)[-1].rsplit("/", 1)[-1]
@@ -133,6 +139,8 @@ def check(agent_list, runtimes, now: float | None = None, cache: Path = CACHE, s
     mise_agents = {a.command for a in installed.values() if a.source == "mise"}
     if mise_agents:
         for tool, (current, latest) in (sources.get("mise") or mise_outdated)().items():
+            if not _safe_mise_tool(tool):
+                continue
             agent = installed.get(mise_command_of(tool))
             if agent is not None and agent.command in mise_agents:
                 found.append(Update("agent", agent.command, agent.name, current, latest,
@@ -180,8 +188,10 @@ def self_updates() -> tuple:
 
 
 def _allowed(argv: list) -> bool:
-    """The only commands an update may run: mise's upgrade, or an agent's own updater."""
-    return argv[:2] == ["mise", "upgrade"] or any(argv[:len(u)] == u for u in self_updates())
+    """The only commands an update may run: mise's upgrade (non-http), or an agent's own updater."""
+    if argv[:2] == ["mise", "upgrade"]:
+        return len(argv) == 3 and _safe_mise_tool(argv[2])
+    return any(argv[:len(u)] == u for u in self_updates())
 
 
 def _usable(u) -> bool:

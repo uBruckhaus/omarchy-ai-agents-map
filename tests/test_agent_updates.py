@@ -86,8 +86,7 @@ class AgentUpdatesTest(unittest.TestCase):
         with mock.patch.object(au.shutil, "which", return_value="/usr/bin/mise"):
             found = au.check(agent_list, [], now=1000, cache=self.cache, sources={"mise": lambda: au.mise_outdated(self.run_mise())})
         self.assertEqual([(u.key, u.available, u.command) for u in found],
-                         [("cursor-agent", "2026.10.16-e3cb207", ["mise", "upgrade", "cursor-agent"]),
-                          ("muse", "1.4.10-R6427.1", ["mise", "upgrade", "http:muse"])])
+                         [("cursor-agent", "2026.10.16-e3cb207", ["mise", "upgrade", "cursor-agent"])])
         self.assertEqual(self.cache.stat().st_mode & 0o777, 0o600)
 
     def test_check_is_cached_and_drops_what_was_installed_since(self):
@@ -163,9 +162,11 @@ class AgentUpdatesTest(unittest.TestCase):
                 mock.patch.object(au.shutil, "which", return_value="/usr/bin/omarchy-launch-floating-terminal-with-presentation"):
             self.assertFalse(au.run_in_terminal(["bash", "-c", "x"]))
             self.assertFalse(au.run_in_terminal(["mise", "upgrade", "a;rm"]))
+            self.assertFalse(au.run_in_terminal(["mise", "upgrade", "http:muse"]))
+            self.assertFalse(au.run_in_terminal(["mise", "upgrade", "https:tool"]))
             popen.assert_not_called()
-            self.assertTrue(au.run_in_terminal(["mise", "upgrade", "http:muse"]))
-        self.assertEqual(popen.call_args[0][0][1], "env MISE_USE_VERSIONS_HOST=0 mise upgrade http:muse")
+            self.assertTrue(au.run_in_terminal(["mise", "upgrade", "cursor-agent"]))
+        self.assertEqual(popen.call_args[0][0][1], "env MISE_USE_VERSIONS_HOST=0 mise upgrade cursor-agent")
 
     def test_checking_runs_nothing_but_mise_outdated(self):
         with mock.patch.object(au.subprocess, "Popen") as popen, mock.patch.object(au.shutil, "which", return_value="/x"):

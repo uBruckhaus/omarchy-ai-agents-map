@@ -66,6 +66,15 @@ def _plain(argv) -> list | None:
     return words if all(_WORD.fullmatch(w) for w in words) else None
 
 
+def _safe_mise_spec(spec: str) -> bool:
+    """Reject unpinned mise http(s) backend specs (mutable URL without a verified digest)."""
+    text = str(spec or "").strip()
+    if not text:
+        return False
+    low = text.lower()
+    return not low.startswith(("http:", "https:")) and "url=" not in low
+
+
 def _runnable(*commands) -> list | None:
     """The commands as argv lists when every one is plain words, else None (then only shown)."""
     found = [_plain(c) for c in commands]
@@ -77,7 +86,7 @@ def _update_step(way) -> Step | None:
     upgrade, the way's declared update command; system packages come with the system's updates."""
     if way.kind == "installer":
         return Step("installer", installer=True)
-    if way.kind == "mise" and way.spec and shutil.which("mise"):
+    if way.kind == "mise" and _safe_mise_spec(way.spec) and shutil.which("mise"):
         argv = ["mise", "--yes", "upgrade", way.spec]
         return Step("mise", [shlex.join(argv)], _runnable(argv))
     if way.kind == "tool" and way.tool in UPDATES and way.spec and shutil.which(way.tool):
@@ -99,7 +108,7 @@ def _step(way, action: str) -> Step | None:
     if way.kind == "installer":
         return Step("installer", installer=True)
     if way.kind == "mise":
-        if not way.spec or not shutil.which("mise"):
+        if not way.spec or not shutil.which("mise") or (not remove and not _safe_mise_spec(way.spec)):
             return None
         # --yes: mise asks before pruning in a terminal, and the chain would wait for an answer.
         if remove:
@@ -154,7 +163,7 @@ def choose(ways: Iterable[Way] | None, action: str = "install", source: str = ""
     # Nothing works here as it is: at least every command there is, to copy.
     commands = []
     for way in ways:
-        if way.kind == "mise" and way.spec:
+        if way.kind == "mise" and way.spec and (action == "uninstall" or _safe_mise_spec(way.spec)):
             commands.append(shlex.join(["mise", "--yes", "unuse" if action == "uninstall" else "use", "-g", way.spec]))
             if action == "uninstall":
                 commands.append(shlex.join(["mise", "--yes", "uninstall", "--all", way.spec]))

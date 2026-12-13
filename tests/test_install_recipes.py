@@ -52,7 +52,7 @@ class ChooseTest(unittest.TestCase):
             self.assertEqual(r.choose(HERMES, "uninstall", "mise").kind, "manual")
 
     def test_only_plain_words_are_started(self):
-        spec = "http:muse[url=https://x.example/l.sh,bin=muse]"
+        spec = "npm:@scope/pkg[extra=1]"
         with mock.patch.object(r.shutil, "which", which("mise")):
             step = r.choose((Way("mise", spec=spec),))
         self.assertIsNone(step.run)                                   # brackets: shown, never run
@@ -61,6 +61,28 @@ class ChooseTest(unittest.TestCase):
             step = r.choose((Way("command", argv=("x;rm", "-rf")),))
         self.assertIsNone(step.run)                                   # a strange program name: shown only
         self.assertEqual(step.commands, ["'x;rm' -rf"])
+
+    def test_unpinned_http_mise_specs_are_rejected(self):
+        for bad in (
+            "http:muse[url=https://api.meta.ai/muse-launcher.sh,bin=muse]",
+            "https:tool[url=https://example.org/bin]",
+            "http:muse",
+            "custom:foo[url=https://example.org/x]",
+        ):
+            with mock.patch.object(r.shutil, "which", which("mise")):
+                self.assertIsNone(r.choose((Way("mise", spec=bad),), "install"))
+                self.assertIsNone(r.choose((Way("mise", spec=bad),), "update", "mise"))
+            with mock.patch.object(r.shutil, "which", which()):
+                self.assertIsNone(r.choose((Way("mise", spec=bad),), "install"))
+        muse = harnesses.get("muse")
+        self.assertEqual(muse.install, (Way("manual", url="https://dev.meta.ai",
+                                            note="Install Muse Code from Meta's developer portal."),))
+        with mock.patch.object(r.shutil, "which", which("mise")):
+            step = r.choose(muse.install, "install")
+            self.assertEqual(step.kind, "manual")
+            self.assertEqual(step.url, "https://dev.meta.ai")
+            self.assertIsNone(step.run)
+            self.assertIsNone(r.choose(muse.install, "update", "mise"))
 
     def test_run_starts_only_the_shown_argv(self):
         import desktop

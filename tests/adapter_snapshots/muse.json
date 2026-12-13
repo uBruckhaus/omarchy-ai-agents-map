@@ -5,7 +5,7 @@
  "full_name": "",
  "icon": "󰛤",
  "icon_font": "",
- "spec": "http:muse[url=https://api.meta.ai/muse-launcher.sh,bin=muse]",
+ "spec": "http:muse",
  "package": "",
  "package_only": false,
  "own_install_counts": true,
@@ -20,21 +20,21 @@
  "self_update": [],
  "install": [
   {
-   "kind": "mise",
-   "spec": "http:muse[url=https://api.meta.ai/muse-launcher.sh,bin=muse]",
+   "kind": "manual",
+   "spec": "",
    "tool": "",
    "argv": [],
    "sudo": false,
    "packages": [],
-   "url": "",
-   "note": "",
+   "url": "https://dev.meta.ai",
+   "note": "Install Muse Code from Meta's developer portal.",
    "update": []
   }
  ],
  "data": [
   "~/.config/muse"
  ],
- "homepage": "",
+ "homepage": "https://dev.meta.ai",
  "ask": [],
  "games": [],
  "effort": [],
