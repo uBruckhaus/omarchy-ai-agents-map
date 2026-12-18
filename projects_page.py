@@ -807,7 +807,8 @@ class ProjectsPage:
             dialog = Adw.AlertDialog(heading=_(title), body=_(body))
             dialog.add_response("cancel", _("Cancel"))
             dialog.add_response("ok", _(action))
-            dialog.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE if action == "Delete"
+            dialog.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE
+                                           if action in ("Delete", "Discard changes", "Discard worktree")
                                            else Adw.ResponseAppearance.SUGGESTED)
             dialog.set_default_response("cancel")
             dialog.set_close_response("cancel")

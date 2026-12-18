@@ -58,6 +58,8 @@ def snapshot(harness, home: Path) -> dict:
            if f.name not in CALLABLES}
     if not harness.plan_limits:
         out.pop("plan_limits")         # only an adapter that has it (the snapshots before it stay as they were)
+    if not harness.acp:
+        out.pop("acp", None)           # only an adapter with [acp] metadata keeps it in snapshot
     if not harness.project:
         out.pop("project")             # the same for the AI Project Center's [project] table
     if not harness.refused:

@@ -118,6 +118,8 @@ class Node:
                              # agent onto signs in to; "" for none
     own_login: bool = False  # agents: the app can start their sign-in there (access.logins); a drop onto
                              # it is refused without
+    acp_supported: bool = False
+    acp_ready: bool = False
 
 
 @dataclass
@@ -296,13 +298,21 @@ def build(agent_list, details: dict, inventory, labels: dict | None = None, fail
         own_id = f"cloud:{own.lower()}" if own else ""
         access = harness.access() if harness and harness.access else None
         own_login = bool(own_id and access is not None and access.logins)
+        import acp_detection
+        try:
+            acp_info = acp_detection.detect_agent_acp(agent.command, harness, installed=agent.installed)
+        except Exception:
+            acp_info = {}
+        acp_supported = bool(acp_info.get("supported"))
+        acp_ready = bool(acp_info.get("ready"))
         if instances:
             graph.add(Node(aid, 1, agent.name, " · ".join(filter(None, [agent.version, labels["running"](len(instances))])),
                            "agent", agent.icon, agent.icon_font, status="running", group=local, own_provider=own_id,
-                           own_login=own_login))
+                           own_login=own_login, acp_supported=acp_supported, acp_ready=acp_ready))
         else:
             graph.add(Node(aid, 1, agent.name, agent.version, "agent", agent.icon, agent.icon_font, group=local,
-                           own_provider=own_id, own_login=own_login))
+                           own_provider=own_id, own_login=own_login, acp_supported=acp_supported,
+                           acp_ready=acp_ready))
         info = details.get(agent.command)
         model, model_provider = split_model(info.model if info else "")
 

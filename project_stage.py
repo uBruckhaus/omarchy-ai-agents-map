@@ -21,6 +21,7 @@ class ProjectFacts:
     approval_valid: bool = False      # the approval matches the plan, the teams and the launch facts now
     processes_stopping: bool = False  # a supervisor still owns processes of this project
     launch_blocked: bool = False      # a valid approval whose launch would fail now (fix needs no new approval)
+    awaiting_permission: bool = False  # an active ACP run has a pending permission prompt for the user
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,7 @@ def _stage(status: str, phase: str, record: dict, approval_valid: bool) -> str:
         return "ready" if approval_valid else "approval"
     if status == "running":
         return "run"
-    if status == "completed":
+    if status in ("completed", "awaiting_acceptance"):
         return "finished"
     if status in _STOPPED:
         return "run" if phase == "running" else "plan"
@@ -70,6 +71,8 @@ def project_state(record: dict, facts: ProjectFacts = ProjectFacts()) -> Project
     stage = _stage(status, phase, record, facts.approval_valid)
     stopping = status == "pausing" or facts.processes_stopping
     active_setup = phase == "setup" and status == "planning"
+    waiting_permission = (facts.awaiting_permission or isinstance(record.get("pending_permission"), dict)) \
+        and status in ("planning", "running", "reviewing") and not stopping and not active_setup
     stopped_run = phase == "running" and status in ("paused", "interrupted", "failed")
     approve_again = not facts.approval_valid and (status == "ready" or stopped_run)
     blocked = status == "ready" and facts.approval_valid and facts.launch_blocked
@@ -78,6 +81,8 @@ def project_state(record: dict, facts: ProjectFacts = ProjectFacts()) -> Project
         activity = "stopping"
     elif active_setup:
         activity = "setting_up_team"
+    elif waiting_permission:
+        activity = "awaiting_permission"
     elif status == "reviewing":
         activity = "reviewing" if phase == "running" else "reviewing_plan"
     elif status == "ready":
@@ -86,18 +91,21 @@ def project_state(record: dict, facts: ProjectFacts = ProjectFacts()) -> Project
     else:
         activity = {"planning": "planning", "running": "running", "paused": "paused",
                     "interrupted": "interrupted", "failed": "failed", "awaiting_review": "needs_review",
+                    "awaiting_acceptance": "awaiting_acceptance",
                     "completed": "agents_finished"}.get(status, "draft")
 
     # The second line: what is required next, without hiding the state.
     second = "check_changes_first" if reconcile else \
         "approve_again" if approve_again and activity != "approve_again" else None
 
-    if stopping or active_setup or status in ("planning", "running", "reviewing"):
+    if waiting_permission:
+        bucket = "needs_you"
+    elif stopping or active_setup or status in ("planning", "running", "reviewing"):
         bucket = "running"
     elif status in ("interrupted", "failed"):
         bucket = "attention"
-    elif status in ("awaiting_review", "paused") or (reconcile and status in ("ready", "completed")) \
-            or approve_again or blocked:
+    elif status in ("awaiting_review", "awaiting_acceptance", "paused") \
+            or (reconcile and status in ("ready", "completed")) or approve_again or blocked:
         bucket = "needs_you"
     elif status == "ready":
         bucket = "ready"

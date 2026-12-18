@@ -49,7 +49,7 @@ TOP = {"command": STR, "name": STR, "label": STR, "full_name": STR, "icon": STR,
        "local_llm": TABLE, "ask": TABLE, "configure": TABLES, "home": STR, "activity": STRS, "details": TABLE,
        "program_dir": STR, "start": STRS, "web_search": BOOL, "chat_app": BOOL, "herdr": STR, "research": TABLE, "rewrite": TABLE, "task": TABLE, "closed": TABLE, "advise": TABLE,
        "models": TABLE, "tools": TABLE, "replies": TABLE, "subagents": TABLE, "plan_limits": TABLE,
-       "project": TABLE}
+       "project": TABLE, "acp": TABLE}
 WAY = {"kind": STR, "spec": STR, "tool": STR, "argv": STRS, "sudo": BOOL, "url": STR, "note": STR,
        "update": STRS, "packages": "a list of [manager, name]"}
 UPDATE = {"self": STRS, "latest": STR}
@@ -99,9 +99,12 @@ SUBAGENTS = {"format": STR, "path": STR}
 # Edit + commands (Maprisma task 104): run_commands, and run_commands_push for a project with Allow push;
 # what each access level can do (capabilities.<level>), and the line its output has when it stopped at a
 # command it may not run (denied_marker).
+ACP = {"argv": STRS, "companion": STR, "protocol_version": INT, "capabilities": TABLE, "project_enforced": BOOL}
+ACP_CAPABILITIES = ("file_read", "file_write", "terminal", "mcp_pass_through")
 PROJECT = {"setup": STRS, "plan": STRS, "run": STRS, "run_commands": STRS, "run_commands_push": STRS,
            "stdin": "a value", "capabilities": TABLE, "denied_marker": STR, "permissions": STR, "access_modes": STRS,
-           "model_option": STR, "provider_option": STR, "native_subagents": BOOL, "subagent_option": STR,
+           "model_option": STR, "provider_option": STR, "budget_option": STR, "timeout_option": STR,
+           "native_subagents": BOOL, "subagent_option": STR,
            "subagent_definitions": TABLE, "env": TABLE}
 PROJECT_SUBAGENT = {"description": STR, "prompt": STR, "tools": STRS}
 # The access levels a team member can have, and what an adapter declares it can do in each
@@ -308,9 +311,11 @@ def _check_project(project: dict, command: str, name: str) -> None:
             raise AdapterError(f"{name}: project.{key} must start with “{command}”, without “--”; the prompt goes "
                                "on stdin (stdin = true or \"agy-stream-json\") or into “{prompt_file}” / "
                                "“{prompt_file_instruction}” once as an argument of its own, never into argv")
-    for key in ("model_option", "provider_option", "subagent_option"):
-        if key in project and not project[key].startswith("--"):
-            raise AdapterError(f"{name}: project.{key} must be an option starting with “--”")
+    for key in ("model_option", "provider_option", "subagent_option", "budget_option", "timeout_option"):
+        if key in project:
+            opt = project[key]
+            if not opt or not opt.startswith("--") or "\x00" in opt or any(c.isspace() for c in opt):
+                raise AdapterError(f"{name}: project.{key} must be an option starting with “--”")
     if "run_commands_push" in project and "run_commands" not in project:
         raise AdapterError(f"{name}: project.run_commands_push needs project.run_commands")
     modes = project.get("access_modes", [])
@@ -397,6 +402,22 @@ def check(data: dict, name: str) -> None:
             raise AdapterError(f"{name}: closed.mcp_off must hold “{{name}}” once")
     if "project" in data:
         _check_project(data["project"], data["command"], name)
+    if "acp" in data:
+        acp = data["acp"]
+        _check(acp, ACP, f"{name}: acp", ("argv",))
+        companion = acp.get("companion", "")
+        if "companion" in acp and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", companion):
+            raise AdapterError(f"{name}: invalid acp.companion")
+        allowed_bins = (data["command"], companion) if companion else (data["command"],)
+        argv = acp["argv"]
+        if not harnesses.configure_ok(argv, allowed_bins) or any(
+                ph in a for a in argv for ph in (PROMPT, *PROMPT_FILES)):
+            raise AdapterError(f"{name}: invalid acp.argv (must start with command or companion, no prompt placeholders)")
+        if acp.get("protocol_version", 1) < 1:
+            raise AdapterError(f"{name}: acp.protocol_version must be >= 1")
+        for cap_key, cap_val in acp.get("capabilities", {}).items():
+            if cap_key not in ACP_CAPABILITIES or not isinstance(cap_val, bool):
+                raise AdapterError(f"{name}: invalid acp.capabilities “{cap_key}”")
     if "details" in data:
         _check(data["details"], DETAILS, f"{name}: details")
         if data["details"].get("reader", "") not in ("", *DETAIL_READERS):
@@ -727,6 +748,14 @@ def harness(data: dict, name: str = "adapter", hooks=None) -> Harness:
                  tuple(sorted(data["replies"].get("contexts", {}).items()))) if "replies" in data else (),
         subagents=(data["subagents"]["format"], data["subagents"]["path"]) if "subagents" in data else (),
         plan_limits=_plan_limits(data["plan_limits"]) if "plan_limits" in data else (),
+        acp={
+            "argv": tuple(data["acp"]["argv"]),
+            **({"companion": data["acp"]["companion"]} if "companion" in data["acp"] else {}),
+            "protocol_version": data["acp"].get("protocol_version", 1),
+            "capabilities": {k: bool(v) for k, v in data["acp"].get("capabilities", {}).items()},
+            **({"project_enforced": bool(data["acp"]["project_enforced"])}
+               if "project_enforced" in data["acp"] else {}),
+        } if "acp" in data else {},
         project=json.dumps(data["project"], sort_keys=True, ensure_ascii=False) if "project" in data else "",
         session_files=data.get("sessions", {}).get("reader", ""),
         activity_reader=data.get("sessions", {}).get("activity_reader", ""),

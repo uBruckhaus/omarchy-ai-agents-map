@@ -44,8 +44,10 @@ MESSAGE_STATUSES = ACTIVE_STATUSES
 
 _ACTIVITIES = {
     "stopping": "Stopping", "setting_up_team": "Setting up team", "planning": "Planning",
+    "awaiting_permission": "Permission needed",
     "reviewing_plan": "Reviewing plan", "reviewing": "Reviewing", "running": "Running", "paused": "Paused",
     "interrupted": "Interrupted", "failed": "Failed", "needs_review": "Needs your review",
+    "awaiting_acceptance": "Awaiting acceptance",
     "approve_again": "Approve again", "approved_blocked": "Approved · blocked",
     "ready_to_run": "Approved, ready to run", "agents_finished": "Agents finished",
 }
@@ -56,11 +58,13 @@ _ISSUES = {
     "profile_invalid": "An agent profile cannot start", "runtime_stopped": "A local runtime is stopped",
     "model_unavailable": "A model is not available", "provider_unavailable": "A provider is not available",
     "runtime_required": "A model needs its local runtime",
+    "acp_settings_unsupported": "ACP does not support model, runtime, subagent, or budget overrides here",
 }
 
 _STATUSES = {
     "planning": "Planning", "running": "Running", "reviewing": "Reviewing", "pausing": "Pausing",
-    "awaiting_review": "Needs review", "paused": "Paused", "interrupted": "Interrupted",
+    "awaiting_review": "Needs review", "awaiting_acceptance": "Awaiting acceptance",
+    "paused": "Paused", "interrupted": "Interrupted",
     "completed": "Completed", "failed": "Failed", "ready": "Ready",
 }
 
@@ -114,6 +118,16 @@ _FAILURES = (
     (("project_center_busy",), "Another AI Agents Map already holds the project list."),
     (("project_store_unavailable", "project_store_full", "project_store_corrupt"),
      "The saved project store is unavailable. Check the saved state before continuing."),
+    (("project_git_unavailable", "project_git_dirty_base", "project_git_branch_changed",
+      "project_git_discard_head_moved", "project_git_discard_dirty_base", "project_git_unsafe_filters"),
+     "The project folder is not ready for this Git action."),
+    (("project_git_conflict",), "Merging the isolated worktree hit conflicts. Resolve them or keep working in the worktree."),
+    (("project_git_empty",), "There are no changes to commit or merge."),
+    (("project_git_failed",), "The Git command failed."),
+    (("project_timeout",), "The assignment reached its time limit."),
+    (("project_not_awaiting_acceptance",), "This project is not awaiting acceptance."),
+    (("project_permission_unknown",), "This permission request is no longer active."),
+    (("project_acp_settings_unsupported",), "ACP does not support the chosen model, runtime, subagent, or budget settings."),
 )
 _FAILURE_BY_CODE = {code: text for codes, text in _FAILURES for code in codes}
 FAILED = "The project operation failed."
@@ -122,8 +136,31 @@ CONTINUE_QUESTION = ("Continue from saved handoff?",
                      "Review existing changes and output first. This starts a new agent session with the saved "
                      "handoff; incomplete actions may already have changed files.",
                      "I reviewed the existing changes")
+SEND_NOW_QUESTION = ("Interrupt current step and send now?",
+                     "This pauses the running agent, saves a handoff, and immediately continues with your message. "
+                     "Incomplete actions may already have changed files.",
+                     "Interrupt and send now")
+DISCARD_CHANGES_QUESTION = ("Discard uncommitted changes?",
+                            "This resets modified files and removes untracked files in the working folder.",
+                            "Discard changes")
+DISCARD_WORKTREE_QUESTION = ("Discard isolated worktree?",
+                             "This removes the temporary worktree directory and deletes its unmerged branch.",
+                             "Discard worktree")
+ACCEPT_QUESTION = ("Accept project result?",
+                   "Mark this project run as completed.",
+                   "Accept result")
+
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]")
+
+
+def strip_ansi(text: str) -> str:
+    """Strip ANSI terminal escape sequences from displayed agent output."""
+    return _ANSI_ESCAPE_RE.sub("", text or "")
 DELETE_QUESTION = ("Delete saved project?", "The saved project will be removed. Its working folder is kept.",
                    "Delete")
+DELETE_WORKTREE_QUESTION = ("Delete saved project and worktree?",
+                            "The saved project and its unmerged isolated Git worktree will be removed. Its main working folder is kept.",
+                            "Delete project and worktree")
 # Skip planning (Maprisma task 099): the plan becomes this note, approved, and the run starts.
 SKIP_QUESTION = ("Skip planning?",
                  "The agents work directly from the goal, without a plan. This approves the team, working "
@@ -472,6 +509,9 @@ def footer_actions(project, plan_text: str, dirty: bool, running: bool, approved
         actions.append((_("Retry pause") if status_ == "pausing" else _("Pause project"), "pause", True))
     if status_ in ("paused", "interrupted", "failed"):
         actions.append((_("Continue project"), "continue", not dirty))
+    if status_ == "awaiting_acceptance":
+        actions.append((_("Accept result"), "accept", not running and not dirty))
+        actions.append((_("Request rework"), "rework", not running and not dirty))
     if project is not None:
         actions.append((_("Delete project"), "delete", not running))
     return actions
@@ -479,7 +519,7 @@ def footer_actions(project, plan_text: str, dirty: bool, running: bool, approved
 
 def primary_action(actions: list, dirty: bool):
     """The one action a narrow footer keeps (the others go under More): an edit saves first."""
-    preferred = (["save"] if dirty else []) + ["pause", "continue", "run", "review", "save", "plan"]
+    preferred = (["save"] if dirty else []) + ["pause", "accept", "continue", "run", "review", "save", "plan"]
     for operation in preferred:
         for action in actions:
             if action[1] == operation and action[2]:

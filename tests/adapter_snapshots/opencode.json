@@ -13,6 +13,19 @@
  "download": null,
  "short_version": false,
  "offered": true,
+ "acp": {
+  "argv": [
+   "opencode",
+   "acp"
+  ],
+  "protocol_version": 1,
+  "capabilities": {
+   "file_read": true,
+   "file_write": true,
+   "terminal": true,
+   "mcp_pass_through": true
+  }
+ },
  "login_status": null,
  "fixed_provider": "",
  "self_served": false,

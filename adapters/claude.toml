@@ -175,6 +175,7 @@ run_commands = ["claude", "-p", "--restricted", "--permission-mode", "acceptEdit
 run_commands_push = ["claude", "-p", "--restricted", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--tools", "Read,Glob,Grep,Edit,Write,Agent,Bash", "--allowedTools", "Bash(cargo build:*)", "Bash(cargo test:*)", "Bash(cargo check:*)", "Bash(cargo clippy:*)", "Bash(cargo fmt:*)", "Bash(flutter build:*)", "Bash(flutter test:*)", "Bash(flutter analyze:*)", "Bash(flutter pub get:*)", "Bash(dart test:*)", "Bash(dart analyze:*)", "Bash(dart format:*)", "Bash(npm test:*)", "Bash(npm ci:*)", "Bash(npm run build:*)", "Bash(npm run test:*)", "Bash(pnpm test:*)", "Bash(pnpm run build:*)", "Bash(make)", "Bash(make build)", "Bash(make test)", "Bash(make install)", "Bash(python3 -m unittest:*)", "Bash(python3 -m pytest:*)", "Bash(pytest:*)", "Bash(tools/test-changed:*)", "Bash(./install.sh:*)", "Bash(./build.sh:*)", "Bash(makepkg)", "Bash(pgrep:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git rev-parse:*)", "Bash(git branch:*)", "Bash(git push:*)", "--strict-mcp-config", "--settings", "{\"disableAllHooks\":true}"]
 permissions = "Planning and review read project files. Edit project files: edits project files; shell commands and external MCP tools are disabled. Edit + commands: also runs build, test, install and git commit commands from a fixed list (not sandboxed; anything else is denied), git push only with Allow push."
 model_option = "--model"
+budget_option = "--max-budget-usd"
 native_subagents = true
 subagent_option = "--agents"
 [project.capabilities.project-edit]
@@ -198,3 +199,11 @@ tools = ["Read", "Glob", "Grep"]
 description = "Read-only project reviewer"
 prompt = "Inspect the project and return actionable correctness findings with file evidence, or CLEAN. Do not change files or run commands."
 tools = ["Read", "Glob", "Grep"]
+
+[acp]
+# Managed AI Project Center runs stay disabled unless `project_enforced = true`
+# independently restricts native tools, filesystem writes, and MCP servers.
+argv = ["claude-agent-acp"]
+companion = "claude-agent-acp"
+protocol_version = 1
+capabilities = { file_read = true, file_write = true, terminal = true, mcp_pass_through = true }

@@ -1238,7 +1238,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.side_map.halt_tip = _("Stop one of its instances outside this window (terminal windows, background)…")
         self.side_map.on_stop = lambda node_id: (self.ask_stop_runtime(node_id.partition(":")[2])
                                                  if node_id.startswith("runtime:") else
-                                                 self.stop_agent(node_id.partition(":")[2]))
+                                                 self.confirm_stop_agent(node_id.partition(":")[2]))
         self.side_map.start_tips = (_("Start here"), _("Show terminal"), _("Stop"),
                                     _("Stop it or only free the GPU memory…"))
         map_scroller = self.page_scroller(self.side_map.with_flow_layer(), bar_room=False)   # the lights on running agents' paths on top
@@ -2544,6 +2544,27 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         if pane is not None:
             pane.stop()
 
+    def confirm_stop_agent(self, command: str):
+        """Ask confirmation before ending an interactive agent session started inside the window."""
+        if not self.rule_allows("stop", "agents", command):
+            return
+        pane = self.sessions.get(command)
+        if pane is None or not pane.running:
+            return
+        agent = next((a for a in self.inventory.agents if a.command == command), None)
+        label = agent.name if agent is not None else command
+        dialog = Adw.AlertDialog(
+            heading=_("Stop {0}?").format(label),
+            body=_("This ends {0} and any processes it started in its terminal tab.").format(label),
+        )
+        dialog.add_response("cancel", _("Cancel"))
+        dialog.add_response("stop", _("Stop"))
+        dialog.set_response_appearance("stop", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, response: self.stop_agent(command) if response == "stop" else None)
+        dialog.present(self.window)
+
     def ask_start_outside(self, agent, path: str, folder: str, anchor):
         """No vte4: ask whether to fix that (its details page shows how) or to start the
         agent in a separate terminal this time."""
@@ -2723,7 +2744,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             stop.add_css_class("am-small-btn")
             stop.add_css_class("am-danger")
             stop.set_tooltip_text(_("End {0} and what it started (its MCP servers)").format(agent.name))
-            stop.connect("clicked", lambda *_: self.stop_agent(agent.command))
+            stop.connect("clicked", lambda *_: self.confirm_stop_agent(agent.command))
             both.append(stop)
             return both
         return self.start_button_only(agent, shown)
@@ -4644,7 +4665,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                 if pane is not None and pane.running:
                     starts.append(self.menu_item(_("Show terminal"), popover, lambda: self.show_terminal(ident),
                                                  _("Show the terminal {0} runs in here").format(agent.name)))
-                    starts.append(self.menu_item(_("Stop"), popover, lambda: self.stop_agent(ident),
+                    starts.append(self.menu_item(_("Stop"), popover, lambda: self.confirm_stop_agent(ident),
                                                  _("End {0} and what it started (its MCP servers)").format(agent.name)))
                 else:
                     starts.append(self.menu_item(_("Start here"), popover,

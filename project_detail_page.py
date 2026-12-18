@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from gi.repository import Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 import ai_core
 import folder_picker
@@ -150,6 +150,16 @@ class ProjectDetail:
         self.access = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP_TIGHT)
         body.append(self.access)
         self.shown_access = None
+        self.permission_banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP_TIGHT)
+        self.permission_banner.add_css_class("am-help-card")
+        self.permission_banner.set_visible(False)
+        body.append(self.permission_banner)
+        self.shown_permission = None
+        self.acceptance_banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP_TIGHT)
+        self.acceptance_banner.add_css_class("am-help-card")
+        self.acceptance_banner.set_visible(False)
+        body.append(self.acceptance_banner)
+        self.shown_acceptance = None
         self.stopping = parts.label(_("Some agent processes are still stopping. Try again shortly."), wrap=True)
         body.append(self.stopping)
         self.error = parts.label("", ("am-project-error",), wrap=True)
@@ -222,6 +232,50 @@ class ProjectDetail:
         box.append(self.folder_button)
         self.importance_row = Gtk.Box(spacing=ai_core.GAP_INLINE)
         box.append(self.importance_row)
+        # Execution guardrails (Track 3 & Track 4)
+        box.append(parts.label(_("Execution guardrails"), ("am-section-heading",)))
+        guard_row = Gtk.Box(spacing=ai_core.GAP_INLINE)
+        timeout_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+        timeout_col.append(parts.label(_("Timeout (minutes)"), ("am-project-small", "am-project-dim")))
+        self.timeout_entry = Gtk.Entry(placeholder_text="30")
+        self.timeout_entry.connect("changed", lambda e: self._edit_timeout(e.get_text()))
+        timeout_col.append(self.timeout_entry)
+        guard_row.append(timeout_col)
+        budget_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+        budget_col.append(parts.label(_("Budget cap (USD)"), ("am-project-small", "am-project-dim")))
+        self.budget_entry = Gtk.Entry(placeholder_text="5.00")
+        self.budget_entry.set_tooltip_text(_("Best-effort spend guard (minimum $0.01); passed to CLI agents that support a budget flag."))
+        self.budget_entry.connect("changed", lambda e: self._edit_budget(e.get_text()))
+        budget_col.append(self.budget_entry)
+        guard_row.append(budget_col)
+        box.append(guard_row)
+        self.acceptance_switch_row = Gtk.Box(spacing=ai_core.GAP_INLINE)
+        acc_words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        acc_words.append(parts.label(_("Require acceptance before completing")))
+        acc_words.append(parts.label(_("Pause for final Accept or Rework after agents finish."),
+                                     ("am-project-small", "am-project-dim"), wrap=True))
+        self.acceptance_switch_row.append(acc_words)
+        self.acceptance_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        parts.set_accessible(self.acceptance_switch, _("Require acceptance before completing"))
+        self.acceptance_switch.connect("notify::active", lambda s, _p: not self.syncing
+                                       and self.ctrl.set_option("require_acceptance", s.get_active()))
+        self.acceptance_switch_row.append(self.acceptance_switch)
+        box.append(self.acceptance_switch_row)
+        self.worktree_switch_row = Gtk.Box(spacing=ai_core.GAP_INLINE)
+        wt_words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        wt_words.append(parts.label(_("Run in isolated Git worktree")))
+        wt_words.append(parts.label(_("Run agents on a temporary branch/worktree instead of your main checkout."),
+                                    ("am-project-small", "am-project-dim"), wrap=True))
+        self.worktree_switch_row.append(wt_words)
+        self.worktree_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        parts.set_accessible(self.worktree_switch, _("Run in isolated Git worktree"))
+        self.worktree_switch.connect("notify::active", lambda s, _p: not self.syncing
+                                     and self.ctrl.set_option("use_worktree", s.get_active()))
+        self.worktree_switch_row.append(self.worktree_switch)
+        box.append(self.worktree_switch_row)
+        self.spend_label = parts.label("", ("am-project-small", "am-project-dim"))
+        self.spend_label.set_visible(False)
+        box.append(self.spend_label)
         # Scheduled runs are not part of the plugin (they need systemd user timers); Maprisma, the
         # desktop app it is based on, has them. Only a hint and a link: nothing is installed from here.
         box.append(parts.label(_("Want this project to run by itself, for example every day at 05:00? "
@@ -247,6 +301,10 @@ class ProjectDetail:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP_TIGHT)
         self.messages = MessagesView(self.ctrl)
         box.append(self.messages.root)
+        self.git_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP_TIGHT)
+        self.git_section.add_css_class("am-help-card")
+        box.append(self.git_section)
+        self.shown_git = None
         box.append(parts.label(_("Agent output"), ("heading",)))
         self.output = parts.label("", ("monospace",), wrap=True, selectable=True)
         box.append(self.output)
@@ -262,6 +320,34 @@ class ProjectDetail:
     def edit(self, field: str, value: str):
         if not self.syncing:
             self.ctrl.set_text(field, value)
+
+    def _edit_timeout(self, raw: str):
+        if self.syncing:
+            return
+        text = raw.strip()
+        if not text:
+            self.ctrl.set_option("timeout_minutes", None)
+            return
+        try:
+            minutes = int(text)
+            if 1 <= minutes <= 480:
+                self.ctrl.set_option("timeout_minutes", minutes)
+        except ValueError:
+            pass
+
+    def _edit_budget(self, raw: str):
+        if self.syncing:
+            return
+        text = raw.strip()
+        if not text:
+            self.ctrl.set_option("max_budget_usd", None)
+            return
+        try:
+            usd = float(text)
+            if round(usd, 4) >= 0.01 and usd <= 1000.0:
+                self.ctrl.set_option("max_budget_usd", round(usd, 4))
+        except ValueError:
+            pass
 
     def choose_folder(self):
         ctrl = self.ctrl
@@ -302,6 +388,8 @@ class ProjectDetail:
             if found is not None:
                 self.issues.append(found)
         self.render_access()
+        self.render_permission_banner()
+        self.render_acceptance_banner()
         self.render_tabs()
         self.working.render(card, project, compact=self.narrow)
         self.plan_hint.set_visible(not ctrl.texts["plan"].strip() and (project or {}).get("status") == "planning"
@@ -311,10 +399,12 @@ class ProjectDetail:
         self.error.set_visible(bool(ctrl.error))
         self.sync_fields()
         editable = not ctrl.busy and not ctrl.running
-        for widget in (self.title_entry, self.path_entry, self.folder_button):
+        for widget in (self.title_entry, self.path_entry, self.folder_button,
+                       self.timeout_entry, self.budget_entry, self.acceptance_switch, self.worktree_switch):
             widget.set_sensitive(editable)
         for view in (self.brief_view, self.plan_view):
             view.set_editable(editable)
+        self.render_spend(project or {})
         self.render_importance()
         self.approved_note.set_label(_("This plan version is approved.") if ctrl.approved
                                      else _("Review this plan and the team before execution."))
@@ -370,8 +460,125 @@ class ProjectDetail:
             for view, field in ((self.brief_view, "brief"), (self.plan_view, "plan")):
                 if view_text(view) != ctrl.texts[field]:
                     view.get_buffer().set_text(ctrl.texts[field])
+            t_text = str(ctrl.timeout_minutes) if ctrl.timeout_minutes is not None else ""
+            if self.timeout_entry.get_text() != t_text:
+                self.timeout_entry.set_text(t_text)
+            b_text = str(ctrl.max_budget_usd) if ctrl.max_budget_usd is not None else ""
+            if self.budget_entry.get_text() != b_text:
+                self.budget_entry.set_text(b_text)
+            if self.acceptance_switch.get_active() != ctrl.require_acceptance:
+                self.acceptance_switch.set_active(ctrl.require_acceptance)
+            if self.worktree_switch.get_active() != ctrl.use_worktree:
+                self.worktree_switch.set_active(ctrl.use_worktree)
         finally:
             self.syncing = False
+
+    def render_spend(self, project: dict):
+        spent = float(project.get("spent_usd") or 0.0)
+        budget = self.ctrl.max_budget_usd
+        if spent > 0 or budget is not None:
+            text = (_("Spent ${0:.2f} / ${1:.2f}").format(spent, float(budget))
+                    if budget is not None else _("Spent ${0:.2f}").format(spent))
+            self.spend_label.set_label(text)
+            self.spend_label.set_visible(True)
+        else:
+            self.spend_label.set_visible(False)
+
+    def render_permission_banner(self):
+        perm = (self.ctrl.project or {}).get("pending_permission")
+        req = perm if isinstance(perm, dict) and isinstance(perm.get("id"), str) else None
+        key = json.dumps(req, sort_keys=True, default=str)
+        if key == self.shown_permission:
+            return
+        self.shown_permission = key
+        parts.clear(self.permission_banner)
+        if req is None:
+            self.permission_banner.set_visible(False)
+            return
+        self.permission_banner.set_visible(True)
+        self.permission_banner.append(parts.warn_line(
+            _("Permission requested: {0}").format(str(req.get("title") or req.get("kind") or "")), title=True))
+        if req.get("command"):
+            self.permission_banner.append(parts.label(str(req["command"]), ("monospace",), wrap=True, selectable=True))
+        if req.get("paths"):
+            self.permission_banner.append(parts.label(", ".join(str(p) for p in req["paths"]),
+                                                      ("am-project-small", "am-project-dim"), wrap=True))
+        row = Gtk.Box(spacing=ai_core.GAP_INLINE)
+        req_id = req["id"]
+        for label, decision, css in (
+            (_("Allow once"), "allow_once", "am-primary"),
+            (_("Allow for run"), "allow_for_run", "am-small-btn"),
+            (_("Deny"), "deny", "am-danger"),
+        ):
+            btn = Gtk.Button(label=label)
+            btn.add_css_class("am-small-btn")
+            if css != "am-small-btn":
+                btn.add_css_class(css)
+            btn.connect("clicked", lambda *_a, rid=req_id, dec=decision: self.ctrl.reply_permission(rid, dec))
+            row.append(btn)
+        self.permission_banner.append(row)
+
+    def render_acceptance_banner(self):
+        project = self.ctrl.project or {}
+        awaiting = project.get("status") == "awaiting_acceptance"
+        key = (awaiting, self.ctrl.busy, self.ctrl.dirty)
+        if key == self.shown_acceptance:
+            return
+        self.shown_acceptance = key
+        parts.clear(self.acceptance_banner)
+        if not awaiting:
+            self.acceptance_banner.set_visible(False)
+            return
+        self.acceptance_banner.set_visible(True)
+        self.acceptance_banner.append(parts.label(_("Agents finished · awaiting your acceptance"), ("heading",), wrap=True))
+        self.acceptance_banner.append(parts.label(
+            _("Inspect the agent output and Git changes, then accept the result or request rework."),
+            ("am-project-small", "am-project-dim"), wrap=True))
+        row = Gtk.Box(spacing=ai_core.GAP_INLINE)
+        enabled = not self.ctrl.busy and not self.ctrl.dirty
+        accept_btn = Gtk.Button(label=_("Accept result"), sensitive=enabled)
+        accept_btn.add_css_class("am-small-btn")
+        accept_btn.add_css_class("am-primary")
+        accept_btn.connect("clicked", lambda *_a: self.ctrl.accept_result())
+        rework_btn = Gtk.Button(label=_("Request rework…"), sensitive=enabled)
+        rework_btn.add_css_class("am-small-btn")
+        rework_btn.connect("clicked", lambda *_a: self.open_rework_dialog())
+        row.append(accept_btn)
+        row.append(rework_btn)
+        self.acceptance_banner.append(row)
+
+    def _open_text_dialog(self, heading: str, body_text: str, placeholder: str, confirm_label: str, on_submit):
+        dialog = Adw.AlertDialog(heading=heading, body=body_text)
+        entry = Gtk.Entry(placeholder_text=placeholder)
+        dialog.set_extra_child(entry)
+        dialog.add_response("cancel", _("Cancel"))
+        dialog.add_response("ok", confirm_label)
+        dialog.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_response_enabled("ok", False)
+        dialog.set_default_response("ok")
+        dialog.set_close_response("cancel")
+        entry.connect("changed", lambda e: dialog.set_response_enabled("ok", bool(e.get_text().strip())))
+        dialog.connect("response", lambda _d, resp: on_submit(entry.get_text().strip())
+                       if resp == "ok" and entry.get_text().strip() else None)
+        dialog.present(self.host.window)
+
+    def open_rework_dialog(self):
+        self._open_text_dialog(
+            _("Request rework"),
+            _("Describe what needs to be changed or fixed before the team runs again."),
+            _("Rework instructions…"),
+            _("Send rework"),
+            lambda note: self.ctrl.request_rework(note),
+        )
+
+    def open_commit_dialog(self):
+        self._open_text_dialog(
+            _("Commit Git changes"),
+            _("Enter a commit message for the current changes."),
+            _("Commit message…"),
+            _("Commit"),
+            lambda msg: self.ctrl.git_commit(msg),
+        )
 
     def render_tabs(self):
         ctrl = self.ctrl
@@ -671,9 +878,11 @@ class ProjectDetail:
     # --- activity ------------------------------------------------------------------------------------
 
     def render_activity(self):
-        project = self.ctrl.project or {}
-        self.messages.render(project if self.ctrl.project else None)
-        output = str(project.get("output") or "")
+        ctrl = self.ctrl
+        project = ctrl.project or {}
+        self.messages.render(project if ctrl.project else None)
+        self.render_git_section(project)
+        output = texts.strip_ansi(str(project.get("output") or ""))
         if self.output.get_label() != output:
             self.output.set_label(output)
         handoff = str(project.get("handoff") or "")
@@ -691,6 +900,92 @@ class ProjectDetail:
                 line.append(parts.label(texts.event_text(event), wrap=True))
                 line.append(parts.label(str(event.get("at") or ""), ("am-project-small", "am-project-dim")))
                 self.events.append(line)
+
+    def render_git_section(self, project: dict):
+        ctrl = self.ctrl
+        pid = project.get("id")
+        if not isinstance(pid, str):
+            self.git_section.set_visible(False)
+            return
+        self.git_section.set_visible(True)
+        diff_data = ctrl.git_diff_data
+        key = json.dumps([pid, diff_data, ctrl.git_loading, ctrl.git_error, ctrl.git_show_all,
+                          ctrl.busy, ctrl.running, project.get("worktree_active"),
+                          project.get("worktree_branch"), project.get("allow_push")], sort_keys=True, default=str)
+        if key == self.shown_git:
+            return
+        self.shown_git = key
+        parts.clear(self.git_section)
+        head = Gtk.Box(spacing=ai_core.GAP_INLINE)
+        head.append(parts.label(_("Git changes"), ("heading",)))
+        head.get_first_child().set_hexpand(True)
+        refresh = Gtk.Button(label=_("Loading…") if ctrl.git_loading else _("Load / Refresh diff"),
+                             sensitive=not ctrl.git_loading)
+        refresh.add_css_class("am-small-btn")
+        refresh.connect("clicked", lambda *_a: ctrl.load_git_diff())
+        head.append(refresh)
+        self.git_section.append(head)
+        if ctrl.git_error:
+            self.git_section.append(parts.label(ctrl.git_error, ("am-project-error",), wrap=True))
+        if isinstance(diff_data, dict):
+            if not diff_data.get("is_repo"):
+                self.git_section.append(parts.label(_("Working folder is not a Git repository."),
+                                                    ("am-project-small", "am-project-dim")))
+            else:
+                branch = diff_data.get("branch") or "HEAD"
+                changed = diff_data.get("changed_files") or []
+                summary = _("Branch: {0} · {1} changed file(s)").format(branch, len(changed))
+                if diff_data.get("in_worktree"):
+                    summary += " · " + _("Isolated worktree")
+                self.git_section.append(parts.label(summary, ("am-project-small", "am-project-dim"), wrap=True))
+                if changed:
+                    listing = [f"{entry.get('status') or '?'}  {entry.get('path') or ''}" for entry in changed[:40]]
+                    if len(changed) > 40:
+                        listing.append(_("… and {0} more file(s)").format(len(changed) - 40))
+                    if any(entry.get("status") == "??" for entry in changed):
+                        listing.append(_("Untracked files (??) are included by Commit and Merge but have no unified diff."))
+                    self.git_section.append(parts.label("\n".join(listing), ("monospace", "am-project-small"), wrap=True))
+                raw_diff = str(diff_data.get("diff") or "")
+                if raw_diff:
+                    lines = raw_diff.splitlines()
+                    if len(lines) > 400 and not ctrl.git_show_all:
+                        shown_text = "\n".join(lines[:400])
+                        self.git_section.append(parts.label(shown_text, ("monospace",), wrap=True, selectable=True))
+                        more = Gtk.Button(label=_("Show all {0} lines").format(len(lines)), halign=Gtk.Align.START)
+                        more.add_css_class("am-small-btn")
+                        more.connect("clicked", lambda *_a: ctrl.toggle_git_show_all())
+                        self.git_section.append(more)
+                    else:
+                        self.git_section.append(parts.label(raw_diff, ("monospace",), wrap=True, selectable=True))
+                if diff_data.get("truncated"):
+                    self.git_section.append(parts.label(
+                        _("Git output reached the size limit and was truncated."),
+                        ("am-project-small", "am-project-dim"), wrap=True))
+                idle = not ctrl.busy and not ctrl.running
+                actions = Gtk.Box(spacing=ai_core.GAP_INLINE)
+                commit_btn = Gtk.Button(label=_("Commit…"), sensitive=idle and bool(changed))
+                commit_btn.add_css_class("am-small-btn")
+                commit_btn.connect("clicked", lambda *_a: self.open_commit_dialog())
+                actions.append(commit_btn)
+                if diff_data.get("in_worktree") or project.get("worktree_active"):
+                    merge_btn = Gtk.Button(label=_("Merge worktree"), sensitive=idle)
+                    merge_btn.add_css_class("am-small-btn")
+                    merge_btn.add_css_class("am-primary")
+                    merge_btn.connect("clicked", lambda *_a: ctrl.git_merge())
+                    actions.append(merge_btn)
+                if diff_data.get("has_remote"):
+                    push_btn = Gtk.Button(label=_("Push"), sensitive=idle)
+                    push_btn.add_css_class("am-small-btn")
+                    push_btn.connect("clicked", lambda *_a: ctrl.git_push())
+                    actions.append(push_btn)
+                discard_label = _("Discard worktree") if project.get("worktree_active") else _("Discard changes")
+                discard_btn = Gtk.Button(label=discard_label,
+                                         sensitive=idle and (bool(changed) or bool(project.get("worktree_active"))))
+                discard_btn.add_css_class("am-small-btn")
+                discard_btn.add_css_class("am-danger")
+                discard_btn.connect("clicked", lambda *_a: ctrl.git_discard())
+                actions.append(discard_btn)
+                self.git_section.append(actions)
 
     # --- setup ---------------------------------------------------------------------------------------
 
@@ -806,7 +1101,8 @@ class ProjectDetail:
         if project.get("setup_output"):
             box.append(Gtk.Separator())
             box.append(parts.label(_("Setup helper output"), ("heading",)))
-            box.append(parts.label(str(project["setup_output"]), ("monospace",), wrap=True, selectable=True))
+            box.append(parts.label(texts.strip_ansi(str(project["setup_output"])), ("monospace",), wrap=True,
+                                   selectable=True))
         self.guard(box)
 
     # --- footer --------------------------------------------------------------------------------------
@@ -822,15 +1118,21 @@ class ProjectDetail:
         self.shown_footer = key
         parts.clear(self.footer)
 
+        def trigger(operation):
+            if operation == "rework":
+                self.open_rework_dialog()
+            else:
+                ctrl.perform(operation)
+
         def button(text, operation, enabled=True):
             widget = Gtk.Button(label=text)
             widget.add_css_class("am-small-btn")
-            if operation in ("run", "continue", "review"):
+            if operation in ("run", "continue", "review", "accept"):
                 widget.add_css_class("am-primary")
             if operation == "delete":
                 widget.add_css_class("am-danger")
             widget.set_sensitive(enabled and not ctrl.busy)
-            widget.connect("clicked", lambda *_a: ctrl.perform(operation))
+            widget.connect("clicked", lambda *_a: trigger(operation))
             return widget
         if not self.narrow:
             flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=8, hexpand=True,
@@ -856,7 +1158,7 @@ class ProjectDetail:
                 continue
             item = Gtk.Button(label=text, sensitive=enabled)
             item.add_css_class("flat")
-            item.connect("clicked", lambda *_a, operation=operation: (popover.popdown(), ctrl.perform(operation)))
+            item.connect("clicked", lambda *_a, operation=operation: (popover.popdown(), trigger(operation)))
             menu.append(item)
         popover.set_child(menu)
         more.set_popover(popover)

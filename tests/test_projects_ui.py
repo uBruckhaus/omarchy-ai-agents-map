@@ -94,7 +94,11 @@ class FakeCenter:
             item = next(p for p in self.projects if p["id"] == pid)
             item.update(title=params["title"], revision=item["revision"] + (1 if params.get("id") else 0))
             return {"project": self.view(pid)}
-        if operation in ("pause", "review", "run", "continue", "plan", "setup", "setup_apply", "message_drop"):
+        if operation == "git_diff":
+            return {"is_repo": True, "branch": "main", "changed_files": [{"status": "M", "path": "a.py"}],
+                    "diff": "diff --git a/a.py b/a.py\n+x = 1\n", "stat": "", "truncated": False, "has_remote": True}
+        if operation in ("pause", "review", "run", "continue", "plan", "setup", "setup_apply", "message_drop",
+                         "accept", "rework", "git_commit", "git_push", "git_discard", "git_merge", "permission_reply"):
             return {"project": self.view(params["id"])}
         if operation == "message":
             return {"project": self.view(params["id"]), "message": {"id": "m1", "state": "queued"},
@@ -933,7 +937,7 @@ class MessagesTest(ControllerCase):
         ctrl = self.running()
         self.questions.answers = [False]
         ctrl.send_message("Stop and fix", now=True)
-        self.assertEqual(self.questions.asked[-1], ("confirm", texts.CONTINUE_QUESTION))
+        self.assertEqual(self.questions.asked[-1], ("confirm", texts.SEND_NOW_QUESTION))
         self.assertEqual(self.ops("message"), [])
         self.assertFalse(ctrl.busy)
         self.center.results["message"] = {"project": self.center.view("a"), "message": {"id": "m", "state": "queued"},
@@ -1075,6 +1079,24 @@ class RealCenterTest(unittest.TestCase):
         self.assertIn(("list", {"refresh": True}), calls)
         ctrl.refresh()
         self.assertEqual(calls[-1], ("list", {}))
+
+    def test_stale_git_diff_cleared_and_guardrails_saved(self):
+        ctrl = self.ctrl
+        self.create("One")
+        self.create("Two")
+        ctrl.open_card(ctrl.projects[0])
+        ctrl.git_diff_data = {"is_repo": True, "diff": "+stale"}
+        ctrl.set_option("timeout_minutes", 45)
+        ctrl.set_option("max_budget_usd", 12.5)
+        ctrl.set_option("require_acceptance", True)
+        ctrl.set_option("use_worktree", True)
+        self.assertTrue(ctrl.dirty)
+        self.answers.append("discard")
+        ctrl.back_to_board()
+        self.assertIsNone(ctrl.git_diff_data)
+        ctrl.open_card(ctrl.projects[1])
+        self.assertIsNone(ctrl.git_diff_data)
+        self.assertIn("a", texts.strip_ansi("\x1b[31ma\x1b[0mb"))
 
 
 SMOKE = ROOT / "tests" / "projects_ui_smoke.py"

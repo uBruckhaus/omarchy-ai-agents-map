@@ -3108,6 +3108,280 @@ class ProjectAccessTest(CenterCase):
         self.assertCode("project_plan_not_approved", self.run_it, approved2)
         self.assertEqual(self.commands, [])
 
+    def test_require_acceptance_accept_and_rework_and_budget_guard(self):
+        item = self.save(
+            title="Guarded", brief="Build with budget and acceptance", plan="1. Build it.",
+            team=[{"agent": "fixture", "role": "lead", "access": "project-edit"},
+                  {"agent": "fixture", "role": "reviewer", "access": "read-only"}],
+            max_budget_usd=0.05,
+            require_acceptance=True,
+        )
+        approved = self.review(item)
+        self.run_it(approved)
+        wait_until(lambda: len(self.processes) == 1)
+        # First member reports cost >= max_budget_usd: second member must not run (budget_reached)
+        self.processes[0].finish(json.dumps({"type": "result", "total_cost_usd": 0.06, "usage": {"input_tokens": 10, "output_tokens": 5}}))
+        self.idle()
+        paused = self.get(item["id"])
+        self.assertEqual(paused["status"], "paused")
+        self.assertGreaterEqual(paused["spent_usd"], 0.06)
+        self.assertEqual(len(self.processes), 1)
+        self.assertTrue(any(e["type"] == "budget_reached" for e in paused["events"]))
+
+        # Clear budget and re-test awaiting_acceptance -> rework -> run -> accept
+        updated = self.center.call("save", {
+            "id": paused["id"], "revision": paused["revision"],
+            "title": paused["title"], "brief": paused["brief"], "path": paused["path"],
+            "plan": paused["plan"], "team": [{"agent": "fixture", "role": "lead", "access": "project-edit"}],
+            "max_budget_usd": None, "require_acceptance": True,
+        })["project"]
+        approved2 = self.review(updated)
+        self.center.call("run", {"id": approved2["id"], "revision": approved2["revision"],
+                                  "acknowledge_interrupted": True})
+        wait_until(lambda: len(self.processes) == 2)
+        self.processes[1].finish("Built ok")
+        self.idle()
+        awaiting = self.get(item["id"])
+        self.assertEqual(awaiting["status"], "awaiting_acceptance")
+
+        reworked = self.center.call("rework", {
+            "id": awaiting["id"], "revision": awaiting["revision"], "note": "Fix edge case"
+        })["project"]
+        self.assertEqual(reworked["status"], "ready")
+        self.assertIn("Fix edge case", reworked["handoff"])
+        self.run_it(reworked)
+        wait_until(lambda: len(self.processes) == 3)
+        self.assertIn("Fix edge case", self.inputs[2])
+        self.processes[2].finish("Fixed")
+        self.idle()
+        awaiting2 = self.get(item["id"])
+        accepted = self.center.call("accept", {"id": awaiting2["id"], "revision": awaiting2["revision"]})["project"]
+        self.assertEqual(accepted["status"], "completed")
+
+    def test_worktree_run_merge_and_delete_cleanup(self):
+        import subprocess
+        repo = Path(self.workspace)
+        subprocess.run(["git", "init", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=str(repo), check=True, capture_output=True)
+        (repo / "f.txt").write_text("v1\n")
+        subprocess.run(["git", "add", "f.txt"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=str(repo), check=True, capture_output=True)
+
+        item = self.save(title="WT", brief="Work in worktree", plan="1. Change f.txt",
+                         use_worktree=True,
+                         team=[{"agent": "fixture", "role": "lead", "access": "project-edit"}])
+        approved = self.review(item)
+        self.run_it(approved)
+        wait_until(lambda: len(self.processes) == 1)
+        launched = self.get(item["id"])
+        self.assertTrue(launched["worktree_active"])
+        self.assertIsNotNone(launched["worktree_branch"])
+        self.processes[0].finish("done")
+        self.idle()
+        diff = self.center.call("git_diff", {"id": item["id"]})
+        self.assertTrue(diff["in_worktree"])
+        done = self.get(item["id"])
+        # Deleting an idle project removes its worktree cleanly
+        wt_path = self.center._projects[item["id"]]["worktree"]["path"]
+        self.assertTrue(Path(wt_path).is_dir())
+        self.center.call("delete", {"id": done["id"], "revision": done["revision"]})
+        self.assertFalse(Path(wt_path).exists())
+
+    def test_acp_project_ready_dispatch_and_permission_reply_and_reload_cleanup(self):
+        self.profiles[0].update({
+            "acp_supported": True,
+            "acp_ready": True,
+            "acp_project_ready": True,
+            "acp_argv": ["/fixture/acp-agent"],
+            "acp_protocol_version": 1,
+        })
+        from tests.test_acp_client import FakeProcess
+
+        def make_runner(argv, cwd, env, input_text, lock, may_launch, *, interactive=False):
+            self.assertTrue(interactive)
+            self.assertEqual(argv, ["/fixture/acp-agent"])
+
+            def handler(proc, msg):
+                method = msg.get("method")
+                if method == "initialize":
+                    proc.push_line({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1}})
+                elif method == "session/new":
+                    proc.push_line({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": "acp-1"}})
+                elif method == "session/prompt":
+                    # Trigger interactive permission prompt
+                    proc.push_line({
+                        "jsonrpc": "2.0", "id": "perm1", "method": "session/request_permission",
+                        "params": {
+                            "toolCall": {"kind": "execute", "title": "curl", "rawInput": {"command": "curl https://ok.test"}},
+                            "options": [{"optionId": "once", "kind": "allow_once"},
+                                        {"optionId": "always", "kind": "allow_always"},
+                                        {"optionId": "deny", "kind": "reject_once"}],
+                        },
+                    })
+                    proc._prompt_id = msg["id"]
+                elif "result" in msg and msg.get("id") == "perm1":
+                    self.assertEqual(msg["result"]["outcome"]["optionId"], "once")
+                    proc.push_line({"jsonrpc": "2.0", "method": "session/update",
+                                    "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": "ACP ok"}}})
+                    proc.push_line({"jsonrpc": "2.0", "id": proc._prompt_id, "result": {"stopReason": "end_turn"}})
+
+            fake_proc = FakeProcess(handler)
+            fake_proc.started = lambda timeout=10.0: True
+            fake_proc.wait = lambda: 0
+            may_launch(fake_proc)
+            return fake_proc
+
+        self.center.detach()
+        self.center = self.make(runner=make_runner)
+        item = self.save(title="ACP", brief="Use ACP", plan="1. Run ACP",
+                         team=[{"agent": "fixture", "role": "lead", "access": "project-commands"}])
+        approved = self.review(item)
+        self.run_it(approved)
+        wait_until(lambda: isinstance(self.get(item["id"]).get("pending_permission"), dict))
+        board_item = next(p for p in self.center.call("list", {})["projects"] if p["id"] == item["id"])
+        self.assertEqual(board_item["activity"], "awaiting_permission")
+        self.assertEqual(board_item["bucket"], "needs_you")
+        req_id = board_item["pending_permission"]["id"]
+        self.center.call("permission_reply", {"id": item["id"], "request_id": req_id, "decision": "allow_for_run"})
+        self.idle()
+        done = self.get(item["id"])
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["output"], "ACP ok")
+        self.assertIsNone(done["pending_permission"])
+
+        # Stale pending_permission in store is cleared on load recovery
+        self.center.detach()
+        store = self.root / "ai-project-center" / "projects.json"
+        data = json.loads(store.read_text())
+        data["projects"][0]["pending_permission"] = {"id": "stale", "kind": "execute"}
+        store.write_text(json.dumps(data))
+        self.center = self.make(runner=make_runner)
+        self.assertIsNone(self.get(item["id"])["pending_permission"])
+
+    def test_budget_validation_minimum_and_rework_preserves_worktree(self):
+        import subprocess
+        # Reject sub-cent budgets that would round to 0.0 and fail reopen
+        with self.assertRaises(pc.InvalidRequest):
+            self.save(title="Tiny", brief="B", max_budget_usd=0.00001)
+        min_item = self.save(title="Min", brief="B", max_budget_usd=0.01)
+        self.center.detach()
+        self.center = self.make()
+        self.assertEqual(self.get(min_item["id"])["max_budget_usd"], 0.01)
+
+        # Rework preserves existing isolated worktree and its edits
+        repo = Path(self.workspace)
+        subprocess.run(["git", "init", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=str(repo), check=True, capture_output=True)
+        (repo / "f.txt").write_text("v1\n")
+        subprocess.run(["git", "add", "f.txt"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=str(repo), check=True, capture_output=True)
+
+        wt_item = self.save(title="ReworkWT", brief="Do it", plan="1. Do it",
+                            require_acceptance=True, use_worktree=True,
+                            team=[{"agent": "fixture", "role": "lead", "access": "project-edit"}])
+        approved = self.review(wt_item)
+        self.run_it(approved)
+        wait_until(lambda: len(self.processes) == 1)
+        wt_path = self.center._projects[wt_item["id"]]["worktree"]["path"]
+        (Path(wt_path) / "edit.txt").write_text("first pass\n")
+        self.processes[0].finish("pass 1")
+        self.idle()
+
+        awaiting = self.get(wt_item["id"])
+        self.assertEqual(awaiting["status"], "awaiting_acceptance")
+        rework = self.center.call("rework", {"id": awaiting["id"], "revision": awaiting["revision"],
+                                             "note": "refine"})["project"]
+        self.run_it(rework)
+        wait_until(lambda: len(self.processes) == 2)
+        self.assertEqual(self.center._projects[wt_item["id"]]["worktree"]["path"], wt_path)
+        self.assertEqual((Path(wt_path) / "edit.txt").read_text(), "first pass\n")
+        self.processes[1].finish("pass 2")
+        self.idle()
+
+    def test_discard_without_snapshot_refused_and_pause_acp_marks_paused(self):
+        import subprocess
+        repo = Path(self.workspace)
+        subprocess.run(["git", "init", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=str(repo), check=True, capture_output=True)
+        (repo / "keep.txt").write_text("user work\n")
+        subprocess.run(["git", "add", "keep.txt"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=str(repo), check=True, capture_output=True)
+        (repo / "keep.txt").write_text("untracked pre-project edit\n")
+
+        # Never run -> no pre-run snapshot: git_discard MUST be refused!
+        draft = self.save(title="DraftNoSnap", brief="B", plan="1. B",
+                          team=[{"agent": "fixture", "role": "lead", "access": "project-edit"}])
+        with self.assertRaises(ProjectError) as ctx:
+            self.center.call("git_discard", {"id": draft["id"], "revision": draft["revision"]})
+        self.assertEqual(ctx.exception.code, "project_git_discard_dirty_base")
+        self.assertEqual((repo / "keep.txt").read_text(), "untracked pre-project edit\n")
+
+        # Pause during active ACP session/prompt leaves status == paused (not failed)
+        self.profiles[0].update({
+            "acp_supported": True, "acp_ready": True, "acp_project_ready": True,
+            "acp_argv": ["/fixture/acp-agent"], "acp_protocol_version": 1,
+        })
+        from tests.test_acp_client import FakeProcess
+        prompt_seen = []
+
+        def hanging_handler(proc, msg):
+            method = msg.get("method")
+            if method == "initialize":
+                proc.push_line({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                proc.push_line({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": "acp-hang"}})
+            elif method == "session/prompt":
+                prompt_seen.append(msg["id"])
+
+        def make_hang_runner(argv, cwd, env, input_text, lock, may_launch, *, interactive=False):
+            fp = FakeProcess(hanging_handler)
+            fp.started = lambda timeout=10.0: True
+            fp.wait = lambda: 0
+            may_launch(fp)
+            return fp
+
+        self.center.detach()
+        self.center = self.make(runner=make_hang_runner)
+        acp_item = self.save(title="PauseACP", brief="Pause me", plan="1. Hang",
+                             team=[{"agent": "fixture", "role": "lead", "access": "project-edit"}])
+        approved = self.review(acp_item)
+        self.run_it(approved)
+        wait_until(lambda: len(prompt_seen) == 1)
+        self.center.call("pause", {"id": acp_item["id"]})
+        self.idle()
+        paused = self.get(acp_item["id"])
+        self.assertEqual(paused["status"], "paused")
+        self.assertTrue(paused["needs_reconciliation"])
+
+    def test_failed_assignment_records_usage_and_budget_readiness_matches_launch(self):
+        # Record usage even when agent exits non-zero
+        failed_item = self.save(title="FailCost", brief="B", plan="1. B", max_budget_usd=5.0,
+                                team=[{"agent": "fixture", "role": "lead", "access": "project-edit"}])
+        approved = self.review(failed_item)
+        self.run_it(approved)
+        wait_until(lambda: len(self.processes) == 1)
+        self.processes[0].finish(json.dumps({"total_cost_usd": 0.42, "usage": {"input_tokens": 100, "output_tokens": 50}}), code=1)
+        self.idle()
+        after = self.get(failed_item["id"])
+        self.assertEqual(after["status"], "failed")
+        self.assertAlmostEqual(after["spent_usd"], 0.42, places=4)
+
+        # Readiness (_member_issues) reports acp_settings_unsupported when ACP-only has max_budget_usd set
+        self.profiles[0].update({
+            "plan_argv": [], "run_argv": [], "run_commands_argv": [],
+            "acp_supported": True, "acp_ready": True, "acp_project_ready": True,
+            "acp_argv": ["/fixture/acp-agent"],
+        })
+        self.center._display = None
+        acp_only = self.save(title="AcpBudget", brief="B", max_budget_usd=2.0,
+                             team=[{"agent": "fixture", "role": "lead", "access": "project-edit"}])
+        board_item = next(p for p in self.center.call("list", {})["projects"] if p["id"] == acp_only["id"])
+        issue_codes = {iss["code"] for iss in board_item["execution"][0]["issues"]}
+        self.assertIn("acp_settings_unsupported", issue_codes)
+
 
 if __name__ == "__main__":
     unittest.main()

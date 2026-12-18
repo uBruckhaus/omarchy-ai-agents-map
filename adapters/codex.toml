@@ -180,3 +180,11 @@ shell = true
 network = true
 git_commit = true
 git_push = true
+
+[acp]
+# Managed AI Project Center runs stay disabled unless `project_enforced = true`
+# independently restricts native tools, filesystem writes, and MCP servers.
+argv = ["codex-acp"]
+companion = "codex-acp"
+protocol_version = 1
+capabilities = { file_read = true, file_write = true, terminal = true, mcp_pass_through = true }

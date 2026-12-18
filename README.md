@@ -29,7 +29,14 @@ with it.
 
 Requires Python with PyGObject, GTK4 and libadwaita in an Omarchy/Hyprland session; all come with a
 standard Omarchy install (libadwaita with Nautilus). Running agents inside the window (▶ on an agent's box, or **Start here** in its menu) needs VTE for GTK4
-(`sudo pacman -S vte4`); **Start in terminal** opens it in a terminal window of its own. Installing local LLMs uses `curl` and `tar`; the MCP and skills search uses `curl`.
+(`sudo pacman -S vte4`); **Start in terminal** opens it in a terminal window of its own. Installing local LLMs uses `curl` and `tar`; the MCP and skills search uses `curl`. Running isolated per-project Git worktrees and the Git review pane uses `git`.
+
+## What's new in 2.5.0 (ACP support, Git worktrees & guardrails)
+
+- **Agent Client Protocol (ACP) readiness & client detection** (`acp_detection.py`): read-only, symlink-safe inspection (`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, `S_ISREG`, own-UID, 256 KiB cap) detects ACP readiness from adapter `[acp]` metadata (`claude-agent-acp`, `codex-acp`, `gemini --acp`, `opencode acp`) and local ACP clients (Zed, Neovim, JetBrains IDEs, VS Code, Cursor) in **Agent Details**, with zero subprocesses and zero credential reads.
+- **Interactive ACP runner & live permission broker foundation** (`acp_client.py`, `acp_permissions.py`, `project_supervisor.py`): NDJSON JSON-RPC 2.0 ACP client and interactive supervisor with `O_DIRECTORY | O_NOFOLLOW` pinned `dir_fd` workspace file confinement, privilege-escalator denial, and live **Allow once** / **Allow for run** (SHA-256 exact-argument run cache, wire outcome never `allow_always`) / **Deny** banners. Built-in adapters keep `acp.project_enforced = false` (fail-closed in CLI sandbox mode until upstream ACP agents expose auditable sandbox enforcement).
+- **Isolated Git worktrees & in-app Git review** (`project_git.py`): optional per-run isolated Git worktrees stored under the private `worktrees/` folder (`0700`), with an in-app **Git changes** review pane in Activity (changed and untracked filenames, bounded unified diff, Commit, Merge worktree, user-triggered Push, and Discard with confirmation). Git subprocesses run via direct argv (`GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1`, hooks and external filters disabled, repo-local `filter.*.smudge|clean|process` and `diff.*.command|textconv` refused, bounded non-blocking output).
+- **Project guardrails & safety controls** (`project_usage.py`, `project_center.py`, `project_detail_page.py`, `ai_popup.py`): per-project USD budget guard and spend tracking, assignment timeout limit, **Require acceptance before completing** (Accept / Request rework gate), ANSI-stripped agent logs, distinct **Send now** interruption confirmation, and Stop-agent confirmation on the map.
 
 ## The window and the map (1.0.0)
 

@@ -89,6 +89,7 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -99,12 +100,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+import project_git
 import project_supervisor
+import project_usage
+from acp_client import AcpClientSession
+from acp_permissions import AcpPermissionBroker, VALID_DECISIONS
 from project_access import (PROJECT_ACCESS, PROJECT_NEEDS, access_gaps, capability_text, not_done_items,
                             plan_needs, project_capabilities)
 from project_stage import BUCKETS, ProjectFacts, ProjectState, project_state
 from project_supervisor import ProjectError
 
+DEFAULT_TIMEOUT_MINUTES = 30
+MIN_TIMEOUT_MINUTES = 1
+MAX_TIMEOUT_MINUTES = 480
+MAX_BUDGET_USD = 1000.0
+MAX_USAGE_ENTRIES = 32
+MAX_LOGS = 200
 MAX_PROJECTS = 64
 MAX_CONCURRENT = 4
 MAX_OUTPUT = 64 * 1024
@@ -130,7 +141,7 @@ MAX_LAUNCH_RETRIES = 3
 
 _ACTIVE_STATES = {"planning", "running", "reviewing", "pausing"}
 _STATES = {"draft", "planning", "awaiting_review", "ready", "running", "reviewing", "pausing", "paused",
-           "interrupted", "failed", "completed"}
+           "interrupted", "failed", "awaiting_acceptance", "completed"}
 _STOPPED_CHECKPOINT = {"paused", "interrupted", "failed"}
 _ID = re.compile(r"[0-9a-f]{32}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -145,7 +156,7 @@ _LAUNCH_FACTS = ("stdin", "access_modes", "permissions", "model_option", "provid
                  "native_subagents")
 _APPROVAL_MATTERS = {"ready", "paused", "interrupted", "failed"}
 _LAUNCH_OPERATIONS = {"plan", "review", "run", "continue", "setup", "setup_apply"}
-_DISPLAY_OPERATIONS = {"list", "summary", "get", "save", "set_importance", "message_drop"}
+_DISPLAY_OPERATIONS = {"list", "summary", "get", "save", "set_importance", "message_drop", "git_diff", "logs"}
 # Maprisma's own process variables have no meaning here; ours (AI Agents Map's) are removed instead.
 _OWN_VARIABLES = {"AI_AGENTS_MAP_NO_PROVIDERS"}
 
@@ -448,7 +459,8 @@ def _has_add_dir_git(template) -> bool:
     return False
 
 
-def _effective_capabilities(profile: dict | None, project_path: str | None) -> dict:
+def _effective_capabilities(profile: dict | None, project_path: str | None, *,
+                            isolated_worktree: bool = False) -> dict:
     """A profile's capabilities for `project_path`: when a command template relies on
     `--add-dir .git` (Codex), git_commit and git_push are only available when `.git` is a real
     in-project directory (not a git worktree `.git` file, missing, or a symlink)."""
@@ -466,10 +478,12 @@ def _effective_capabilities(profile: dict | None, project_path: str | None) -> d
         template = (profile or {}).get(key)
         if not _has_add_dir_git(template):
             continue
-        try:
-            kept = _has_add_dir_git(_safe_add_dirs(template, project_path))
-        except ProjectError:
-            kept = False
+        kept = False
+        if not isolated_worktree:
+            try:
+                kept = _has_add_dir_git(_safe_add_dirs(template, project_path))
+            except ProjectError:
+                kept = False
         if not kept:
             out[level]["git_commit"] = False
             out[level]["git_push"] = False
@@ -488,6 +502,30 @@ def _argv_key(member: dict, phase: str, allow_push: bool = False, profile: dict 
         return "run_commands_push_argv" if allow_push and (profile or {}).get("run_commands_push_argv") is not None \
             else "run_commands_argv"
     return "run_argv"
+
+
+def _use_acp(profile: dict | None) -> bool:
+    return (isinstance(profile, dict) and profile.get("acp_project_ready") is True
+            and _valid_argv(profile.get("acp_argv")))
+
+
+def _acp_settings_supported(member: dict, item: dict) -> bool:
+    return not (member.get("model") or member.get("runtime") or member.get("provider")
+                or member.get("subagents") or item.get("max_budget_usd") is not None)
+
+
+def _resolve_transport(member: dict, phase: str, item: dict, profile: dict | None) -> tuple[str, str]:
+    """Return ('acp'|'cli', argv_key), shared consistently across readiness, approval, and dispatch."""
+    if phase == "setup":
+        return "cli", "setup_argv"
+    cli_key = _argv_key(member, phase, item.get("allow_push") is True, profile)
+    if _use_acp(profile):
+        if _acp_settings_supported(member, item):
+            return "acp", "acp_argv"
+        if isinstance(profile, dict) and _valid_argv(profile.get(cli_key)):
+            return "cli", cli_key
+        raise ProjectError("project_acp_settings_unsupported")
+    return "cli", cli_key
 
 
 def _level(member: dict, allow_push: bool, profile: dict | None) -> str:
@@ -543,10 +581,13 @@ class _Attempt:
         self.cleanup_failed = False
         self.failed_process = None            # the process whose stop could not be confirmed
         self.process = None
+        self.broker = None                    # live ACP permission broker (if ACP active)
+        self.acp_session = None               # live AcpClientSession (if ACP active)
         self.done = threading.Event()
         self.pending: set[str] = set()        # waiting messages in a prompt whose agent has not started
         self.first_start = project_supervisor._Once()   # None once its first agent started, else why not
         self.send_now = send_now              # a failure before its first agent returns to the checkpoint
+        self.raw_usage: dict | None = None    # structured usage captured from raw stream (e.g., agy)
 
 
 class ProjectCenter:
@@ -560,7 +601,8 @@ class ProjectCenter:
                  authorize: Callable[[str], None] | None = None, supervisor: list | None = None,
                  store_limit: int = MAX_STORE, prompt_limit: int = MAX_PROMPT_BYTES,
                  writer: Callable[[Path, bytes], None] | None = None, clock: Callable[[], float] | None = None,
-                 on_change: Callable[[str], None] | None = None):
+                 on_change: Callable[[str], None] | None = None,
+                 assignment_timeout: float | None = None):
         if data_directory is None:
             import identity
             data_directory = identity.config_dir()
@@ -571,6 +613,7 @@ class ProjectCenter:
         self.store_limit = store_limit
         self.prompt_limit = prompt_limit
         self.on_change = on_change
+        self._assignment_timeout = assignment_timeout
         self._supervisor = supervisor
         self._runner = runner or self._supervised
         self._writer = writer
@@ -585,6 +628,7 @@ class ProjectCenter:
         self._shutdown_mutex = threading.Lock()
         self._projects: dict[str, dict] = {}
         self._active: dict[str, _Attempt] = {}
+        self._busy_checkouts: set[str] = set()
         self._lifecycle: dict[str, int] = {}
         self._closed = False
         self._storage_fault: str | None = None
@@ -662,8 +706,9 @@ class ProjectCenter:
             self._notify_stop = True
             self._notify_ready.set()
 
-    def _supervised(self, argv, cwd, env, input_text, lock, may_launch):
-        return project_supervisor.run(argv, cwd, env, input_text, lock, may_launch, supervisor=self._supervisor)
+    def _supervised(self, argv, cwd, env, input_text, lock, may_launch, *, interactive: bool = False):
+        return project_supervisor.run(argv, cwd, env, input_text, lock, may_launch,
+                                      supervisor=self._supervisor, interactive=interactive)
 
     @staticmethod
     def _folder(value) -> str:
@@ -818,6 +863,33 @@ class ProjectCenter:
                 raise ValueError("accepted_gaps")
             if item.get("not_done") is not None and not _not_done_valid(item["not_done"]):
                 raise ValueError("not_done")
+            if "timeout_minutes" in item and item["timeout_minutes"] is not None:
+                tm = item["timeout_minutes"]
+                if not _int(tm) or not MIN_TIMEOUT_MINUTES <= tm <= MAX_TIMEOUT_MINUTES:
+                    raise ValueError("timeout_minutes")
+            if "max_budget_usd" in item and item["max_budget_usd"] is not None:
+                mb = item["max_budget_usd"]
+                if not project_git.is_finite_positive_budget(mb):
+                    raise ValueError("max_budget_usd")
+            if "require_acceptance" in item and not isinstance(item["require_acceptance"], bool):
+                raise ValueError("require_acceptance")
+            if "use_worktree" in item and not isinstance(item["use_worktree"], bool):
+                raise ValueError("use_worktree")
+            wt = item.get("worktree")
+            if wt is not None and (not isinstance(wt, dict) or not isinstance(wt.get("path"), str)
+                                   or not isinstance(wt.get("branch"), str)
+                                   or not isinstance(wt.get("base_sha"), str)):
+                item.pop("worktree", None)
+            if item.get("spent_usd") is not None:
+                s = item["spent_usd"]
+                if not isinstance(s, (int, float)) or isinstance(s, bool) or not math.isfinite(s) or s < 0 or s > 1_000_000:
+                    item.pop("spent_usd", None)
+            ut = item.get("usage_tokens")
+            if ut is not None and (not isinstance(ut, dict) or any(
+                    not _int(ut.get(k, 0)) or ut.get(k, 0) < 0 for k in ("input", "cached", "output"))):
+                item.pop("usage_tokens", None)
+            if item.pop("pending_permission", None) is not None:
+                recovered = True
             item.setdefault("importance", "medium")      # a store from before task 095: Medium
             if item["importance"] not in IMPORTANCES:
                 raise ValueError("importance")
@@ -1005,6 +1077,16 @@ class ProjectCenter:
         view["processes_stopping"] = item["id"] not in self._active and self._run_held(item["id"])
         view.setdefault("messages", [])
         view["messages_queued"] = len(self._queued(item))
+        view["require_acceptance"] = item.get("require_acceptance") is True
+        view["use_worktree"] = item.get("use_worktree") is True
+        wt = item.get("worktree")
+        view["worktree_active"] = isinstance(wt, dict)
+        view["worktree_branch"] = wt.get("branch") if isinstance(wt, dict) else None
+        view["spent_usd"] = float(item.get("spent_usd") or 0.0)
+        view["usage_tokens"] = _copy(item.get("usage_tokens") or {"input": 0, "cached": 0, "output": 0})
+        view["usage_entries"] = _copy(item.get("usage_entries") or [])
+        view["rework_count"] = int(item.get("rework_count") or 0)
+        view["pending_permission"] = _copy(item.get("pending_permission")) if isinstance(item.get("pending_permission"), dict) else None
         view.update(self._access_view(item))
         return view
 
@@ -1014,7 +1096,8 @@ class ProjectCenter:
         profiles = display[2] if display else {}
         needs, source, gaps = self._access(item, profiles)
         not_done = item.get("not_done") or []
-        effective_caps = {str(agent): _effective_capabilities(profile, item.get("path"))
+        effective_caps = {str(agent): _effective_capabilities(profile, item.get("path"),
+                                                              isolated_worktree=item.get("use_worktree") is True)
                           for agent, profile in profiles.items() if isinstance(profile, dict)}
         return {"allow_push": item.get("allow_push") is True, "needs": needs, "needs_source": source,
                 "access_gaps": gaps, "accepted_gaps": _copy(item.get("accepted_gaps") or []),
@@ -1027,6 +1110,7 @@ class ProjectCenter:
         members (lead and implementers of the execution team) can't do at their access."""
         needs, source = plan_needs(item.get("plan") or "", item.get("brief") or "")
         allow_push = item.get("allow_push") is True
+        isolated = item.get("use_worktree") is True
         project_path = item.get("path")
         members = []
         for member in item.get("team") or []:
@@ -1038,7 +1122,7 @@ class ProjectCenter:
                 "agent": str(member.get("agent")),
                 "level": _level(member, allow_push, profile),
                 "modes": [str(mode) for mode in modes] if isinstance(modes, list) else [],
-                "capabilities": _effective_capabilities(profile, project_path)})
+                "capabilities": _effective_capabilities(profile, project_path, isolated_worktree=isolated)})
         return needs, source, access_gaps(needs, members, allow_push)
 
     @staticmethod
@@ -1112,10 +1196,10 @@ class ProjectCenter:
             modes = (profile or {}).get("access_modes")
             if isinstance(modes, list) and member.get("access") not in modes:
                 raise ProjectError("project_access_unsupported")
-            key = _argv_key(member, phase, item.get("allow_push") is True, profile)
+            transport, key = _resolve_transport(member, phase, item, profile)
             if profile is None or not _valid_argv(profile.get(key)):
                 raise ProjectError("project_agent_unavailable")
-            if not _valid_template(profile, key):
+            if transport == "cli" and not _valid_template(profile, key):
                 raise ProjectError("project_profile_invalid")
             self._member_options(member, profile, runtimes)
         return ordered
@@ -1175,9 +1259,13 @@ class ProjectCenter:
             runtime = member.get("runtime")
             bindings = (runtimes.get(runtime) or {}).get("bindings") if runtime else None
             binding = bindings.get(member["agent"]) if isinstance(bindings, dict) else None
-            key = _argv_key(member, phase, item.get("allow_push") is True, profile)
+            try:
+                transport, key = _resolve_transport(member, phase, item, profile)
+            except ProjectError:
+                transport, key = "cli", _argv_key(member, phase, item.get("allow_push") is True, profile)
             raw_argv = profile.get(key)
-            if (phase != "setup" and isinstance(raw_argv, list) and isinstance(item.get("path"), str)
+            if (transport == "cli" and phase != "setup" and isinstance(raw_argv, list)
+                    and isinstance(item.get("path"), str)
                     and any(a == "--add-dir" or (isinstance(a, str) and a.startswith("--add-dir="))
                             for a in raw_argv)):
                 try:
@@ -1187,12 +1275,18 @@ class ProjectCenter:
             else:
                 argv_bound = raw_argv
             facts = {"argv": argv_bound}
+            if transport == "acp":
+                facts["transport"] = "acp"
             # Only when declared (sorted): approvals saved before env existed stay valid, and an empty
             # table is no change.
             env = profile.get(_env_key(key))
             if isinstance(env, dict) and env:
                 facts["env"] = {name: env[name] for name in sorted(env)}
             facts.update({fact: profile.get(fact) for fact in _LAUNCH_FACTS})
+            if phase == "running" and item.get("max_budget_usd") is not None and profile.get("budget_option") is not None:
+                facts["budget_option"] = profile["budget_option"]
+            if item.get("timeout_minutes") is not None and profile.get("timeout_option") is not None:
+                facts["timeout_option"] = profile["timeout_option"]
             facts["subagents"] = {i: definitions.get(i) if isinstance(definitions, dict) else None
                                   for i in member.get("subagents") or []}
             if isinstance(runtime, str):
@@ -1205,9 +1299,17 @@ class ProjectCenter:
         bound = {"brief": item["brief"], "path": item["path"], "team": team, "plan_team": plan_team,
                  "plan": item["plan"], "execution": [launch(m, "running") for m in team],
                  "planning": [launch(m, "planning") for m in plan_team]}
-        # Task 104, only when set: approvals from before stay valid.
+        # Task 104 & Track 3/4, only when set: approvals from before stay valid.
         if item.get("allow_push") is True:
             bound["allow_push"] = True
+        if item.get("use_worktree") is True:
+            bound["use_worktree"] = True
+        if item.get("timeout_minutes") is not None:
+            bound["timeout_minutes"] = item["timeout_minutes"]
+        if item.get("max_budget_usd") is not None:
+            bound["max_budget_usd"] = item["max_budget_usd"]
+        if item.get("require_acceptance") is True:
+            bound["require_acceptance"] = True
         if "accepted_gaps" in item:
             bound["access_gaps"] = [gap["need"] for gap in self._access(item, profiles)[2]]
         return _digest(bound)
@@ -1216,11 +1318,23 @@ class ProjectCenter:
 
     def _save(self, params: dict) -> dict:
         allowed = {"id", "revision", "title", "brief", "path", "team", "plan_team", "setup_requests", "plan",
-                   "allow_push"}
+                   "allow_push", "timeout_minutes", "max_budget_usd", "require_acceptance", "use_worktree"}
         if any(key not in allowed for key in params):
             raise InvalidRequest("Invalid project fields")
         if "allow_push" in params and not isinstance(params["allow_push"], bool):
             raise InvalidRequest("Invalid allow_push")
+        if "require_acceptance" in params and not isinstance(params["require_acceptance"], bool):
+            raise InvalidRequest("Invalid require_acceptance")
+        if "use_worktree" in params and not isinstance(params["use_worktree"], bool):
+            raise InvalidRequest("Invalid use_worktree")
+        if "timeout_minutes" in params and params["timeout_minutes"] is not None:
+            tm = params["timeout_minutes"]
+            if not _int(tm) or not MIN_TIMEOUT_MINUTES <= tm <= MAX_TIMEOUT_MINUTES:
+                raise InvalidRequest("Invalid timeout_minutes")
+        if "max_budget_usd" in params and params["max_budget_usd"] is not None:
+            if not project_git.is_finite_positive_budget(params["max_budget_usd"]) \
+                    or round(float(params["max_budget_usd"]), 4) < 0.01:
+                raise InvalidRequest("Invalid max_budget_usd")
         creating = "id" not in params
         if creating and len(self._projects) >= MAX_PROJECTS:
             raise ProjectError("project_limit")
@@ -1235,18 +1349,34 @@ class ProjectCenter:
 
         def content():
             return json.dumps([item["brief"], item["path"], item["team"], item.get("plan_team"), item["plan"],
-                               item.get("allow_push") is True], sort_keys=True)
+                               item.get("allow_push") is True, item.get("use_worktree") is True,
+                               item.get("timeout_minutes"), item.get("max_budget_usd"),
+                               item.get("require_acceptance") is True], sort_keys=True)
         before = content()
         given = lambda key: params[key] if params.get(key) is not None else item[key]   # noqa: E731
         item["title"] = _text(given("title"), 200, required=True)
         item["brief"] = _text(given("brief"), 16 * 1024)
-        item["path"] = self._folder(given("path"))
+        new_path = self._folder(given("path"))
+        if new_path != item["path"]:
+            item.pop("git_snapshot", None)
+        item["path"] = new_path
         item["team"] = self._team(given("team"))
-        # Stored only when on (task 104): a project from before reads off.
-        if params.get("allow_push") is True:
-            item["allow_push"] = True
-        elif params.get("allow_push") is False:
-            item.pop("allow_push", None)
+        # Stored only when on (task 104 / Track 3 / Track 4): a project from before reads off.
+        for bool_key in ("allow_push", "require_acceptance", "use_worktree"):
+            if params.get(bool_key) is True:
+                item[bool_key] = True
+            elif params.get(bool_key) is False:
+                item.pop(bool_key, None)
+        if "timeout_minutes" in params:
+            if params["timeout_minutes"] is None:
+                item.pop("timeout_minutes", None)
+            else:
+                item["timeout_minutes"] = int(params["timeout_minutes"])
+        if "max_budget_usd" in params:
+            if params["max_budget_usd"] is None:
+                item.pop("max_budget_usd", None)
+            else:
+                item["max_budget_usd"] = round(float(params["max_budget_usd"]), 4)
         if "plan_team" in params:
             if params["plan_team"] is None:
                 item.pop("plan_team", None)
@@ -1347,11 +1477,14 @@ class ProjectCenter:
     def _delete(self, params: dict) -> dict:
         item = self._project(params, revision=True)
         self._idle(item)
+        wt = item.get("worktree")
         following = {key: value for key, value in self._projects.items() if key != item["id"]}
         self._persist(following, deleting=True)
         self._projects = following
         self._lifecycle.pop(item["id"], None)
         self._changed(item["id"])
+        if isinstance(wt, dict) and wt.get("path"):
+            project_git.remove_worktree(item["path"], wt["path"], self.directory, wt.get("branch"))
         return {"deleted": True}
 
     # --- team setup ----------------------------------------------------------------------------------
@@ -1656,37 +1789,119 @@ class ProjectCenter:
                                     or item["approved_digest"] != self._approval(item)):
             raise ProjectError("project_plan_not_approved")
         members = self._members(item, phase)
-        # Different projects must not write in the same folder concurrently.
+        # Different projects must not write in the same folder concurrently (isolated worktrees have their own checkout).
         folder = item["path"]
+        try:
+            folder_key = os.path.realpath(folder)
+        except OSError:
+            folder_key = os.path.abspath(folder)
+        if folder_key in self._busy_checkouts:
+            raise ProjectError("project_folder_busy")
+        existing_wt = item.get("worktree") if isinstance(item.get("worktree"), dict) else None
+        if isinstance(existing_wt, dict) and isinstance(existing_wt.get("path"), str):
+            try:
+                wt_key = os.path.realpath(existing_wt["path"])
+            except OSError:
+                wt_key = os.path.abspath(existing_wt["path"])
+            if wt_key in self._busy_checkouts:
+                raise ProjectError("project_folder_busy")
         for other in self._projects.values():
             path = other.get("path")
             if other["id"] != item["id"] and path and (path == folder or _within(path, folder)
                                                        or _within(folder, path)) \
-                    and (other["id"] in self._active or self._run_held(other["id"])):
+                    and (other["id"] in self._active or self._run_held(other["id"])) \
+                    and not (phase == "running" and item.get("use_worktree") is True
+                             and other.get("use_worktree") is True):
                 raise ProjectError("project_folder_busy")
+        # Authorize agents BEFORE mutating git checkouts/worktrees.
+        if self.authorize is not None:
+            for member in members:
+                self.authorize(member["agent"])
+        run_id = _new_id()
+        stale_wt = None
+        created_wt = None
+        if continuing and phase == "running" and item.get("use_worktree") is True:
+            cur_wt = item.get("worktree") if isinstance(item.get("worktree"), dict) else None
+            wt_ok = False
+            if isinstance(cur_wt, dict) and isinstance(cur_wt.get("path"), str) and os.path.isdir(cur_wt["path"]):
+                try:
+                    wt_root = os.path.realpath(project_git.worktrees_root(self.directory))
+                    wt_real = os.path.realpath(cur_wt["path"], strict=True)
+                    wt_ok = os.path.commonpath([wt_root, wt_real]) == wt_root and project_git.is_repo(wt_real)
+                except (ProjectError, OSError, ValueError):
+                    wt_ok = False
+            if not wt_ok:
+                raise ProjectError("project_git_unavailable")
         if not continuing:
             item["next_member"] = 0
+            preserve_handoff = item.pop("rework_pending", False) is True
             if phase == "running":
                 item.pop("not_done", None)              # a fresh execution: no steps left yet
+                item["spent_usd"] = 0.0
+                item["usage_tokens"] = {"input": 0, "cached": 0, "output": 0}
+                item["usage_entries"] = []
+                old_wt = item.get("worktree") if isinstance(item.get("worktree"), dict) else None
+                reused_wt = False
+                if item.get("use_worktree") is True and preserve_handoff and isinstance(old_wt, dict) \
+                        and isinstance(old_wt.get("path"), str) and os.path.isdir(old_wt["path"]):
+                    try:
+                        wt_root = os.path.realpath(project_git.worktrees_root(self.directory))
+                        wt_real = os.path.realpath(old_wt["path"], strict=True)
+                        if os.path.commonpath([wt_root, wt_real]) == wt_root and project_git.is_repo(wt_real):
+                            reused_wt = True
+                            self._event(item, "worktree_reused",
+                                        f"Reusing isolated worktree ({old_wt.get('branch')}) for rework.")
+                    except (ProjectError, OSError, ValueError):
+                        reused_wt = False
+                if not reused_wt:
+                    if isinstance(old_wt, dict) and isinstance(old_wt.get("path"), str) \
+                            and os.path.isdir(old_wt["path"]):
+                        try:
+                            old_diff = project_git.diff_since(old_wt["path"], base_sha=old_wt.get("base_sha"))
+                            unverified = (not old_diff.get("is_repo") or old_diff.get("status_failed")
+                                          or old_diff.get("status_truncated") or old_diff.get("truncated")
+                                          or bool(old_diff.get("changed_files"))
+                                          or bool(old_diff.get("commits_since_base")))
+                        except ProjectError:
+                            unverified = True
+                        if unverified and params.get("acknowledge_interrupted") is not True:
+                            raise ProjectError("project_review_changes_first")
+                    stale_wt = item.pop("worktree", None)
+                    item["git_snapshot"] = project_git.snapshot(item["path"])
+                    if item.get("use_worktree") is True:
+                        created_wt = project_git.create_worktree(item["path"], self.directory, item["id"], run_id)
+                        item["worktree"] = created_wt
+                        self._event(item, "worktree_created",
+                                    f"Isolated worktree created ({created_wt['branch']}).")
             item["assignment_started"] = False          # a fresh attempt: its first member has not started
-            if item["needs_reconciliation"] is not True:
+            if item["needs_reconciliation"] is not True and not preserve_handoff:
                 item["output"] = ""
                 item["handoff"] = ""
         if phase == "planning":
             item["approved_version"] = None
             item["approved_digest"] = None
             item.pop("accepted_gaps", None)
+        item.pop("pending_permission", None)
         item["phase"] = phase
         item["status"] = phase
         if phase == "running":
             item["needs_reconciliation"] = False
         item["checkpoint_kind"] = "none"
-        item["run_id"] = _new_id()
+        item["run_id"] = run_id
         self._event(item, "continued" if continuing else "started",
                     "Continuing from the saved handoff in a new agent session." if continuing
                     else "Generating a plan." if phase == "planning" else "Executing the approved plan.")
         lock = self._run_lock(item["id"])
-        self._put(item)                    # intent reaches durable storage before any process exists
+        try:
+            self._put(item)                    # intent reaches durable storage before any process exists
+        except Exception:
+            if created_wt is not None:
+                project_git.remove_worktree(item["path"], created_wt["path"], self.directory, created_wt.get("branch"))
+            if stale_wt is not None:
+                item["worktree"] = stale_wt
+            raise
+        if isinstance(stale_wt, dict) and stale_wt.get("path"):
+            project_git.remove_worktree(item["path"], stale_wt["path"], self.directory, stale_wt.get("branch"))
         self._advance_lifecycle(item["id"])
         self._start(item["id"], attempt or _Attempt(), members, phase, lock)
         return {"project": self._view(item)}
@@ -1784,9 +1999,20 @@ class ProjectCenter:
                         raise ProjectError("project_plan_not_approved")
                     if phase != "setup" and self._folder(item["path"]) != item["path"]:
                         raise ProjectError("project_folder_changed")
-                    key = _argv_key(member, phase, item.get("allow_push") is True, profile)
+                    transport, key = _resolve_transport(member, phase, item, profile)
                     if not _valid_argv(profile.get(key)):
                         raise ProjectError("project_agent_unavailable")
+                    # Budget guard before starting the next execution member.
+                    max_budget = item.get("max_budget_usd")
+                    spent_usd = float(item.get("spent_usd") or 0.0)
+                    if phase == "running" and isinstance(max_budget, (int, float)) and spent_usd >= float(max_budget):
+                        item["status"] = "paused"
+                        item["needs_reconciliation"] = True
+                        item["checkpoint_kind"] = "handoff"
+                        self._event(item, "budget_reached",
+                                    f"Project budget limit reached (${spent_usd:.2f} / ${float(max_budget):.2f}).")
+                        self._record(item)
+                        return
                     # Waiting user messages go to this assignment (task 096); delivered only once started.
                     messages = [] if phase == "setup" else self._queued(item)
                     active.pending = {m["id"] for m in messages}
@@ -1794,21 +2020,51 @@ class ProjectCenter:
                         else self._prompt(item, member, phase, messages, profile)
                     # The prompt never goes into argv (2.3.5): on stdin, or in a fresh private file
                     # (0600, 0700 folder) removed when the run has ended.
-                    stdin_mode = _stdin_mode(profile.get("stdin"))
+                    stdin_mode = True if transport == "acp" else _stdin_mode(profile.get("stdin"))
                     if _utf8(prompt) > self.prompt_limit:
                         raise ProjectError("project_prompt_too_large")   # before any launch; messages stay queued
-                    if not _valid_template(profile, key):
+                    if transport == "cli" and not _valid_template(profile, key):
                         raise ProjectError("project_profile_invalid")
-                    cwd = str(self.directory / "setup-workspace") if phase == "setup" else item["path"]
-                    validated_template = profile[key] if phase == "setup" else _safe_add_dirs(profile[key], cwd)
+                    if phase == "setup":
+                        cwd = str(self.directory / "setup-workspace")
+                    elif phase == "running" and isinstance(item.get("worktree"), dict) \
+                            and isinstance(item["worktree"].get("path"), str):
+                        wt_path = item["worktree"]["path"]
+                        try:
+                            wt_real = os.path.realpath(wt_path, strict=True)
+                            wt_root = os.path.realpath(project_git.worktrees_root(self.directory))
+                            if os.path.commonpath([wt_root, wt_real]) != wt_root or not os.path.isdir(wt_real):
+                                raise ProjectError("project_folder_changed")
+                        except (OSError, ValueError):
+                            raise ProjectError("project_folder_changed") from None
+                        cwd = wt_real
+                    else:
+                        cwd = item["path"]
+                    validated_template = (profile[key] if (phase == "setup" or transport == "acp")
+                                          else _safe_add_dirs(profile[key], cwd))
                     _delete_prompt_file(prompt_file)
                     prompt_file = None
                     template = list(validated_template)
-                    if stdin_mode is None:
+                    if transport == "cli" and stdin_mode is None:
                         import plugin_ai
                         prompt_file = str(plugin_ai.write_prompt_file(prompt, self._prompt_folder()))
                         template = plugin_ai.fill_prompt_file(template, prompt_file)
-                    argv = template + self._member_options(member, profile, runtimes)
+                    argv = template if transport == "acp" else template + self._member_options(member, profile, runtimes)
+                    budget_opt = profile.get("budget_option")
+                    if transport == "cli" and phase == "running" and isinstance(max_budget, (int, float)) \
+                            and _option(budget_opt) and budget_opt not in argv:
+                        remaining_usd = math.floor(max(0.0, float(max_budget) - spent_usd) * 100.0) / 100.0
+                        if remaining_usd < 0.01:
+                            item["status"] = "paused"
+                            item["needs_reconciliation"] = True
+                            item["checkpoint_kind"] = "handoff"
+                            self._event(item, "budget_reached",
+                                        f"Project budget limit reached (${spent_usd:.2f} / ${float(max_budget):.2f}).")
+                            self._record(item)
+                            return
+                        argv += [budget_opt, f"{remaining_usd:.2f}"]
+                    timeout_secs = self._assignment_timeout if self._assignment_timeout is not None \
+                        else float((item.get("timeout_minutes") or DEFAULT_TIMEOUT_MINUTES) * 60)
                 # Host policy at dispatch time, also for later teammates (a rule may have changed).
                 if self.authorize is not None:
                     self.authorize(member["agent"])
@@ -1826,7 +2082,7 @@ class ProjectCenter:
                         if validated_generation != self.discovery_generation:
                             generation_changed = True
                             return False
-                        if phase != "setup":
+                        if phase != "setup" and transport == "cli":
                             try:
                                 if _safe_add_dirs(profile[key], cwd) != validated_template:
                                     launch_error = ProjectError("project_folder_changed")
@@ -1853,10 +2109,14 @@ class ProjectCenter:
                         active.process = process
                         return True
                 try:
-                    process = self._runner(argv, cwd, {**self._environment, **(profile.get(_env_key(key)) or {})},
-                                           _stdin_text(prompt, stdin_mode) if stdin_mode is not None else None,
-                                           lock,
-                                           may_launch)
+                    if transport == "acp":
+                        process = self._runner(argv, cwd, {**self._environment, **(profile.get(_env_key(key)) or {})},
+                                               None, lock, may_launch, interactive=True)
+                    else:
+                        process = self._runner(argv, cwd, {**self._environment, **(profile.get(_env_key(key)) or {})},
+                                               _stdin_text(prompt, stdin_mode) if stdin_mode is not None else None,
+                                               lock,
+                                               may_launch)
                 except Exception as error:
                     # A runner that raises has withdrawn (and reaped) its supervisor before any launch:
                     # it is no longer this attempt's process, so cleanup has nothing to confirm.
@@ -1880,19 +2140,37 @@ class ProjectCenter:
                 with self._lock:
                     active.process = process
                 launched = process.started(max(0.0, STARTUP_BUDGET - (time.monotonic() - began)))
-                with self._lock:
-                    if launched:
-                        if messages:
-                            self._deliver(project_id, messages, member, profile, phase)
-                        active.first_start.set(None)
-                    active.pending = set()
-                if not launched:
+                if transport == "acp":
+                    if not launched:
+                        with self._lock:
+                            active.pending = set()
+                        if active.cancelled:
+                            break
+                        raise ProjectError("project_agent_unavailable")
                     if active.cancelled:
-                        break
-                    raise ProjectError("project_agent_unavailable")
-                if active.cancelled:
-                    process.stop()
-                code, output, truncated = self._follow(project_id, active, process, phase, stdin_mode)
+                        process.stop()
+                    code, output, truncated, acp_usage = self._follow_acp(
+                        project_id, active, process, member, profile, phase, cwd, prompt, messages,
+                        timeout_seconds=timeout_secs)
+                else:
+                    with self._lock:
+                        if launched:
+                            if messages:
+                                self._deliver(project_id, messages, member, profile, phase)
+                            active.first_start.set(None)
+                        active.pending = set()
+                    if not launched:
+                        if active.cancelled:
+                            break
+                        raise ProjectError("project_agent_unavailable")
+                    if active.cancelled:
+                        process.stop()
+                    acp_usage = None
+                    active.raw_usage = None
+                    code, output, truncated = self._follow(project_id, active, process, phase, stdin_mode,
+                                                           timeout_seconds=timeout_secs,
+                                                           agent_id=member["agent"],
+                                                           model_id=member.get("model"))
                 _delete_prompt_file(prompt_file)
                 prompt_file = None
                 with self._lock:
@@ -1906,6 +2184,22 @@ class ProjectCenter:
                     if phase != "setup":
                         item["handoff"] = _bounded(f"{item['handoff']}\n\n{member['role']} ({member['agent']}), "
                                                    f"exit {code}:\n{output}", MAX_OUTPUT)
+                    if phase == "running":
+                        delta = acp_usage if acp_usage is not None else (
+                            active.raw_usage if active.raw_usage is not None else project_usage.parse_usage(
+                                output, member["agent"], member.get("model")))
+                        if any(delta.get(k) for k in ("input_tokens", "output_tokens", "cost_usd")):
+                            tokens, spent = project_usage.accumulate_usage(
+                                item.get("usage_tokens"), item.get("spent_usd"), delta)
+                            item["usage_tokens"] = tokens
+                            item["spent_usd"] = spent
+                            entries = list(item.get("usage_entries") or [])[-(MAX_USAGE_ENTRIES - 1):]
+                            entries.append({
+                                "role": member["role"], "agent": member["agent"],
+                                "input": delta["input_tokens"], "cached": delta["cached_tokens"],
+                                "output": delta["output_tokens"], "cost_usd": delta["cost_usd"],
+                            })
+                            item["usage_entries"] = entries
                     if active.cancelled:
                         self._record(item)           # a stop, possibly after a storage fault: keep the result
                         break
@@ -1948,6 +2242,17 @@ class ProjectCenter:
                     self._event(item, "assignment_done", f"{member['role']} ended successfully.")
                     self._put(item)
                     rescans = launch_retries = 0
+                    max_b = item.get("max_budget_usd")
+                    if phase == "running" and isinstance(max_b, (int, float)) \
+                            and float(item.get("spent_usd") or 0.0) >= float(max_b) \
+                            and item["next_member"] < len(members):
+                        item["status"] = "paused"
+                        item["needs_reconciliation"] = True
+                        item["checkpoint_kind"] = "handoff"
+                        self._event(item, "budget_reached",
+                                    f"Project budget limit reached (${float(item.get('spent_usd') or 0.0):.2f} / ${float(max_b):.2f}).")
+                        self._record(item)
+                        return
             with self._lock:
                 item = _copy(self._projects[project_id])
                 if phase == "setup":
@@ -1959,8 +2264,14 @@ class ProjectCenter:
                                 "The agent team proposal is ready for your review. No suggested agents were started.")
                     self._record(item)
                     return
-                item["status"] = "paused" if active.cancelled else "awaiting_review" if phase == "planning" \
-                    else "completed"
+                if active.cancelled:
+                    item["status"] = "paused"
+                elif phase == "planning":
+                    item["status"] = "awaiting_review"
+                elif item.get("require_acceptance") is True:
+                    item["status"] = "awaiting_acceptance"
+                else:
+                    item["status"] = "completed"
                 if not active.cancelled and phase == "running":
                     # Steps the approval knowingly left to the user (task 104); reserve room so
                     # agent-reported items can never crowd accepted gaps out of MAX_NOT_DONE.
@@ -1994,6 +2305,13 @@ class ProjectCenter:
                     if phase == "setup":
                         item["setup_error"] = code
                         self._event(item, "setup_failed", code)
+                    elif active.cancelled and phase != "setup":
+                        item["status"] = "paused"
+                        item["checkpoint_kind"] = "handoff"
+                        if phase == "running":
+                            item["needs_reconciliation"] = True
+                        self._event(item, "paused",
+                                    "All owned agent processes were stopped. The saved handoff may contain incomplete work.")
                     elif active.send_now and not active.first_start.done:
                         # Send now's continuation never started an agent: the paused checkpoint stays.
                         item["status"] = "paused"
@@ -2022,13 +2340,30 @@ class ProjectCenter:
                                     fallback=self.directory / "prompts")
 
     def _follow(self, project_id: str, active: _Attempt, process, phase: str,
-                stdin_mode=None) -> tuple[int, str, bool]:
+                stdin_mode=None, *, timeout_seconds: float | None = None,
+                agent_id: str = "", model_id: str | None = None) -> tuple[int, str, bool]:
         """The assignment's bounded output (saved about twice a second) and its exit code. The output
         is read on a thread of its own: the exit (or an unconfirmed cleanup, which raises) decides,
         and output still open after it gets two seconds, as in Maprisma."""
-        state = {"output": "", "truncated": False, "error": None}
+        state = {"output": "", "truncated": False, "error": None, "timed_out": False}
         guard = threading.Lock()
         retired = threading.Event()          # set when this assignment is over: the reader writes no more
+
+        def _tap_usage(chunks):
+            buf = ""
+            for raw in chunks:
+                if raw:
+                    buf = (buf + raw)[-65536:]
+                    while "\n" in buf:
+                        line, buf = buf.split("\n", 1)
+                        parsed = project_usage.parse_usage(line, agent_id, model_id)
+                        if any(parsed.get(k) for k in ("input_tokens", "output_tokens", "cost_usd")):
+                            active.raw_usage = parsed
+                yield raw
+            if buf.strip():
+                parsed = project_usage.parse_usage(buf, agent_id, model_id)
+                if any(parsed.get(k) for k in ("input_tokens", "output_tokens", "cost_usd")):
+                    active.raw_usage = parsed
 
         def fail(error):
             with guard:
@@ -2036,11 +2371,25 @@ class ProjectCenter:
                     state["error"] = error
             threading.Thread(target=_quiet_stop, args=(process,), daemon=True).start()
 
+        def on_timeout():
+            with guard:
+                if state["error"] is None:
+                    state["timed_out"] = True
+                    state["error"] = ProjectError("project_timeout")
+            threading.Thread(target=_quiet_stop, args=(process,), daemon=True).start()
+
+        timer = None
+        if timeout_seconds is not None and timeout_seconds > 0:
+            timer = threading.Timer(timeout_seconds, on_timeout)
+            timer.daemon = True
+            timer.start()
+
         def read():
             last_saved = time.monotonic()
             try:
-                # agy's stream-json events become the text of its answer.
-                for text in (agy_text(process.output()) if stdin_mode == AGY_STREAM_JSON else process.output()):
+                # agy's stream-json events become the text of its answer; tap raw usage beforehand.
+                stream = _tap_usage(process.output())
+                for text in (agy_text(stream) if stdin_mode == AGY_STREAM_JSON else stream):
                     if retired.is_set():
                         return
                     # NUL or a lone surrogate never reaches the store (either would make it unreadable).
@@ -2078,6 +2427,8 @@ class ProjectCenter:
             code = process.wait()
             reader.join(2.0)
         finally:
+            if timer is not None:
+                timer.cancel()
             with self._lock:
                 retired.set()
         process.stop()
@@ -2088,6 +2439,111 @@ class ProjectCenter:
                 raise state["error"]
             truncated = state["truncated"] or getattr(process, "dropped", False) is True
             return code, state["output"], truncated
+
+    def _follow_acp(self, project_id: str, active: _Attempt, process, member: dict, profile: dict,
+                    phase: str, cwd: str, prompt: str, messages: list, *,
+                    timeout_seconds: float | None = None) -> tuple[int, str, bool, dict | None]:
+        state = {"output": "", "truncated": False, "usage": None}
+        guard = threading.Lock()
+        last_saved = [time.monotonic()]
+
+        def on_output(chunk: str) -> None:
+            clean = _scrub(chunk.replace("\0", "\ufffd"))
+            with guard:
+                combined = state["output"] + clean
+                state["truncated"] = state["truncated"] or _utf8(combined) > MAX_OUTPUT
+                state["output"] = _bounded(combined, MAX_OUTPUT)
+                output, truncated = state["output"], state["truncated"]
+            now = time.monotonic()
+            if now - last_saved[0] < 0.5:
+                return
+            with self._lock:
+                if active.cancelled or self._active.get(project_id) is not active:
+                    return
+                if self._storage_fault is not None or project_id not in self._projects:
+                    return
+                try:
+                    progress = _copy(self._projects[project_id])
+                    progress["output"] = output
+                    progress["output_truncated"] = truncated
+                    self._put(progress, increment=False)
+                    last_saved[0] = now
+                except ProjectError:
+                    active.cancelled = True
+
+        def on_usage(delta: dict) -> None:
+            with guard:
+                cur = state["usage"] or {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+                state["usage"] = {
+                    "input_tokens": cur["input_tokens"] + int(delta.get("input_tokens") or 0),
+                    "cached_tokens": cur["cached_tokens"] + int(delta.get("cached_tokens") or 0),
+                    "output_tokens": cur["output_tokens"] + int(delta.get("output_tokens") or 0),
+                    "cost_usd": round(float(cur["cost_usd"]) + float(delta.get("cost_usd") or 0.0), 6),
+                }
+
+        def on_permission_change(req: dict | None) -> None:
+            with self._lock:
+                if project_id not in self._projects or self._active.get(project_id) is not active:
+                    return
+                item = _copy(self._projects[project_id])
+                if req is None:
+                    item.pop("pending_permission", None)
+                else:
+                    item["pending_permission"] = req
+                self._record(item)
+
+        def on_prompt_sent() -> None:
+            with self._lock:
+                if messages:
+                    self._deliver(project_id, messages, member, profile, phase)
+                active.pending = set()
+                active.first_start.set(None)
+
+        allow_push = False
+        with self._lock:
+            cur = self._projects.get(project_id)
+            if cur is not None:
+                allow_push = cur.get("allow_push") is True
+
+        broker = AcpPermissionBroker(
+            access=member.get("access") or "read-only",
+            role=member.get("role") or "lead",
+            phase=phase,
+            allow_push=allow_push,
+            effective_cwd=cwd,
+            headless=False,
+            on_permission_change=on_permission_change,
+        )
+        session = AcpClientSession(
+            process=process,
+            effective_cwd=cwd,
+            broker=broker,
+            protocol_version=int(profile.get("acp_protocol_version") or 1),
+            fallback_model=member.get("model"),
+            on_output=on_output,
+            on_usage=on_usage,
+            on_prompt_sent=on_prompt_sent,
+        )
+        with self._lock:
+            active.broker = broker
+            active.acp_session = session
+        completed_cleanly = False
+        try:
+            code = session.run(prompt, timeout=timeout_seconds or float(DEFAULT_TIMEOUT_MINUTES * 60))
+            completed_cleanly = True
+        finally:
+            broker.cancel_all()
+            with self._lock:
+                active.broker = None
+                active.acp_session = None
+                if completed_cleanly:
+                    active.process = None
+                if project_id in self._projects and "pending_permission" in self._projects[project_id]:
+                    cleaned = _copy(self._projects[project_id])
+                    cleaned.pop("pending_permission", None)
+                    self._record(cleaned)
+        with guard:
+            return code, state["output"], state["truncated"], state["usage"]
 
     def _finish(self, project_id: str, active: _Attempt, phase: str, start_failure) -> None:
         with self._lock:
@@ -2333,8 +2789,11 @@ class ProjectCenter:
     def _begin_pause(self, item: dict, active: _Attempt) -> None:
         """Under the lock: no new dispatch, and Pausing shown (the stop itself follows unlocked)."""
         active.cancelled = True                   # stop first: a storage fault must not keep agents running
+        if active.broker is not None:
+            active.broker.cancel_all()
         if item["status"] != "pausing":
             item["status"] = "pausing"
+            item.pop("pending_permission", None)
             self._event(item, "pausing", "Stopping active work before saving the handoff.")
             self._record(item)
 
@@ -2446,8 +2905,9 @@ class ProjectCenter:
             item["phase"] == "setup" and isinstance(back, dict) and back.get("status") in _APPROVAL_MATTERS)
         approval_valid = needs_approval and self._display_approval_valid(item)
         launch = self._readiness(item)[1] if approval_valid and item["status"] == "ready" else []
-        state = project_state(item, ProjectFacts(approval_valid=approval_valid, processes_stopping=stopping,
-                                                 launch_blocked=bool(launch)))
+        state = project_state(item, ProjectFacts(
+            approval_valid=approval_valid, processes_stopping=stopping, launch_blocked=bool(launch),
+            awaiting_permission=isinstance(item.get("pending_permission"), dict)))
         return state, stopping, approval_valid, launch
 
     def _readiness(self, item: dict) -> tuple[list, list]:
@@ -2505,27 +2965,36 @@ class ProjectCenter:
             for key in ("model", "provider", "runtime"):
                 if isinstance(member.get(key), str) and member[key]:
                     entry[key] = member[key]
-            entry["issues"] = [] if display is None else self._member_issues(member, phase, display[2], display[3],
-                                                                             item.get("allow_push") is True)
+            entry["issues"] = [] if display is None else self._member_issues(
+                member, phase, display[2], display[3],
+                item.get("allow_push") is True, item.get("max_budget_usd"))
             found.append(entry)
         return found
 
     def _member_issues(self, member: dict, phase: str, profiles: dict, runtimes: dict,
-                       allow_push: bool = False) -> list:
+                       allow_push: bool = False, max_budget_usd: float | None = None) -> list:
         """What the launch itself would refuse for `member` (the checks of _members/_member_options,
         against the display snapshot), as issue links."""
         profile = profiles.get(member.get("agent"))
         # A level the adapter doesn't offer is access_unsupported (below), not a missing agent.
         modes = (profile or {}).get("access_modes")
-        key = "plan_argv" if isinstance(modes, list) and member.get("access") not in modes \
-            else _argv_key(member, phase, allow_push, profile)
+        try:
+            transport, key = _resolve_transport(
+                member, phase, {"allow_push": allow_push, "max_budget_usd": max_budget_usd}, profile)
+        except ProjectError as error:
+            if error.code == "project_acp_settings_unsupported":
+                return [_issue("acp_settings_unsupported", "model", "team")]
+            transport, key = "cli", _argv_key(member, phase, allow_push, profile)
+        if isinstance(modes, list) and member.get("access") not in modes:
+            key = "plan_argv"
+            transport = "cli"
 
         def text(value):
             return value if isinstance(value, str) and value else None
         agent, runtime, model = text(member.get("agent")), text(member.get("runtime")), text(member.get("model"))
         if profile is None or not _valid_argv(profile.get(key)):
             return [_issue("agent_unavailable", "agent", "team")]
-        if not _valid_template(profile, key):
+        if transport == "cli" and not _valid_template(profile, key):
             return [_issue("profile_invalid", "profile", "team")]
         try:
             self._member_options(dict(member), profile, runtimes)
@@ -2604,6 +3073,16 @@ class ProjectCenter:
                                 "name": ((display[2].get(setup_agent) or {}).get("name") if display else None)
                                 or setup_agent} if isinstance(setup_agent, str) else None,
                 "setup_error": item.get("setup_error"),
+                "require_acceptance": item.get("require_acceptance") is True,
+                "use_worktree": item.get("use_worktree") is True,
+                "worktree_active": isinstance(item.get("worktree"), dict),
+                "worktree_branch": (item.get("worktree") or {}).get("branch")
+                if isinstance(item.get("worktree"), dict) else None,
+                "spent_usd": float(item.get("spent_usd") or 0.0),
+                "max_budget_usd": item.get("max_budget_usd"),
+                "timeout_minutes": item.get("timeout_minutes"),
+                "pending_permission": _copy(item.get("pending_permission"))
+                if isinstance(item.get("pending_permission"), dict) else None,
                 "last_event": dict(events[-1]) if events else None}
 
     def _list(self) -> dict:
@@ -2649,6 +3128,209 @@ class ProjectCenter:
             result["error"] = self._storage_fault
         return result
 
+    def _accept(self, params: dict) -> dict:
+        item = self._project(params, revision=True)
+        self._idle(item)
+        if item["status"] != "awaiting_acceptance":
+            raise ProjectError("project_not_awaiting_acceptance")
+        item["status"] = "completed"
+        self._event(item, "accepted", "The project result was accepted.")
+        self._put(item)
+        self._advance_lifecycle(item["id"])
+        return {"project": self._view(item)}
+
+    def _rework(self, params: dict) -> dict:
+        item = self._project(params, revision=True)
+        self._idle(item)
+        if item["status"] != "awaiting_acceptance":
+            raise ProjectError("project_not_awaiting_acceptance")
+        note = _text(params.get("note"), 4000, required=True).strip()
+        item["rework_count"] = int(item.get("rework_count") or 0) + 1
+        item["rework_pending"] = True
+        item["next_member"] = 0
+        item["assignment_started"] = False
+        item["needs_reconciliation"] = False
+        item["status"] = "ready"
+        item["handoff"] = _bounded(f"{item['handoff']}\n\nUser rework request (#{item['rework_count']}):\n{note}",
+                                   MAX_OUTPUT)
+        self._event(item, "rework_requested", f"Rework requested: {note[:160]}")
+        self._put(item)
+        self._advance_lifecycle(item["id"])
+        return {"project": self._view(item)}
+
+    def _git_target(self, item: dict) -> tuple[str, dict | None]:
+        wt = item.get("worktree") if isinstance(item.get("worktree"), dict) else None
+        if wt and isinstance(wt.get("path"), str) and os.path.isdir(wt["path"]):
+            return wt["path"], wt
+        return item["path"], wt
+
+    def _checkout_key(self, target: str) -> str:
+        try:
+            return os.path.realpath(target)
+        except OSError:
+            return os.path.abspath(target)
+
+    def _checkout_in_use_by_other(self, project_id: str, checkout_key: str) -> bool:
+        for other in self._projects.values():
+            if other["id"] == project_id:
+                continue
+            if other["id"] not in self._active and not self._run_held(other["id"]):
+                continue
+            other_target, _wt = self._git_target(other)
+            other_key = self._checkout_key(other_target)
+            if other_key == checkout_key or _within(other_key, checkout_key) or _within(checkout_key, other_key):
+                return True
+        return False
+
+    def _handle_git_operation(self, operation: str, params: dict) -> dict:
+        """Reserve target checkout under the lock, run Git I/O outside the lock, then commit state under the lock."""
+        with self._lock:
+            self._check_open(operation)
+            check_rev = operation != "git_diff" and "revision" in params
+            item = self._project(params, revision=check_rev)
+            if operation != "git_diff":
+                self._idle(item)
+            project_id = item["id"]
+            expected_revision = item["revision"]
+            repo_path = item["path"]
+            wt = _copy(item.get("worktree")) if isinstance(item.get("worktree"), dict) else None
+            snap = _copy(item.get("git_snapshot")) if isinstance(item.get("git_snapshot"), dict) else None
+            target, _wt = self._git_target(item)
+            checkout_key = self._checkout_key(target)
+            if checkout_key in self._busy_checkouts:
+                raise ProjectError("project_folder_busy")
+            if operation != "git_diff" and self._checkout_in_use_by_other(project_id, checkout_key):
+                raise ProjectError("project_folder_busy")
+            if operation == "git_merge":
+                if not isinstance(wt, dict) or not wt.get("path") or not wt.get("branch"):
+                    raise ProjectError("project_git_unavailable")
+                base_key = self._checkout_key(repo_path)
+                if base_key != checkout_key and (
+                        base_key in self._busy_checkouts or self._checkout_in_use_by_other(project_id, base_key)):
+                    raise ProjectError("project_folder_busy")
+                msg = params.get("message")
+                if msg is not None and not isinstance(msg, str):
+                    raise InvalidRequest("Invalid commit message")
+            else:
+                base_key = None
+            self._busy_checkouts.add(checkout_key)
+            if base_key:
+                self._busy_checkouts.add(base_key)
+
+        try:
+            if operation == "git_diff":
+                base_sha = wt.get("base_sha") if isinstance(wt, dict) else (snap or {}).get("base_sha")
+                diff = project_git.diff_since(target, base_sha=base_sha)
+                diff["in_worktree"] = isinstance(wt, dict) and target == wt.get("path")
+                diff["worktree_branch"] = wt.get("branch") if isinstance(wt, dict) else None
+                return diff
+            if operation == "git_commit":
+                res = project_git.commit_all(target, params.get("message") or "")
+            elif operation == "git_push":
+                res = project_git.push(target, dict(os.environ))
+            elif operation == "git_discard":
+                if isinstance(wt, dict) and wt.get("path"):
+                    project_git.remove_worktree(repo_path, wt["path"], self.directory, wt.get("branch"))
+                    res = None
+                else:
+                    if not isinstance(snap, dict) or snap.get("is_repo") is not True \
+                            or not isinstance(snap.get("base_sha"), str) or snap.get("base_dirty") is True \
+                            or self._checkout_key(str(snap.get("project_path") or "")) != self._checkout_key(repo_path):
+                        raise ProjectError("project_git_discard_dirty_base",
+                                           "No clean pre-run Git snapshot for this folder.")
+                    res = project_git.discard_changes(
+                        repo_path,
+                        snap.get("base_sha"),
+                        base_dirty=snap.get("base_dirty") is True,
+                    )
+            else:
+                res = project_git.merge_worktree(
+                    repo_path, wt["path"], wt["branch"], self.directory,
+                    commit_message=params.get("message"), expected_base_branch=wt.get("base_branch"))
+
+            with self._lock:
+                self._check_open(operation)
+                current = self._projects[project_id] if project_id in self._projects else None
+                if current is None:
+                    raise ProjectError("project_unknown")
+                if current["revision"] != expected_revision:
+                    if (operation == "git_merge" or (operation == "git_discard" and isinstance(wt, dict) and wt.get("path"))) \
+                            and current.get("worktree") == wt:
+                        current.pop("worktree", None)
+                        self._put(current)
+                    raise ProjectError("project_changed")
+                self._idle(current)
+                if operation == "git_commit":
+                    self._event(current, "git_committed", f"Committed changes ({(res.get('commit') or '')[:8]}).")
+                    self._put(current)
+                    return {"project": self._view(current), "git": res}
+                if operation == "git_push":
+                    self._event(current, "git_pushed", "Pushed commits to remote.")
+                    self._put(current)
+                    return {"project": self._view(current), "git": res}
+                if operation == "git_discard":
+                    if isinstance(wt, dict) and wt.get("path"):
+                        if current.get("worktree") == wt:
+                            current.pop("worktree", None)
+                        if current.get("status") in _STOPPED_CHECKPOINT and current.get("phase") == "running":
+                            current["status"] = "ready"
+                            current["next_member"] = 0
+                            current["assignment_started"] = False
+                            current["checkpoint_kind"] = "none"
+                        current["needs_reconciliation"] = False
+                        self._event(current, "git_discarded", "Isolated worktree and its branch were discarded.")
+                        self._put(current)
+                        return {"project": self._view(current), "discarded": True}
+                    current["needs_reconciliation"] = False
+                    self._event(current, "git_discarded", "Working folder changes were discarded.")
+                    self._put(current)
+                    return {"project": self._view(current), "git": res}
+                if current.get("worktree") == wt:
+                    current.pop("worktree", None)
+                if current.get("status") in _STOPPED_CHECKPOINT and current.get("phase") == "running":
+                    current["status"] = "ready"
+                    current["next_member"] = 0
+                    current["assignment_started"] = False
+                    current["checkpoint_kind"] = "none"
+                self._event(current, "git_merged", f"Merged worktree branch ({(res.get('commit') or '')[:8]}).")
+                self._put(current)
+                return {"project": self._view(current), "git": res}
+        finally:
+            with self._lock:
+                self._busy_checkouts.discard(checkout_key)
+                if base_key:
+                    self._busy_checkouts.discard(base_key)
+
+    def _permission_reply(self, params: dict) -> dict:
+        pid = params.get("id")
+        request_id = params.get("request_id")
+        decision = params.get("decision")
+        if not isinstance(request_id, str) or not request_id or decision not in VALID_DECISIONS:
+            raise InvalidRequest("Invalid permission reply")
+        item = self._project(params)
+        active = self._active.get(item["id"])
+        broker = active.broker if active is not None else None
+        if broker is None or not broker.reply(request_id, decision):
+            raise ProjectError("project_permission_unknown")
+        pending = item.get("pending_permission")
+        if isinstance(pending, dict) and pending.get("id") == request_id:
+            item.pop("pending_permission", None)
+            self._event(item, "permission_reply", f"Permission decision recorded: {decision}.")
+            self._record(item)
+        return {"project": self._view(self._projects[item["id"]])}
+
+    def _logs(self, params: dict) -> dict:
+        item = self._project(params)
+        return {
+            "logs": _copy((item.get("events") or [])[-MAX_LOGS:]),
+            "output": item.get("output") or "",
+            "output_truncated": item.get("output_truncated") is True,
+            "handoff": item.get("handoff") or "",
+            "spent_usd": float(item.get("spent_usd") or 0.0),
+            "usage_tokens": _copy(item.get("usage_tokens") or {"input": 0, "cached": 0, "output": 0}),
+            "usage_entries": _copy(item.get("usage_entries") or []),
+        }
+
     # --- the API -------------------------------------------------------------------------------------
 
     def call(self, operation: str, params: dict | None = None) -> dict:
@@ -2660,6 +3342,12 @@ class ProjectCenter:
             return self._pause(params)        # checks open/closed under the lock itself
         if operation == "message":
             return self._message(params)
+        if operation == "permission_reply":
+            with self._lock:
+                self._check_open(operation)
+                return self._permission_reply(params)
+        if operation in ("git_diff", "git_commit", "git_push", "git_discard", "git_merge"):
+            return self._handle_git_operation(operation, params)
         with self._lock:
             self._check_open(operation)       # closed or faulted: said before any discovery
         # Discovery (agents, runtimes) outside the lock: a slow scan never holds up Pause or shutdown.
@@ -2682,6 +3370,7 @@ class ProjectCenter:
             handler = {"save": self._save, "move": self._move, "set_importance": self._set_importance,
                        "delete": self._delete, "review": self._review, "setup": self._setup,
                        "setup_apply": self._apply_setup, "message_drop": self._drop_message,
+                       "accept": self._accept, "rework": self._rework, "logs": self._logs,
                        "plan": lambda p: self._launch(p, "plan"), "run": lambda p: self._launch(p, "run"),
                        "continue": lambda p: self._launch(p, "continue")}.get(operation)
             if handler is None:
@@ -2704,6 +3393,8 @@ class ProjectCenter:
                 self._advance_lifecycle(pid)
             for active in self._active.values():
                 active.cancelled = True
+                if active.broker is not None:
+                    active.broker.cancel_all()
                 if hasattr(active.process, "detach"):
                     try:
                         active.process.detach()
@@ -2727,6 +3418,8 @@ class ProjectCenter:
                 attempts = list(self._active.items())
                 for _pid, active in attempts:
                     active.cancelled = True
+                    if active.broker is not None:
+                        active.broker.cancel_all()
             results: dict[str, bool] = {}
 
             def stop(pid, active):
@@ -2835,6 +3528,7 @@ def default_agent_profiles() -> list:
     as Maprisma's projectAgentProfiles: argv templates, permissions text, options and models. Known
     agents without a profile are listed with project_supported False (a request naming one is
     answered with an explained exclusion). Reads files only; never runs an agent."""
+    import acp_detection
     import agent_details
     import agents as agents_mod
     import harnesses
@@ -2843,10 +3537,16 @@ def default_agent_profiles() -> list:
     for agent in agents_mod.list_agents():
         harness = harnesses.get(agent.command)
         facts = json.loads(harness.project) if harness is not None and getattr(harness, "project", "") else {}
+        acp = acp_detection.detect_agent_acp(agent.command, harness, installed=agent.installed)
         label = (harness.label if harness is not None and harness.label else agent.name)
         if not facts:
             found.append({"id": agent.command, "name": agent.name, "aliases": [label],
-                          "installed": agent.installed, "project_supported": False})
+                          "installed": agent.installed, "project_supported": False,
+                          "acp_supported": bool(acp.get("supported")),
+                          "acp_ready": bool(acp.get("ready")),
+                          "acp_project_ready": bool(acp.get("project_ready")),
+                          **({"acp_argv": acp["argv"]} if acp.get("argv") else {}),
+                          **({"acp_capabilities": acp["capabilities"]} if acp.get("capabilities") else {})})
             continue
         local = []
         if agent.installed:
@@ -2879,6 +3579,13 @@ def default_agent_profiles() -> list:
                       "models": models, "local_providers": local, "permissions": facts.get("permissions"),
                       "native_subagents": facts.get("native_subagents") is True,
                       "model_option": facts.get("model_option"), "provider_option": facts.get("provider_option"),
+                      "budget_option": facts.get("budget_option"), "timeout_option": facts.get("timeout_option"),
+                      "acp_supported": bool(acp.get("supported")),
+                      "acp_ready": bool(acp.get("ready")),
+                      "acp_project_ready": bool(acp.get("project_ready")),
+                      **({"acp_argv": acp["argv"]} if acp.get("argv") else {}),
+                      **({"acp_protocol_version": acp.get("protocol_version", 1)} if acp.get("supported") else {}),
+                      **({"acp_capabilities": acp["capabilities"]} if acp.get("capabilities") else {}),
                       "subagent_option": facts.get("subagent_option"),
                       "subagent_definitions": facts.get("subagent_definitions") or {}})
     return found

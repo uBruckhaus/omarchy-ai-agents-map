@@ -183,6 +183,17 @@ class FactsTest(unittest.TestCase):
         self.assertEqual(harnesses._with_newer_facts(own).plan_limits[2], "OTHER")
         self.assertIs(harnesses._with_newer_facts(codex), codex)
 
+    def test_acp_metadata_merged_for_older_addons_and_fail_closed(self):
+        import dataclasses
+        claude = next(h for h in harnesses.built_in_adapters() if h.command == "claude")
+        self.assertTrue(claude.acp)
+        self.assertNotIn("project_enforced", claude.acp)
+        # Empty dict via default_factory must be recognized as empty by _empty() and merged in _with_newer_facts
+        old = dataclasses.replace(claude, acp={})
+        self.assertTrue(harnesses._empty(old, "acp"))
+        merged = harnesses._with_newer_facts(old)
+        self.assertEqual(merged.acp, claude.acp)
+
 
 if __name__ == "__main__":
     unittest.main()

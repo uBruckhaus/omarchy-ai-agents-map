@@ -71,6 +71,14 @@ class ProjectsController:
         self.run_team: list = []
         self.plan_team = None
         self.allow_push = False        # task 104: Edit + commands members may push (saved with the project)
+        self.timeout_minutes = None
+        self.max_budget_usd = None
+        self.require_acceptance = False
+        self.use_worktree = False
+        self.git_diff_data = None
+        self.git_loading = False
+        self.git_error = None
+        self.git_show_all = False
         self.leave_gaps = False        # "Leave these to me": the next Approve accepts the gaps
         self.base_revision = None
         self.dirty = False
@@ -440,6 +448,10 @@ class ProjectsController:
         plan_team = (project or {}).get("plan_team")
         self.plan_team = _rows(plan_team) if isinstance(plan_team, list) else None
         self.allow_push = (project or {}).get("allow_push") is True
+        self.timeout_minutes = (project or {}).get("timeout_minutes")
+        self.max_budget_usd = (project or {}).get("max_budget_usd")
+        self.require_acceptance = (project or {}).get("require_acceptance") is True
+        self.use_worktree = (project or {}).get("use_worktree") is True
         if project is None and self.profiles:
             first = self.profiles[0]
             self.run_team = [{"agent": first.get("id"), "role": "lead", "instructions": "",
@@ -591,6 +603,33 @@ class ProjectsController:
         self.dirty = True
         self.notify()
 
+    def set_option(self, key: str, value):
+        """Set a Track 3/4 guardrail option (timeout_minutes, max_budget_usd, require_acceptance, use_worktree)."""
+        if self.busy or self.running:
+            return
+        if key == "require_acceptance":
+            new_val = bool(value)
+            if new_val == self.require_acceptance:
+                return
+            self.require_acceptance = new_val
+        elif key == "use_worktree":
+            new_val = bool(value)
+            if new_val == self.use_worktree:
+                return
+            self.use_worktree = new_val
+        elif key == "timeout_minutes":
+            if value == self.timeout_minutes:
+                return
+            self.timeout_minutes = value
+        elif key == "max_budget_usd":
+            if value == self.max_budget_usd:
+                return
+            self.max_budget_usd = value
+        else:
+            return
+        self.dirty = True
+        self.notify()
+
     @property
     def gaps(self) -> list:
         """The saved project's access gaps (task 104)."""
@@ -703,6 +742,10 @@ class ProjectsController:
             self.selection += 1
             self.busy = project is not None
             self.error = None
+            self.git_diff_data = None
+            self.git_loading = False
+            self.git_error = None
+            self.git_show_all = False
             if project is None:
                 self._forget_setup_drafts("new:")
             since_marks, failures = dict(self.mark_gen), self.quick_failures
@@ -738,6 +781,9 @@ class ProjectsController:
                 self.opened_id = project.get("id") if project else None
                 self.open = True
                 self.tab = tab
+                self.git_diff_data = None
+                self.git_error = None
+                self.git_show_all = False
                 self.notify()
             if done is not None:
                 done(ok)
@@ -758,6 +804,10 @@ class ProjectsController:
                 return
             pid = self.opened_id or (self.project or {}).get("id")
             self.open = False
+            self.git_diff_data = None
+            self.git_loading = False
+            self.git_error = None
+            self.git_show_all = False
             if self.keep_error == 0:
                 self.error = None
             card = next((p for p in self.projects if p.get("id") == pid), None)
@@ -852,7 +902,8 @@ class ProjectsController:
                     self._forget_messages(pid)
                 self.refresh(then=lambda: finish(kept))
             self.run(lambda: self.call("delete", {"id": pid, "revision": project.get("revision")}), answered)
-        self._confirm(texts.DELETE_QUESTION, answer)
+        q = texts.DELETE_WORKTREE_QUESTION if project.get("worktree_active") else texts.DELETE_QUESTION
+        self._confirm(q, answer)
 
     def move_from_board(self, pid: str, target, after: bool):
         """A card moved on the board (drag, Move menu or keys): target None is the top (with `after`:
@@ -999,6 +1050,14 @@ class ProjectsController:
                   "setup_requests": {phase: self.setup_drafts.get(
                       f"{key_id}:{phase}", ((project or {}).get("setup_requests") or {}).get(phase, ""))
                       for phase in ("plan", "run")}}
+        if project is not None or self.require_acceptance:
+            params["require_acceptance"] = self.require_acceptance
+        if project is not None or self.use_worktree:
+            params["use_worktree"] = self.use_worktree
+        if project is not None or self.timeout_minutes is not None:
+            params["timeout_minutes"] = self.timeout_minutes
+        if project is not None or self.max_budget_usd is not None:
+            params["max_budget_usd"] = self.max_budget_usd
         if project is not None:
             params["id"] = project.get("id")
         if self.base_revision is not None:
@@ -1155,7 +1214,8 @@ class ProjectsController:
         def ready():
             project = self.project
             if operation == "delete":
-                self._confirm(texts.DELETE_QUESTION, confirmed)
+                q = texts.DELETE_WORKTREE_QUESTION if (project or {}).get("worktree_active") else texts.DELETE_QUESTION
+                self._confirm(q, confirmed)
             elif operation == "review":
                 # Task 104: steps the team can't do are approved only knowingly; Leave these to me
                 # has already said so.
@@ -1177,6 +1237,9 @@ class ProjectsController:
 
         if operation == "save":
             self._save(lambda _ok: finish())
+        elif operation == "accept":
+            self.busy = False
+            self.accept_result()
         elif operation == "skip_plan":
             self.skip_planning(finish)
         elif operation == "delete":
@@ -1251,7 +1314,7 @@ class ProjectsController:
             self.run(lambda: self.call("message", params), answered)
 
         if now:
-            self._confirm(texts.CONTINUE_QUESTION, lambda yes: send() if yes else finish())
+            self._confirm(texts.SEND_NOW_QUESTION, lambda yes: send() if yes else finish())
         else:
             send()
 
@@ -1278,3 +1341,191 @@ class ProjectsController:
             self.notify()
             self._after_message(finish)
         self.run(lambda: self.call("message_drop", {"id": pid, "message_id": message_id}), answered)
+
+    # --- Track 3/4/5 actions: Git review, acceptance/rework, ACP permissions -----------------------
+
+    def toggle_git_show_all(self):
+        self.git_show_all = not self.git_show_all
+        self.notify()
+
+    def load_git_diff(self):
+        project = self.project
+        pid = (project or {}).get("id")
+        if not isinstance(pid, str) or self.git_loading:
+            return
+        sel = self.selection
+        self.git_loading = True
+        self.git_error = None
+        self.notify()
+
+        def answered(result, error):
+            if self.disposed or sel != self.selection or (self.project or {}).get("id") != pid:
+                return
+            self.git_loading = False
+            if error is not None:
+                self.git_error = texts.failure(error)
+            elif isinstance(result, dict):
+                self.git_diff_data = dict(result)
+            self.notify()
+        self.run(lambda: self.call("git_diff", {"id": pid}), answered)
+
+    def git_commit(self, message: str):
+        project = self.project
+        pid = (project or {}).get("id")
+        if self.busy or not isinstance(pid, str):
+            return
+        self.busy = True
+        self.error = None
+        self.notify()
+
+        def answered(result, error):
+            self.busy = False
+            if error is not None:
+                self.error = texts.failure(error)
+            else:
+                self._take_project(result)
+                self.git_diff_data = None
+            self.notify()
+            self.refresh(then=self.load_git_diff)
+        self.run(lambda: self.call("git_commit", {"id": pid, "revision": project.get("revision"), "message": message}),
+                 answered)
+
+    def git_push(self):
+        project = self.project
+        pid = (project or {}).get("id")
+        if self.busy or not isinstance(pid, str):
+            return
+        self.busy = True
+        self.error = None
+        self.notify()
+
+        def answered(result, error):
+            self.busy = False
+            if error is not None:
+                self.error = texts.failure(error)
+            else:
+                self._take_project(result)
+            self.notify()
+            self.refresh()
+        self.run(lambda: self.call("git_push", {"id": pid, "revision": project.get("revision")}), answered)
+
+    def git_discard(self):
+        project = self.project
+        pid = (project or {}).get("id")
+        if self.busy or not isinstance(pid, str):
+            return
+        self.busy = True
+        self.error = None
+        self.notify()
+        question = texts.DISCARD_WORKTREE_QUESTION if project.get("worktree_active") else texts.DISCARD_CHANGES_QUESTION
+
+        def finish():
+            self.busy = False
+            self.notify()
+
+        def confirmed(yes):
+            if not yes:
+                finish()
+                return
+
+            def answered(result, error):
+                if error is not None:
+                    self.error = texts.failure(error)
+                    finish()
+                    return
+                self._take_project(result)
+                self.git_diff_data = None
+                self.notify()
+                self.refresh(then=lambda: (finish(), self.load_git_diff()))
+            self.run(lambda: self.call("git_discard", {"id": pid, "revision": project.get("revision")}), answered)
+        self._confirm(question, confirmed)
+
+    def git_merge(self, message: str | None = None):
+        project = self.project
+        pid = (project or {}).get("id")
+        if self.busy or not isinstance(pid, str):
+            return
+        self.busy = True
+        self.error = None
+        self.notify()
+        params = {"id": pid, "revision": project.get("revision")}
+        if message:
+            params["message"] = message
+
+        def answered(result, error):
+            self.busy = False
+            if error is not None:
+                self.error = texts.failure(error)
+            else:
+                self._take_project(result)
+                self.git_diff_data = None
+            self.notify()
+            self.refresh()
+        self.run(lambda: self.call("git_merge", params), answered)
+
+    def accept_result(self):
+        project = self.project
+        pid = (project or {}).get("id")
+        if self.busy or not isinstance(pid, str):
+            return
+        self.busy = True
+        self.error = None
+        self.notify()
+
+        def finish():
+            self.busy = False
+            self.notify()
+
+        def confirmed(yes):
+            if not yes:
+                finish()
+                return
+
+            def answered(result, error):
+                if error is not None:
+                    self.error = texts.failure(error)
+                    finish()
+                    return
+                self._take_project(result)
+                self.notify()
+                self.refresh(then=finish)
+            self.run(lambda: self.call("accept", {"id": pid, "revision": project.get("revision")}), answered)
+        self._confirm(texts.ACCEPT_QUESTION, confirmed)
+
+    def request_rework(self, note: str):
+        project = self.project
+        pid = (project or {}).get("id")
+        if self.busy or not isinstance(pid, str) or not note.strip():
+            return
+        self.busy = True
+        self.error = None
+        self.notify()
+
+        def answered(result, error):
+            self.busy = False
+            if error is not None:
+                self.error = texts.failure(error)
+            else:
+                self._take_project(result)
+            self.notify()
+            self.refresh()
+        self.run(lambda: self.call("rework", {"id": pid, "revision": project.get("revision"), "note": note.strip()}),
+                 answered)
+
+    def reply_permission(self, request_id: str, decision: str):
+        project = self.project
+        pid = (project or {}).get("id")
+        if not isinstance(pid, str):
+            return
+
+        def answered(result, error):
+            if self.disposed:
+                return
+            if error is not None:
+                self.error = texts.failure(error)
+            else:
+                self._take_project(result)
+            self.notify()
+            self.refresh(adopt=True)
+        self.run(lambda: self.call("permission_reply", {"id": pid, "request_id": request_id, "decision": decision}),
+                 answered)

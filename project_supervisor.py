@@ -36,6 +36,7 @@ import ctypes
 import fcntl
 import json
 import os
+import queue
 import select
 import signal
 import subprocess
@@ -270,6 +271,7 @@ def _valid_start(start) -> bool:
     return (isinstance(argv, list) and bool(argv) and all(isinstance(w, str) and "\0" not in w for w in argv)
             and isinstance(start.get("cwd"), str)
             and (start.get("input") is None or isinstance(start.get("input"), str))
+            and isinstance(start.get("interactive", False), bool)
             and isinstance(controller, dict) and type(controller.get("pid")) is int
             and isinstance(controller.get("start"), str))
 
@@ -364,12 +366,17 @@ def _supervise(control: _ControlReader, out_fd: int) -> int:
         emit({"stopped": True})
         return 2
     text = start.get("input")
+    interactive = start.get("interactive") is True
     try:
         # Same process group as the supervisor (its own session): a last-resort group kill of the
         # supervisor reaches the agent too. No shell; the lock descriptor is not inherited.
-        leader = subprocess.Popen(start["argv"], cwd=start["cwd"], env=dict(os.environ),
-                                  stdin=subprocess.PIPE if text is not None else subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, close_fds=True)
+        leader = subprocess.Popen(
+            start["argv"], cwd=start["cwd"], env=dict(os.environ),
+            stdin=subprocess.PIPE if (interactive or text is not None) else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE if interactive else subprocess.STDOUT,
+            close_fds=True,
+        )
     except (OSError, ValueError, subprocess.SubprocessError):
         release()
         emit({"error": "start_failed"})
@@ -377,20 +384,113 @@ def _supervise(control: _ControlReader, out_fd: int) -> int:
         return 0
     emit({"started": True})            # the agent's process exists: only now has it received its prompt
 
-    def feed():
-        try:
-            leader.stdin.write(text.encode("utf-8", "replace"))
-        except OSError:
-            pass
-        finally:
+    stdin_lock = threading.Lock()
+    stdin_open = interactive and leader.stdin is not None
+    stdin_queue: queue.Queue[bytes | None] | None = queue.Queue(maxsize=64) if interactive else None
+
+    def close_leader_stdin(*, drain: bool = True):
+        nonlocal stdin_open
+        stdin_open = False
+        if stdin_queue is not None and drain:
+            while True:
+                try:
+                    stdin_queue.get_nowait()
+                except queue.Empty:
+                    break
             try:
-                leader.stdin.close()
+                stdin_queue.put_nowait(None)
+            except queue.Full:
+                pass
+        if not interactive:
+            with stdin_lock:
+                if leader.stdin is not None:
+                    try:
+                        leader.stdin.close()
+                    except OSError:
+                        pass
+
+    def _raw_close_stdin():
+        if leader.stdin is None:
+            return
+        try:
+            fd = leader.stdin.fileno()
+        except Exception:
+            fd = None
+        if fd is not None:
+            try:
+                os.close(fd)
+                return
             except OSError:
                 pass
+        try:
+            leader.stdin.close()
+        except OSError:
+            pass
 
-    def pump():
+    def writer_loop():
+        nonlocal stdin_open
+        assert stdin_queue is not None
+        pipe = leader.stdin
+        if pipe is None:
+            return
+        try:
+            fd = pipe.fileno()
+            os.set_blocking(fd, False)
+        except Exception:
+            fd = None
+        pending = bytearray()
+        try:
+            while not stop_requested.is_set():
+                if not pending:
+                    try:
+                        chunk = stdin_queue.get(timeout=0.05)
+                    except queue.Empty:
+                        continue
+                    if chunk is None:
+                        return
+                    pending.extend(chunk)
+                if fd is None:
+                    pipe.write(bytes(pending))
+                    pipe.flush()
+                    pending.clear()
+                    continue
+                _r, writable, _x = select.select([], [fd], [], 0.05)
+                if not writable:
+                    continue
+                try:
+                    written = os.write(fd, pending)
+                    if written <= 0:
+                        raise BrokenPipeError()
+                    del pending[:written]
+                except BlockingIOError:
+                    continue
+        except (BrokenPipeError, OSError, ValueError):
+            stdin_open = False
+            stop_requested.set()
+        finally:
+            if not stop_requested.is_set():
+                _raw_close_stdin()
+
+    def feed():
+        nonlocal stdin_open
+        with stdin_lock:
+            if leader.stdin is None:
+                return
+            try:
+                leader.stdin.write(text.encode("utf-8", "replace"))
+                leader.stdin.flush()
+            except OSError:
+                stdin_open = False
+            finally:
+                if not interactive:
+                    try:
+                        leader.stdin.close()
+                    except OSError:
+                        pass
+
+    def pump(pipe, key: str):
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        fd = leader.stdout.fileno()
+        fd = pipe.fileno()
         while True:
             try:
                 chunk = os.read(fd, READ_CHUNK)
@@ -400,17 +500,46 @@ def _supervise(control: _ControlReader, out_fd: int) -> int:
                 chunk = b""
             piece = decoder.decode(chunk, final=not chunk)
             if piece:
-                emit({"out": piece})
+                emit({key: piece})
             if not chunk:
                 return
 
     stop_requested = threading.Event()
     leader_done = threading.Event()
+    writer_thread = None
+    if stdin_queue is not None and leader.stdin is not None:
+        writer_thread = threading.Thread(target=writer_loop, daemon=True)
+        writer_thread.start()
 
     def watch_control():
-        while control.readline() is not None:
-            stop_requested.set()       # any control line is a stop request
+        nonlocal stdin_open
+        while (ctrl_line := control.readline()) is not None:
+            if not interactive:
+                stop_requested.set()       # any control line is a stop request
+                continue
+            try:
+                cmd = json.loads(ctrl_line)
+            except ValueError:
+                stop_requested.set()
+                continue
+            if not isinstance(cmd, dict) or cmd.get("stop") is True:
+                stop_requested.set()
+                close_leader_stdin()
+            elif isinstance(cmd.get("in"), str):
+                data = cmd["in"].encode("utf-8", "replace")
+                if not stdin_open or stdin_queue is None:
+                    continue
+                try:
+                    stdin_queue.put_nowait(data)
+                except queue.Full:
+                    close_leader_stdin()
+                    stop_requested.set()
+            elif cmd.get("eof") is True:
+                close_leader_stdin()
+            else:
+                stop_requested.set()
         stop_requested.set()            # EOF: the controller is gone; the tree must not outlive it
+        close_leader_stdin()
 
     def wait_leader():
         leader.wait()
@@ -418,14 +547,20 @@ def _supervise(control: _ControlReader, out_fd: int) -> int:
 
     if text is not None:
         threading.Thread(target=feed, daemon=True).start()
-    output = threading.Thread(target=pump, daemon=True)
+    output = threading.Thread(target=pump, args=(leader.stdout, "out"), daemon=True)
     output.start()
+    err_thread = None
+    if interactive and leader.stderr is not None:
+        err_thread = threading.Thread(target=pump, args=(leader.stderr, "err"), daemon=True)
+        err_thread.start()
     watcher = threading.Thread(target=watch_control, daemon=True)
     watcher.start()
     threading.Thread(target=wait_leader, daemon=True).start()
     try:
         while not leader_done.is_set() and not stop_requested.is_set():
             leader_done.wait(0.05)
+        if interactive:
+            close_leader_stdin()
         exit_code = leader.returncode if leader_done.is_set() else None
         if exit_code is not None:
             emit({"leader": exit_code})
@@ -458,6 +593,12 @@ def _supervise(control: _ControlReader, out_fd: int) -> int:
             stuck = remaining
             time.sleep(0.5)
         output.join(2.0)                    # the final output may be incomplete; the exit code is reliable
+        if err_thread is not None:
+            err_thread.join(1.0)
+        if writer_thread is not None:
+            writer_thread.join(0.5)
+        if interactive:
+            _raw_close_stdin()
         # The tree is empty: release the run lock before reporting it, so the controller never sees a
         # confirmed stop while the lock is still held.
         release()
@@ -509,8 +650,9 @@ class SupervisedProcess:
     started(), wait(), stop()). A stop that cannot be confirmed fails, and a later stop asks and
     waits again; nothing is cached except a confirmed empty tree."""
 
-    def __init__(self, proc: subprocess.Popen):
+    def __init__(self, proc: subprocess.Popen, *, interactive: bool = False):
         self._proc = proc
+        self.interactive = interactive
         self._send_lock = threading.Lock()
         self._reap_lock = threading.Lock()
         self._reaped = False
@@ -519,6 +661,8 @@ class SupervisedProcess:
         self._out = threading.Condition()
         self._chunks: collections.deque = collections.deque()
         self._chunk_bytes = 0
+        self._err_chunks: collections.deque = collections.deque()
+        self._err_bytes = 0
         self._out_error: Exception | None = None
         self._output_closed = False
         self.dropped = False
@@ -547,7 +691,7 @@ class SupervisedProcess:
 
     @classmethod
     def start(cls, supervisor: list[str], argv: list[str], cwd: str, environment: dict, input_text: str | None,
-              lock: str, authorize=None) -> "SupervisedProcess":
+              lock: str, authorize=None, *, interactive: bool = False) -> "SupervisedProcess":
         began = time.monotonic()
         try:
             proc = subprocess.Popen(supervisor, cwd=cwd, env=environment, stdin=subprocess.PIPE,
@@ -555,9 +699,9 @@ class SupervisedProcess:
                                     start_new_session=True)
         except (OSError, ValueError, subprocess.SubprocessError):
             raise ProjectError("project_agent_unavailable") from None
-        managed = cls(proc)
+        managed = cls(proc, interactive=True) if interactive else cls(proc)
         try:
-            return cls._launch(managed, began, argv, cwd, input_text, lock, authorize)
+            return cls._launch(managed, began, argv, cwd, input_text, lock, authorize, interactive=interactive)
         except ProjectError:
             raise                                      # its paths withdrew it already
         except Exception:
@@ -570,13 +714,15 @@ class SupervisedProcess:
 
     @classmethod
     def _launch(cls, managed: "SupervisedProcess", began: float, argv: list[str], cwd: str,
-                input_text: str | None, lock: str, authorize) -> "SupervisedProcess":
+                input_text: str | None, lock: str, authorize, *, interactive: bool = False) -> "SupervisedProcess":
         deadline = began + START_DEADLINE
         # The start line (it carries the prompt) is written within the startup deadline, never
         # blocking on a supervisor that does not read.
-        sent = managed._send({"argv": argv, "cwd": cwd, "input": input_text, "lock": lock,
-                              "controller": {"pid": os.getpid(), "start": start_time(os.getpid())}},
-                             deadline - time.monotonic())
+        start_payload = {"argv": argv, "cwd": cwd, "input": input_text, "lock": lock,
+                         "controller": {"pid": os.getpid(), "start": start_time(os.getpid())}}
+        if interactive:
+            start_payload["interactive"] = True
+        sent = managed._send(start_payload, deadline - time.monotonic())
         # The supervisor holds the run lock before the controller authorizes the launch, and the
         # controller authorizes it only while it still owns the store: no moment without an owner.
         while sent and not managed._locked.is_set() and not managed._confirmed.done and time.monotonic() < deadline:
@@ -649,12 +795,15 @@ class SupervisedProcess:
         if not isinstance(data, dict):
             return
         # These frames come only after the agent's spawn succeeded.
-        if isinstance(data.get("out"), str) or any(type(data.get(k)) is int for k in ("leader", "stuck", "exit")) \
+        if isinstance(data.get("out"), str) or isinstance(data.get("err"), str) \
+                or any(type(data.get(k)) is int for k in ("leader", "stuck", "exit")) \
                 or data.get("started") is True:
             self._launch_seen = True
             self._started.set(True)
         if isinstance(data.get("out"), str):
             self._push(data["out"])
+        elif isinstance(data.get("err"), str):
+            self._push_err(data["err"])
         elif data.get("locked") is True:
             self._start_ack = data.get("start_ack") is True
             self._locked.set()
@@ -817,6 +966,27 @@ class SupervisedProcess:
             self._reap(1.0)                   # outside the lock
         return verdict
 
+    def _push_err(self, text: str) -> None:
+        with self._out:
+            self._err_chunks.append(text)
+            self._err_bytes += len(text.encode("utf-8", "replace"))
+            while self._err_bytes > OUTPUT_BUFFER and len(self._err_chunks) > 1:
+                self._err_bytes -= len(self._err_chunks.popleft().encode("utf-8", "replace"))
+
+    def stderr_text(self) -> str:
+        with self._out:
+            return "".join(self._err_chunks)
+
+    def write_stdin(self, text: str, timeout: float = 2.0) -> bool:
+        if not self.interactive or not isinstance(text, str):
+            return False
+        return self._send({"in": text}, timeout=timeout)
+
+    def close_stdin(self, timeout: float = 2.0) -> bool:
+        if not self.interactive:
+            return False
+        return self._send({"eof": True}, timeout=timeout)
+
     def stop(self, wait: float = 4.0) -> None:
         self._stop_requested = True
         if self._confirmed.done:
@@ -837,7 +1007,7 @@ class SupervisedProcess:
 
 
 def run(argv: list[str], cwd: str, environment: dict, input_text: str | None, lock: str, may_launch,
-        supervisor: list[str] | None = None) -> SupervisedProcess:
+        supervisor: list[str] | None = None, *, interactive: bool = False) -> SupervisedProcess:
     """The project center's default runner: argv[0] resolved on the environment's PATH (absolute
     folders only, an executable regular file), then started under a supervisor."""
     supervisor = supervisor or command()
@@ -862,7 +1032,7 @@ def run(argv: list[str], cwd: str, environment: dict, input_text: str | None, lo
     if executable is None:
         raise ProjectError("project_agent_unavailable")
     return SupervisedProcess.start(supervisor, [executable, *argv[1:]], cwd, environment, input_text, lock,
-                                   authorize=may_launch)
+                                   authorize=may_launch, interactive=interactive)
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["supervise"]:

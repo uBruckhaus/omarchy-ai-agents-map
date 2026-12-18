@@ -90,6 +90,7 @@ class Details:
     has_usage: bool = False
     last_used: dt.datetime | None = None
     config_dir: str = ""
+    acp: dict = field(default_factory=dict)
 
 
 # --- reading ----------------------------------------------------------------
@@ -940,4 +941,9 @@ def details_for(command: str, usage_dir: Path = USAGE_DIR) -> Details:
     details.last_used = newest_mtime(list(activity(command)))
     config = harness.home if harness is not None else ""
     details.config_dir = config if config and _expand(config).exists() else ""
+    try:
+        import acp_detection
+        details.acp = acp_detection.detect_agent_acp(command, harness)
+    except Exception:
+        details.acp = {}
     return details

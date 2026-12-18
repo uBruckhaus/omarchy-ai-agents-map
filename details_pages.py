@@ -6,6 +6,7 @@ import datetime as dt
 
 from gi.repository import Adw, GLib, Gtk
 
+import acp_detection
 import agent_details
 import agent_security
 import agent_status
@@ -161,6 +162,7 @@ class DetailsPages:
         self.fill_usage_card(body, usage, info)
         self.fill_cost_card(body, agent, info, *cost)
         self.fill_ai_checks_card(body, agent)
+        self.fill_acp_card(body, agent, info)
 
         harness = harnesses.get(agent.command)
         if sessions and harness is not None and harness.sessions is not None:
@@ -186,6 +188,44 @@ class DetailsPages:
         config.add_css_class("am-boxed")
         self.fill_agent(config, agent, summary=True)
         group.append(config)
+
+    def fill_acp_card(self, body, agent, info):
+        """Show read-only Agent Client Protocol readiness and detected local ACP clients."""
+        acp = getattr(info, "acp", None) if info is not None else None
+        if not isinstance(acp, dict) or not acp.get("supported"):
+            return
+        version = acp.get("protocol_version") or 1
+        companion = acp.get("companion")
+        if acp.get("ready"):
+            summary = _("ACP v{0} · Ready").format(version)
+        elif companion and not acp.get("companion_installed"):
+            summary = _("ACP v{0} · Install {1}").format(version, companion)
+        else:
+            summary = _("ACP v{0} · Not installed").format(version)
+        group = self.group_card(body, "acp", _("Agent Client Protocol (ACP)"), "network-workgroup-symbolic", summary)
+        caps = [name.replace("_", " ") for name, enabled in (acp.get("capabilities") or {}).items() if enabled]
+        rows = [
+            (_("Protocol"), f"v{version}", ""),
+            (_("Status"), _("Ready") if acp.get("ready") else _("Not ready"), ""),
+            (_("Project enforcement"),
+             _("Enabled") if acp.get("project_ready") else _("Disabled (CLI mode used for projects)"), ""),
+        ]
+        if companion:
+            rows.append((_("Companion adapter"), str(companion),
+                         _("Installed") if acp.get("companion_installed") else _("Not installed on PATH")))
+        if caps:
+            rows.append((_("Capabilities"), ", ".join(caps), ""))
+        try:
+            clients = acp_detection.detect_acp_clients()
+        except Exception:
+            clients = []
+        if clients:
+            client_labels = [
+                f"{c['name']} ({_('configured') if c.get('acp_configured') else _('detected')})"
+                for c in clients
+            ]
+            rows.append((_("ACP clients"), ", ".join(client_labels), ""))
+        self.detail_grid(group, rows)
 
     def fill_cost_card(self, body, agent, info, spent, rate):
         """What its tokens cost at API prices (agent_status.costs, plugin_costs): today, 7 and 30 days,
