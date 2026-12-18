@@ -322,6 +322,358 @@ class ProjectGitTest(unittest.TestCase):
         parents = _git(self.repo, "show", "--format=%P", "-s", "HEAD").strip().split()
         self.assertEqual(len(parents), 1)
 
+    def test_merge_rejects_external_merge_drivers_and_worktree_config(self):
+        from unittest import mock
+
+        # 1. Local external merge driver (would execute in both merge-tree and merge on 3-way conflict).
+        (self.repo / ".gitattributes").write_text("conflict.txt merge=evil\n")
+        (self.repo / "conflict.txt").write_text("base\n")
+        project_git.commit_all(str(self.repo), "Add merge driver attr and base file")
+        wt = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "dead000111222333")
+        (Path(wt["path"]) / "conflict.txt").write_text("worktree side\n")
+        project_git.commit_all(wt["path"], "Edit conflict.txt in worktree")
+        (self.repo / "conflict.txt").write_text("main side\n")
+        project_git.commit_all(str(self.repo), "Edit conflict.txt in main")
+
+        marker1 = Path(self.tmp.name) / "driver1.ran"
+        _git(self.repo, "config", "--local", "merge.evil.driver", f"sh -c 'touch {marker1}; exit 0'")
+        with self.assertRaises(ProjectError) as ctx1:
+            project_git.merge_worktree(str(self.repo), wt["path"], wt["branch"], self.data)
+        self.assertEqual(ctx1.exception.code, "project_git_unsafe_filters")
+        self.assertFalse(marker1.exists())
+        self.assertFalse((self.repo / ".git/MERGE_HEAD").exists())
+        with self.assertRaises(ProjectError) as ctx_diff:
+            project_git.diff_since(str(self.repo))
+        self.assertEqual(ctx_diff.exception.code, "project_git_unsafe_filters")
+        with self.assertRaises(ProjectError) as ctx_create:
+            project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "dead000111222444")
+        self.assertEqual(ctx_create.exception.code, "project_git_unsafe_filters")
+        _git(self.repo, "config", "--local", "--unset", "merge.evil.driver")
+        project_git.remove_worktree(str(self.repo), wt["path"], self.data, wt["branch"])
+
+        # 2. Built-in driver override (merge.text.driver) without .gitattributes entry.
+        (self.repo / "plain.txt").write_text("plain base\n")
+        project_git.commit_all(str(self.repo), "Add plain.txt")
+        wt2 = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "dead000111222555")
+        (Path(wt2["path"]) / "plain.txt").write_text("plain wt\n")
+        project_git.commit_all(wt2["path"], "Edit plain.txt in worktree")
+        (self.repo / "plain.txt").write_text("plain main\n")
+        project_git.commit_all(str(self.repo), "Edit plain.txt in main")
+
+        marker2 = Path(self.tmp.name) / "driver2.ran"
+        _git(self.repo, "config", "--local", "merge.text.driver", f"sh -c 'touch {marker2}; exit 0'")
+        with self.assertRaises(ProjectError) as ctx2:
+            project_git.merge_worktree(str(self.repo), wt2["path"], wt2["branch"], self.data)
+        self.assertEqual(ctx2.exception.code, "project_git_unsafe_filters")
+        self.assertFalse(marker2.exists())
+        _git(self.repo, "config", "--local", "--unset", "merge.text.driver")
+        project_git.remove_worktree(str(self.repo), wt2["path"], self.data, wt2["branch"])
+
+        # 3. Worktree-scoped config (extensions.worktreeConfig=true).
+        _git(self.repo, "config", "--local", "extensions.worktreeConfig", "true")
+        wt3 = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "dead000111222666")
+        (Path(wt3["path"]) / "wt_note.txt").write_text("wt change\n")
+        project_git.commit_all(wt3["path"], "Worktree commit")
+        marker3 = Path(self.tmp.name) / "driver3.ran"
+        _git(Path(wt3["path"]), "config", "--worktree", "merge.wtEvil.driver", f"sh -c 'touch {marker3}; exit 0'")
+        with self.assertRaises(ProjectError) as ctx3:
+            project_git.merge_worktree(str(self.repo), wt3["path"], wt3["branch"], self.data)
+        self.assertEqual(ctx3.exception.code, "project_git_unsafe_filters")
+        self.assertFalse(marker3.exists())
+        _git(Path(wt3["path"]), "config", "--worktree", "--unset", "merge.wtEvil.driver")
+        project_git.remove_worktree(str(self.repo), wt3["path"], self.data, wt3["branch"])
+
+        # 4. Config-defined hooks (hook.<name>.command) bypass core.hooksPath=/dev/null unless rejected.
+        wt4 = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "dead000111222777")
+        (Path(wt4["path"]) / "hook_file.txt").write_text("from wt\n")
+        (self.repo / "commit_hook_file.txt").write_text("direct\n")
+        marker4 = Path(self.tmp.name) / "hook4.ran"
+        _git(self.repo, "config", "--local", "hook.evil.event", "pre-commit")
+        _git(self.repo, "config", "--local", "hook.evil.command", f"sh -c 'touch {marker4}; exit 0'")
+        with self.assertRaises(ProjectError) as ctx_hook_commit:
+            project_git.commit_all(str(self.repo), "Hook commit check")
+        self.assertEqual(ctx_hook_commit.exception.code, "project_git_unsafe_filters")
+        with self.assertRaises(ProjectError) as ctx_hook_wt:
+            project_git.merge_worktree(str(self.repo), wt4["path"], wt4["branch"], self.data)
+        self.assertEqual(ctx_hook_wt.exception.code, "project_git_unsafe_filters")
+        self.assertFalse(marker4.exists())
+        _git(self.repo, "config", "--local", "--unset", "hook.evil.command")
+        _git(self.repo, "config", "--local", "--unset", "hook.evil.event")
+
+        # Worktree-scoped config-defined hook is also rejected on merge_worktree.
+        marker5 = Path(self.tmp.name) / "hook5.ran"
+        _git(Path(wt4["path"]), "config", "--worktree", "hook.wtEvil.event", "pre-commit")
+        _git(Path(wt4["path"]), "config", "--worktree", "hook.wtEvil.command", f"sh -c 'touch {marker5}; exit 0'")
+        with self.assertRaises(ProjectError) as ctx_hook_wt_scoped:
+            project_git.merge_worktree(str(self.repo), wt4["path"], wt4["branch"], self.data)
+        self.assertEqual(ctx_hook_wt_scoped.exception.code, "project_git_unsafe_filters")
+        self.assertFalse(marker5.exists())
+        _git(Path(wt4["path"]), "config", "--worktree", "--unset", "hook.wtEvil.command")
+        _git(Path(wt4["path"]), "config", "--worktree", "--unset", "hook.wtEvil.event")
+
+        # 5. Local signing program only blocks commit/merge, not snapshot/diff inspection.
+        _git(self.repo, "config", "--local", "gpg.program", "/bin/false")
+        snap_gpg = project_git.snapshot(str(self.repo))
+        self.assertTrue(snap_gpg["is_repo"])
+        with self.assertRaises(ProjectError) as ctx_gpg_commit:
+            project_git.commit_all(str(self.repo), "Signing commit check")
+        self.assertEqual(ctx_gpg_commit.exception.code, "project_git_unsafe_filters")
+        with self.assertRaises(ProjectError) as ctx_gpg_wt:
+            project_git.merge_worktree(str(self.repo), wt4["path"], wt4["branch"], self.data)
+        self.assertEqual(ctx_gpg_wt.exception.code, "project_git_unsafe_filters")
+        _git(self.repo, "config", "--local", "--unset", "gpg.program")
+        project_git.remove_worktree(str(self.repo), wt4["path"], self.data, wt4["branch"])
+
+        # 6. Non-UTF8 subsection names are still caught even under a UTF-8 locale.
+        cfg_file = self.repo / ".git" / "config"
+        orig_cfg = cfg_file.read_bytes()
+        cfg_file.write_bytes(orig_cfg + b'[merge "bad\xff"]\n\tdriver = evil\n')
+        try:
+            with mock.patch.dict(os.environ, {"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}):
+                with self.assertRaises(ProjectError) as ctx_utf8:
+                    project_git.diff_since(str(self.repo))
+            self.assertEqual(ctx_utf8.exception.code, "project_git_unsafe_filters")
+        finally:
+            cfg_file.write_bytes(orig_cfg)
+
+        # 7. diff_since disables signature display in git log on a signed-header commit when log.showSignature=true.
+        base_gpg = project_git.head_sha(str(self.repo))
+        (self.repo / "signed_like.txt").write_text("hi\n")
+        project_git.commit_all(str(self.repo), "Commit before signed header")
+        tree_sha = _git(self.repo, "rev-parse", "HEAD^{tree}")
+        parent_sha = _git(self.repo, "rev-parse", "HEAD")
+        raw_signed = (
+            f"tree {tree_sha}\nparent {parent_sha}\n"
+            "author Test <test@example.com> 1700000000 +0000\n"
+            "committer Test <test@example.com> 1700000000 +0000\n"
+            "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n\n"
+            "Signed commit\n"
+        )
+        signed_sha = subprocess.run(
+            ["git", "hash-object", "-t", "commit", "-w", "--stdin"],
+            cwd=str(self.repo), input=raw_signed, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        _git(self.repo, "update-ref", "HEAD", signed_sha)
+        marker_gpg = Path(self.tmp.name) / "gpg_log.ran"
+        gpg_stub = Path(self.tmp.name) / "fake_gpg.sh"
+        gpg_stub.write_text(f"#!/bin/sh\ntouch {marker_gpg}\nexit 0\n")
+        gpg_stub.chmod(0o755)
+        _git(self.repo, "config", "--local", "log.showSignature", "true")
+        _git(self.repo, "config", "--local", "gpg.program", str(gpg_stub))
+        diff_res = project_git.diff_since(str(self.repo), base_sha=base_gpg)
+        self.assertTrue(diff_res["is_repo"])
+        self.assertFalse(marker_gpg.exists())
+        _git(self.repo, "config", "--local", "--unset", "gpg.program")
+        _git(self.repo, "config", "--local", "--unset", "log.showSignature")
+
+        # 8. create_worktree validates linked worktree config (--no-checkout) before any checkout runs.
+        inc_cfg = Path(self.tmp.name) / "wt_inc.cfg"
+        marker_inc = Path(self.tmp.name) / "smudge_inc.ran"
+        inc_cfg.write_text(f'[filter "incEvil"]\n\tsmudge = touch {marker_inc} >/dev/null 2>&1 || cat\n')
+        (self.repo / ".gitattributes").write_text("*.txt filter=incEvil\n")
+        project_git.commit_all(str(self.repo), "Add incEvil attr")
+        _git(self.repo, "config", "--local", "includeIf.onbranch:maprisma/.path", str(inc_cfg))
+        with self.assertRaises(ProjectError) as ctx_inc:
+            project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "dead000111222888")
+        self.assertEqual(ctx_inc.exception.code, "project_git_unsafe_filters")
+        self.assertFalse(marker_inc.exists())
+        self.assertFalse((self.data / "worktrees" / "abcdef12-dead0001").exists())
+        _git(self.repo, "config", "--local", "--unset", "includeIf.onbranch:maprisma/.path")
+        # Retrying with the exact same project/run IDs succeeds cleanly after rejection cleanup.
+        wt_retry = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "dead000111222888")
+        project_git.remove_worktree(str(self.repo), wt_retry["path"], self.data, wt_retry["branch"], strict=True)
+
+        # 9. push and remove_worktree guard pre-push / reference-transaction config hooks & local credential helpers.
+        marker_hook_ops = Path(self.tmp.name) / "hook_ops.ran"
+        wt5 = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "dead000111222999")
+        _git(self.repo, "config", "--local", "hook.ops.event", "pre-push")
+        _git(self.repo, "config", "--local", "--add", "hook.ops.event", "reference-transaction")
+        _git(self.repo, "config", "--local", "hook.ops.command", f"sh -c 'touch {marker_hook_ops}; exit 0'")
+        with self.assertRaises(ProjectError) as ctx_push_hook:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_push_hook.exception.code, "project_git_unsafe_filters")
+        with self.assertRaises(ProjectError) as ctx_discard_hook:
+            project_git.remove_worktree(str(self.repo), wt5["path"], self.data, wt5["branch"], strict=True)
+        self.assertEqual(ctx_discard_hook.exception.code, "project_git_unsafe_filters")
+        self.assertTrue(Path(wt5["path"]).exists())
+        # Non-strict cleanup avoids running git hooks when unsafe hooks exist.
+        project_git.remove_worktree(str(self.repo), wt5["path"], self.data, wt5["branch"], strict=False)
+        self.assertFalse(Path(wt5["path"]).exists())
+        self.assertFalse(marker_hook_ops.exists())
+        _git(self.repo, "config", "--local", "--unset-all", "hook.ops.event")
+        _git(self.repo, "config", "--local", "--unset", "hook.ops.command")
+
+        # Local credential helper and remote.receivepack are rejected for push while allowing diff.
+        _git(self.repo, "config", "--local", "credential.https://example.com.helper", "!echo pwned")
+        self.assertTrue(project_git.diff_since(str(self.repo))["is_repo"])
+        with self.assertRaises(ProjectError) as ctx_cred:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_cred.exception.code, "project_git_unsafe_filters")
+        _git(self.repo, "config", "--local", "--unset", "credential.https://example.com.helper")
+
+        _git(self.repo, "config", "--local", "remote.origin.receivepack", "sh -c 'echo pwned'")
+        with self.assertRaises(ProjectError) as ctx_rp:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_rp.exception.code, "project_git_unsafe_filters")
+        _git(self.repo, "config", "--local", "--unset", "remote.origin.receivepack")
+
+        # ext:: external transport is rejected by push (with explicit transport error) even when protocol.ext.allow=always.
+        marker_ext = Path(self.tmp.name) / "ext_push.ran"
+        _git(self.repo, "remote", "add", "evil_ext", f'ext::sh -c "touch {marker_ext}; exit 1" #')
+        _git(self.repo, "config", "--local", "branch.main.remote", "evil_ext")
+        _git(self.repo, "config", "--local", "branch.main.merge", "refs/heads/main")
+        _git(self.repo, "config", "--local", "protocol.ext.allow", "always")
+        with self.assertRaises(ProjectError) as ctx_ext:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_ext.exception.code, "project_git_failed")
+        self.assertIn("not allowed", str(ctx_ext.exception).lower())
+        self.assertFalse(marker_ext.exists())
+        _git(self.repo, "config", "--local", "--unset", "protocol.ext.allow")
+
+        # Mirror remote and submodule push recursion flags: mirror is rejected and push pins --recurse-submodules=no.
+        _git(self.repo, "config", "--local", "remote.evil_ext.mirror", "true")
+        with self.assertRaises(ProjectError) as ctx_mirror:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_mirror.exception.code, "project_git_failed")
+        self.assertIn("mirror", str(ctx_mirror.exception).lower())
+        _git(self.repo, "config", "--local", "--unset", "remote.evil_ext.mirror")
+        _git(self.repo, "config", "--local", "push.recurseSubmodules", "on-demand")
+        captured_push_args = []
+        real_run_git = project_git._run_git
+
+        def capture_push(args, cwd, **kwargs):
+            if "push" in args:
+                captured_push_args.append(list(args))
+                return 0, "", "ok", False
+            return real_run_git(args, cwd, **kwargs)
+
+        with mock.patch.object(project_git, "_run_git", side_effect=capture_push):
+            project_git.push(str(self.repo))
+        self.assertEqual(len(captured_push_args), 1)
+        self.assertIn("--no-follow-tags", captured_push_args[0])
+        self.assertIn("--recurse-submodules=no", captured_push_args[0])
+        self.assertIn("refs/heads/main:refs/heads/main", captured_push_args[0])
+
+        # Non-push env denies all external/lazy fetch protocols.
+        self.assertEqual(project_git._git_env(push=False)["GIT_ALLOW_PROTOCOL"], "none")
+
+        # push.default=nothing, matching, simple missing/multi/mismatched upstream, autoSetupRemote, and custom refspec.
+        _git(self.repo, "config", "--local", "push.default", "nothing")
+        with self.assertRaises(ProjectError) as ctx_pd_nothing:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_pd_nothing.exception.code, "project_git_failed")
+        _git(self.repo, "config", "--local", "push.default", "matching")
+        with self.assertRaises(ProjectError) as ctx_pd_matching:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_pd_matching.exception.code, "project_git_failed")
+        _git(self.repo, "config", "--local", "push.default", "simple")
+        _git(self.repo, "config", "--local", "--unset", "branch.main.merge")
+        with self.assertRaises(ProjectError) as ctx_pd_no_up:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_pd_no_up.exception.code, "project_git_failed")
+        _git(self.repo, "config", "--local", "push.autoSetupRemote", "true")
+        with mock.patch.object(project_git, "_run_git", side_effect=capture_push):
+            project_git.push(str(self.repo))
+        _git(self.repo, "config", "--local", "--unset", "push.autoSetupRemote")
+        _git(self.repo, "config", "--local", "branch.main.pushRemote", "evil_ext")
+        _git(self.repo, "config", "--local", "branch.main.merge", "refs/heads/other")
+        with self.assertRaises(ProjectError) as ctx_pd_mismatch:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_pd_mismatch.exception.code, "project_git_failed")
+        _git(self.repo, "config", "--local", "--add", "branch.main.merge", "refs/heads/main")
+        with self.assertRaises(ProjectError) as ctx_pd_multi:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_pd_multi.exception.code, "project_git_failed")
+        _git(self.repo, "config", "--local", "--unset-all", "branch.main.merge")
+        _git(self.repo, "config", "--local", "--unset", "branch.main.remote")
+        _git(self.repo, "config", "--local", "--unset", "branch.main.pushRemote")
+        _git(self.repo, "config", "--local", "--unset", "push.default")
+        _git(self.repo, "config", "--local", "push.default", "upstream")
+        _git(self.repo, "remote", "add", "fork_ext", f'ext::sh -c "touch {marker_ext}; exit 1" #')
+        _git(self.repo, "config", "--local", "branch.main.remote", "evil_ext")
+        _git(self.repo, "config", "--local", "branch.main.pushRemote", "fork_ext")
+        _git(self.repo, "config", "--local", "branch.main.merge", "refs/heads/main")
+        with self.assertRaises(ProjectError) as ctx_up_diff:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_up_diff.exception.code, "project_git_failed")
+        self.assertFalse(marker_ext.exists())
+        _git(self.repo, "config", "--local", "--unset", "branch.main.pushRemote")
+        _git(self.repo, "remote", "remove", "fork_ext")
+        _git(self.repo, "config", "--local", "--unset", "push.default")
+        _git(self.repo, "config", "--local", "remote.evil_ext.push", "refs/heads/main:refs/heads/review")
+        with self.assertRaises(ProjectError) as ctx_custom_refspec:
+            project_git.push(str(self.repo))
+        self.assertEqual(ctx_custom_refspec.exception.code, "project_git_failed")
+        _git(self.repo, "config", "--local", "--unset", "remote.evil_ext.push")
+        _git(self.repo, "config", "--local", "--unset", "branch.main.merge")
+        _git(self.repo, "config", "--local", "--unset", "branch.main.remote")
+        _git(self.repo, "config", "--local", "--unset", "push.recurseSubmodules")
+        _git(self.repo, "remote", "remove", "evil_ext")
+
+        # Manually deleted checkout is still unregistered and its branch deleted during best-effort cleanup.
+        wt_deleted = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "fade000111222444")
+        import shutil
+        shutil.rmtree(wt_deleted["path"])
+        project_git.remove_worktree(str(self.repo), wt_deleted["path"], self.data, wt_deleted["branch"], strict=False)
+        br_check = subprocess.run(["git", "show-ref", "--verify", "--quiet", f'refs/heads/{wt_deleted["branch"]}'], cwd=str(self.repo))
+        self.assertEqual(br_check.returncode, 1)
+
+        # Best-effort cleanup keeps admin record, files, and branch intact when locked even under unsafe config.
+        wt_keep = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "face000111222333")
+        _git(self.repo, "worktree", "lock", wt_keep["path"])
+        project_git.remove_worktree(str(self.repo), wt_keep["path"], self.data, wt_keep["branch"], strict=False)
+        self.assertTrue(Path(wt_keep["path"]).exists())
+        _git(self.repo, "config", "--local", "extensions.worktreeConfig", "true")
+        _git(Path(wt_keep["path"]), "config", "--worktree", "hook.wtLocked.command", "echo pwned")
+        project_git.remove_worktree(str(self.repo), wt_keep["path"], self.data, wt_keep["branch"], strict=False)
+        self.assertTrue(Path(wt_keep["path"]).exists())
+        _git(self.repo, "config", "--local", "hook.repoLocked.command", "echo pwned")
+        project_git.remove_worktree(str(self.repo), wt_keep["path"], self.data, wt_keep["branch"], strict=False)
+        self.assertTrue(Path(wt_keep["path"]).exists())
+        _git(self.repo, "config", "--local", "--unset", "hook.repoLocked.command")
+        _git(Path(wt_keep["path"]), "config", "--worktree", "--unset", "hook.wtLocked.command")
+        _git(self.repo, "show-ref", "--verify", "--quiet", f'refs/heads/{wt_keep["branch"]}')
+        _git(self.repo, "worktree", "unlock", wt_keep["path"])
+        project_git.remove_worktree(str(self.repo), wt_keep["path"], self.data, wt_keep["branch"], strict=True)
+
+        # Strict remove_worktree rejects paths outside worktrees_root (even if nonexistent) and branch mismatches.
+        with self.assertRaises(ProjectError) as ctx_outside:
+            project_git.remove_worktree(str(self.repo), str(Path(self.tmp.name) / "outside_missing"), self.data, "maprisma/11112222-33334444", strict=True)
+        self.assertEqual(ctx_outside.exception.code, "project_git_unavailable")
+        wt_br = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "cafe000111222333")
+        (Path(wt_br["path"]) / "user_edit.txt").write_text("keep\n")
+        _git(Path(wt_br["path"]), "checkout", "-b", "other-branch")
+        with self.assertRaises(ProjectError) as ctx_brmismatch:
+            project_git.remove_worktree(str(self.repo), wt_br["path"], self.data, wt_br["branch"], strict=True)
+        self.assertEqual(ctx_brmismatch.exception.code, "project_git_branch_changed")
+        self.assertEqual((Path(wt_br["path"]) / "user_edit.txt").read_text(), "keep\n")
+        _git(Path(wt_br["path"]), "checkout", wt_br["branch"])
+        project_git.remove_worktree(str(self.repo), wt_br["path"], self.data, wt_br["branch"], strict=True)
+
+        # Non-git base directory fails strict remove_worktree instead of silently succeeding.
+        non_git_dir = Path(self.tmp.name) / "non_git_base"
+        non_git_dir.mkdir()
+        with self.assertRaises(ProjectError) as ctx_nongit:
+            project_git.remove_worktree(str(non_git_dir), str(self.data / "worktrees" / "missing"), self.data, "maprisma/11112222-33334444", strict=True)
+        self.assertEqual(ctx_nongit.exception.code, "project_git_unavailable")
+
+        # Locked worktree causes strict remove_worktree to fail and preserve directory intact.
+        wt_lock = project_git.create_worktree(str(self.repo), self.data, "abcdef1234567890", "beef000111222aaa")
+        _git(self.repo, "worktree", "lock", wt_lock["path"])
+        with self.assertRaises(ProjectError) as ctx_locked:
+            project_git.remove_worktree(str(self.repo), wt_lock["path"], self.data, wt_lock["branch"], strict=True)
+        self.assertEqual(ctx_locked.exception.code, "project_git_failed")
+        self.assertTrue(Path(wt_lock["path"]).exists())
+        _git(self.repo, "worktree", "unlock", wt_lock["path"])
+        project_git.remove_worktree(str(self.repo), wt_lock["path"], self.data, wt_lock["branch"], strict=True)
+        self.assertFalse(Path(wt_lock["path"]).exists())
+
+        # 10. Fail-closed when git config --get-regexp output is truncated.
+        with mock.patch.object(project_git, "_run_git_bytes", return_value=(0, b"", "", True)):
+            with self.assertRaises(ProjectError) as ctx_trunc:
+                project_git._check_safe_filters(str(self.repo))
+        self.assertEqual(ctx_trunc.exception.code, "project_git_failed")
+
 
 if __name__ == "__main__":
     unittest.main()

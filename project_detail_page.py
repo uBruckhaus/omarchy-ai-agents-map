@@ -973,7 +973,7 @@ class ProjectDetail:
                     merge_btn.add_css_class("am-primary")
                     merge_btn.connect("clicked", lambda *_a: ctrl.git_merge())
                     actions.append(merge_btn)
-                if diff_data.get("has_remote"):
+                if diff_data.get("has_remote") and not (diff_data.get("in_worktree") or project.get("worktree_active")):
                     push_btn = Gtk.Button(label=_("Push"), sensitive=idle)
                     push_btn.add_css_class("am-small-btn")
                     push_btn.connect("clicked", lambda *_a: ctrl.git_push())

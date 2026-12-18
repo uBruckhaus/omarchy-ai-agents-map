@@ -1318,9 +1318,12 @@ class ProjectCenter:
 
     def _save(self, params: dict) -> dict:
         allowed = {"id", "revision", "title", "brief", "path", "team", "plan_team", "setup_requests", "plan",
-                   "allow_push", "timeout_minutes", "max_budget_usd", "require_acceptance", "use_worktree"}
+                   "allow_push", "timeout_minutes", "max_budget_usd", "require_acceptance", "use_worktree",
+                   "detach_worktree"}
         if any(key not in allowed for key in params):
             raise InvalidRequest("Invalid project fields")
+        if "detach_worktree" in params and not isinstance(params["detach_worktree"], bool):
+            raise InvalidRequest("Invalid detach_worktree")
         if "allow_push" in params and not isinstance(params["allow_push"], bool):
             raise InvalidRequest("Invalid allow_push")
         if "require_acceptance" in params and not isinstance(params["require_acceptance"], bool):
@@ -1358,6 +1361,14 @@ class ProjectCenter:
         item["brief"] = _text(given("brief"), 16 * 1024)
         new_path = self._folder(given("path"))
         if new_path != item["path"]:
+            if isinstance(item.get("worktree"), dict):
+                if params.get("detach_worktree") is True or not os.path.lexists(item["path"]):
+                    item.pop("worktree", None)
+                else:
+                    raise ProjectError(
+                        "project_git_unavailable",
+                        "Merge or discard the active worktree before changing the project folder.",
+                    )
             item.pop("git_snapshot", None)
         item["path"] = new_path
         item["team"] = self._team(given("team"))
@@ -3225,12 +3236,16 @@ class ProjectCenter:
                 diff["worktree_branch"] = wt.get("branch") if isinstance(wt, dict) else None
                 return diff
             if operation == "git_commit":
+                if isinstance(wt, dict) and target != wt.get("path"):
+                    raise ProjectError("project_git_unavailable")
                 res = project_git.commit_all(target, params.get("message") or "")
             elif operation == "git_push":
+                if isinstance(wt, dict):
+                    raise ProjectError("project_git_unavailable")
                 res = project_git.push(target, dict(os.environ))
             elif operation == "git_discard":
                 if isinstance(wt, dict) and wt.get("path"):
-                    project_git.remove_worktree(repo_path, wt["path"], self.directory, wt.get("branch"))
+                    project_git.remove_worktree(repo_path, wt["path"], self.directory, wt.get("branch"), strict=True)
                     res = None
                 else:
                     if not isinstance(snap, dict) or snap.get("is_repo") is not True \
@@ -3254,7 +3269,8 @@ class ProjectCenter:
                 if current is None:
                     raise ProjectError("project_unknown")
                 if current["revision"] != expected_revision:
-                    if (operation == "git_merge" or (operation == "git_discard" and isinstance(wt, dict) and wt.get("path"))) \
+                    if ((operation == "git_merge" and res.get("worktree_cleaned", True))
+                            or (operation == "git_discard" and isinstance(wt, dict) and wt.get("path"))) \
                             and current.get("worktree") == wt:
                         current.pop("worktree", None)
                         self._put(current)
@@ -3285,7 +3301,7 @@ class ProjectCenter:
                     self._event(current, "git_discarded", "Working folder changes were discarded.")
                     self._put(current)
                     return {"project": self._view(current), "git": res}
-                if current.get("worktree") == wt:
+                if res.get("worktree_cleaned", True) and current.get("worktree") == wt:
                     current.pop("worktree", None)
                 if current.get("status") in _STOPPED_CHECKPOINT and current.get("phase") == "running":
                     current["status"] = "ready"
