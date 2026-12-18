@@ -6,6 +6,7 @@ import math
 import os
 import re
 import selectors
+import shlex
 import shutil
 import stat
 import subprocess
@@ -96,10 +97,10 @@ def _validate_folder(folder: str | Path, *, allow_group_write: bool = False) -> 
     return real
 
 
-def _run_git(args: list[str], cwd: str, *, env: dict[str, str] | None = None,
-             push: bool = False, timeout: float = DEFAULT_TIMEOUT,
-             max_bytes: int = MAX_OUTPUT_BYTES) -> tuple[int, str, str, bool]:
-    """Execute git via direct argv with strict output byte cap and deadline."""
+def _run_git_bytes(args: list[str], cwd: str, *, env: dict[str, str] | None = None,
+                   push: bool = False, timeout: float = DEFAULT_TIMEOUT,
+                   max_bytes: int = MAX_OUTPUT_BYTES) -> tuple[int, bytes, str, bool]:
+    """Execute git via direct argv with strict output byte cap and raw stdout bytes."""
     run_env = _git_env(env, push=push)
     try:
         proc = subprocess.Popen(
@@ -178,10 +179,20 @@ def _run_git(args: list[str], cwd: str, *, env: dict[str, str] | None = None,
         raise ProjectError("project_git_failed", "git timed out")
     return (
         proc.returncode if proc.returncode is not None else -1,
-        _utf8_head(bytes(out_buf), max_bytes),
+        bytes(out_buf),
         _utf8_head(bytes(err_buf), MAX_STDERR_BYTES),
         truncated,
     )
+
+
+def _run_git(args: list[str], cwd: str, *, env: dict[str, str] | None = None,
+             push: bool = False, timeout: float = DEFAULT_TIMEOUT,
+             max_bytes: int = MAX_OUTPUT_BYTES) -> tuple[int, str, str, bool]:
+    """Execute git via direct argv with strict output byte cap and deadline."""
+    code, out_bytes, err, truncated = _run_git_bytes(
+        args, cwd, env=env, push=push, timeout=timeout, max_bytes=max_bytes,
+    )
+    return code, _utf8_head(out_bytes, max_bytes), err, truncated
 
 
 def _inside_work_tree(repo_path: str) -> bool:
@@ -597,7 +608,22 @@ def merge_worktree(repo_folder: str, worktree_path: str, branch: str, data_dir: 
         ahead = 0
     if ahead <= 0:
         raise ProjectError("project_git_empty")
-    m_code, m_out, m_err, _mt = _run_git(["merge", "--no-edit", branch], repo_root, timeout=30.0)
+    merge_x_flags, merge_flags, clear_cfg = _merge_strategy_options(repo_root)
+    _check_untracked_merge_collisions(repo_root, branch, merge_x_flags, clear_cfg)
+    m_code, m_out, m_err, _mt = _run_git(
+        [
+            *clear_cfg,
+            "merge",
+            "--no-edit",
+            "--no-overwrite-ignore",
+            "--strategy=ort",
+            *merge_flags,
+            *merge_x_flags,
+            branch,
+        ],
+        repo_root,
+        timeout=30.0,
+    )
     if m_code != 0:
         try:
             _run_git(["merge", "--abort"], repo_root)
@@ -606,6 +632,134 @@ def merge_worktree(repo_folder: str, worktree_path: str, branch: str, data_dir: 
         raise ProjectError("project_git_conflict", _clean_reason(m_err or m_out))
     remove_worktree(repo_root, str(wt_real), data_dir, branch)
     return {"commit": head_sha(repo_root), "merged": True}
+
+
+_SAFE_ORT_X_OPTS = frozenset({
+    "ours", "theirs", "patience", "ignore-space-change", "ignore-all-space",
+    "ignore-space-at-eol", "ignore-cr-at-eol", "renormalize", "no-renormalize",
+})
+_SAFE_MERGE_FLAGS = frozenset({"--ff", "--no-ff", "--ff-only"})
+
+
+def _full_branch_name(repo_root: str) -> str | None:
+    s_code, s_out, s_err, s_trunc = _run_git_bytes(["symbolic-ref", "-q", "HEAD"], repo_root)
+    if s_code == 1 and not s_trunc:
+        return None
+    if s_code != 0 or s_trunc:
+        raise ProjectError("project_git_failed", _clean_reason(s_err or "Failed to inspect HEAD ref"))
+    ref_bytes = s_out[:-1] if s_out.endswith(b"\n") else s_out
+    prefix = b"refs/heads/"
+    if not ref_bytes.startswith(prefix):
+        return None
+    return os.fsdecode(ref_bytes[len(prefix):])
+
+
+def _merge_strategy_options(repo_root: str) -> tuple[list[str], list[str], list[str]]:
+    base = _full_branch_name(repo_root)
+    if not base:
+        return [], [], []
+    cfg_key = f"branch.{base}.mergeOptions"
+    c_code, c_out, c_err, c_trunc = _run_git(["config", "--get", "--null", cfg_key], repo_root)
+    if c_code == 1:
+        return [], [], []
+    if c_code != 0 or c_trunc:
+        raise ProjectError("project_git_failed", _clean_reason(c_err or "Failed to read mergeOptions"))
+    line = c_out.rstrip("\0").strip()
+    if not line:
+        return [], [], ["-c", f"{cfg_key}="]
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        raise ProjectError("project_git_failed", "Unsupported branch mergeOptions") from None
+    x_tokens: list[str] = []
+    m_tokens: list[str] = []
+    i = 0
+    while i < len(words):
+        tok = words[i]
+        if tok in _SAFE_MERGE_FLAGS:
+            m_tokens.append(tok)
+            i += 1
+            continue
+        if tok == "-X" and i + 1 < len(words):
+            opt = words[i + 1]
+            i += 2
+        elif tok.startswith("-X"):
+            opt = tok[2:]
+            i += 1
+        else:
+            raise ProjectError("project_git_failed", f"Unsupported branch mergeOptions: {tok}")
+        if opt not in _SAFE_ORT_X_OPTS:
+            raise ProjectError("project_git_failed", f"Unsupported merge strategy option: {opt}")
+        x_tokens.append(f"-X{opt}")
+    return x_tokens, m_tokens, ["-c", f"{cfg_key}="]
+
+
+def _check_untracked_merge_collisions(
+    repo_root: str,
+    branch: str,
+    x_flags: list[str] | None = None,
+    clear_cfg: list[str] | None = None,
+) -> None:
+    mt_code, mt_out, mt_err, mt_trunc = _run_git_bytes(
+        [*(clear_cfg or []), "merge-tree", "--write-tree", "--name-only", "-z", *(x_flags or []), "HEAD", branch],
+        repo_root,
+    )
+    if mt_trunc or mt_code not in (0, 1):
+        raise ProjectError("project_git_failed", _clean_reason(mt_err or "Failed to compute merge tree"))
+    if mt_code == 1:
+        raise ProjectError("project_git_conflict", _clean_reason(mt_err or "Merge conflict"))
+    merge_tree = mt_out.split(b"\0", 1)[0].decode("ascii", "strict")
+    if not _SHA_RE.match(merge_tree):
+        raise ProjectError("project_git_failed", "Invalid merge-tree result")
+
+    d_code, d_out, d_err, d_trunc = _run_git_bytes(
+        ["diff-tree", "-r", "-z", "--no-commit-id", "--diff-filter=ACMRT", "--name-only", "HEAD", merge_tree],
+        repo_root,
+    )
+    if d_code != 0 or d_trunc:
+        raise ProjectError("project_git_failed", _clean_reason(d_err or "Failed to inspect incoming merge paths"))
+    incoming = [entry for entry in d_out.split(b"\0") if entry]
+    if not incoming:
+        return
+
+    query_specs: list[bytes] = []
+    seen_specs: set[bytes] = set()
+    for rel in incoming:
+        parts = rel.split(b"/")
+        if rel.startswith(b"/") or any(seg in (b"", b".", b"..") for seg in parts):
+            raise ProjectError("project_git_conflict", f"Unsafe incoming merge path: {os.fsdecode(rel)}")
+        if rel not in seen_specs:
+            seen_specs.add(rel)
+            query_specs.append(b":(literal)" + rel)
+        cur = Path(repo_root)
+        anc_bytes = b""
+        for seg in parts[:-1]:
+            cur = cur / os.fsdecode(seg)
+            anc_bytes = seg if not anc_bytes else (anc_bytes + b"/" + seg)
+            # Only check an ancestor when it exists on disk as a file or symlink (a directory holds siblings).
+            if os.path.lexists(cur) and (os.path.islink(cur) or not os.path.isdir(cur)):
+                if anc_bytes not in seen_specs:
+                    seen_specs.add(anc_bytes)
+                    query_specs.append(b":(literal)" + anc_bytes)
+
+    batch_size = 100
+    for start in range(0, len(query_specs), batch_size):
+        batch = [os.fsdecode(s) for s in query_specs[start:start + batch_size]]
+        for base_args in (
+            ["ls-files", "-z", "--others", "--exclude-standard", "--"],
+            ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"],
+        ):
+            o_code, o_out, o_err, o_trunc = _run_git_bytes([*base_args, *batch], repo_root)
+            if o_code != 0:
+                raise ProjectError("project_git_failed", _clean_reason(o_err or "Failed to inspect local ignored paths"))
+            if o_trunc:
+                raise ProjectError("project_git_conflict", "Merge would overwrite local ignored or untracked files")
+            for entry in o_out.split(b"\0"):
+                if entry:
+                    raise ProjectError(
+                        "project_git_conflict",
+                        f"Merge would overwrite local ignored or untracked path: {os.fsdecode(entry)}",
+                    )
 
 
 def _commit_wt(worktree_path: str, message: str) -> None:
