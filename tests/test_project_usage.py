@@ -35,6 +35,74 @@ class ProjectUsageTest(unittest.TestCase):
         self.assertEqual(tokens, {"input": 1010, "cached": 200, "output": 155})
         self.assertAlmostEqual(spent, 0.142)
 
+    def test_forward_usage_to_ai_journal(self):
+        import tempfile
+        self.assertFalse(project_usage.forward_usage_to_ai_journal(
+            agent="claude",
+            title="Empty",
+            delta={"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0},
+            binary="/nonexistent/bin/maprisma-ai-monitor-mcp",
+        ))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "captured.json"
+            fake_bin = Path(tmp) / "fake_mcp.py"
+            fake_bin.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys, pathlib\n"
+                f"pathlib.Path({str(out_file)!r}).write_text(sys.stdin.read())\n",
+                encoding="utf-8",
+            )
+            fake_bin.chmod(0o755)
+            # Empty/zero-cost delta must NOT invoke even a working binary.
+            self.assertFalse(project_usage.forward_usage_to_ai_journal(
+                agent="claude",
+                title="Empty",
+                delta={"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0},
+                binary=str(fake_bin),
+            ))
+            self.assertFalse(out_file.exists())
+
+            # Cached tokens are added to input_tokens, and has_cost=False sends cost_usd=None.
+            ok = project_usage.forward_usage_to_ai_journal(
+                agent="claude",
+                title="Project: coder",
+                topic="Project",
+                model="claude-sonnet",
+                started_at=1789999900,
+                ended_at=1790000000,
+                delta={
+                    "input_tokens": 500,
+                    "cached_tokens": 250,
+                    "output_tokens": 120,
+                    "cost_usd": 0.0,
+                    "has_cost": False,
+                },
+                binary=str(fake_bin),
+            )
+            self.assertTrue(ok)
+            captured = json.loads(out_file.read_text(encoding="utf-8"))
+            self.assertEqual(captured["agent"], "claude")
+            self.assertEqual(captured["topic"], "Project")
+            self.assertEqual(captured["started_at"], 1789999900)
+            self.assertEqual(captured["input_tokens"], 750)
+            self.assertEqual(captured["output_tokens"], 120)
+            self.assertIsNone(captured["cost_usd"])
+
+            # Non-zero reported cost is forwarded.
+            ok2 = project_usage.forward_usage_to_ai_journal(
+                agent="claude",
+                title="Project: coder",
+                topic="Project",
+                model="claude-sonnet",
+                ended_at=1790000000,
+                delta={"input_tokens": 500, "output_tokens": 120, "cost_usd": 0.01, "has_cost": True},
+                binary=str(fake_bin),
+            )
+            self.assertTrue(ok2)
+            captured2 = json.loads(out_file.read_text(encoding="utf-8"))
+            self.assertAlmostEqual(captured2["cost_usd"], 0.01)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -602,7 +602,8 @@ class ProjectCenter:
                  store_limit: int = MAX_STORE, prompt_limit: int = MAX_PROMPT_BYTES,
                  writer: Callable[[Path, bytes], None] | None = None, clock: Callable[[], float] | None = None,
                  on_change: Callable[[str], None] | None = None,
-                 assignment_timeout: float | None = None):
+                 assignment_timeout: float | None = None,
+                 usage_forwarder: Callable | None = None):
         if data_directory is None:
             import identity
             data_directory = identity.config_dir()
@@ -614,6 +615,11 @@ class ProjectCenter:
         self.prompt_limit = prompt_limit
         self.on_change = on_change
         self._assignment_timeout = assignment_timeout
+        self._usage_forwarder = (
+            usage_forwarder
+            if usage_forwarder is not None
+            else project_usage.forward_usage_to_ai_journal
+        )
         self._supervisor = supervisor
         self._runner = runner or self._supervised
         self._writer = writer
@@ -2119,6 +2125,7 @@ class ProjectCenter:
                             return False
                         active.process = process
                         return True
+                step_started_sec = int(time.time())
                 try:
                     if transport == "acp":
                         process = self._runner(argv, cwd, {**self._environment, **(profile.get(_env_key(key)) or {})},
@@ -2195,6 +2202,7 @@ class ProjectCenter:
                     if phase != "setup":
                         item["handoff"] = _bounded(f"{item['handoff']}\n\n{member['role']} ({member['agent']}), "
                                                    f"exit {code}:\n{output}", MAX_OUTPUT)
+                    forward_kwargs = None
                     if phase == "running":
                         delta = acp_usage if acp_usage is not None else (
                             active.raw_usage if active.raw_usage is not None else project_usage.parse_usage(
@@ -2211,10 +2219,36 @@ class ProjectCenter:
                                 "output": delta["output_tokens"], "cost_usd": delta["cost_usd"],
                             })
                             item["usage_entries"] = entries
+                            project_title = str(item.get("title") or "").strip()
+                            now_sec = int(time.time())
+                            forward_kwargs = {
+                                "agent": member["agent"],
+                                "title": f"{project_title or 'Project'}: {member['role']}",
+                                "topic": project_title or "Project Center",
+                                "summary": f"Completed {member['role']} step via {member['agent']}.",
+                                "model": member.get("model"),
+                                "started_at": step_started_sec,
+                                "ended_at": now_sec,
+                                "outcome": "cancelled" if active.cancelled else ("done" if code == 0 else "partial"),
+                                "env": dict(self._environment),
+                                "delta": dict(delta),
+                            }
                     if active.cancelled:
                         self._record(item)           # a stop, possibly after a storage fault: keep the result
+                        if forward_kwargs is not None:
+                            threading.Thread(
+                                target=self._usage_forwarder,
+                                kwargs=forward_kwargs,
+                                daemon=True,
+                            ).start()
                         break
                     self._put(item)
+                    if forward_kwargs is not None:
+                        threading.Thread(
+                            target=self._usage_forwarder,
+                            kwargs=forward_kwargs,
+                            daemon=True,
+                        ).start()
                     if code != 0:
                         if phase == "setup":
                             raise ProjectError("project_setup_agent_failed")

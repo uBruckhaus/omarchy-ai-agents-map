@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import stat
+import subprocess
 
 import plugin_costs
 
@@ -173,3 +176,128 @@ def accumulate_usage(existing_tokens: dict | None, existing_spent: float | None,
     base_spent = float(existing_spent) if isinstance(existing_spent, (int, float)) and math.isfinite(existing_spent) else 0.0
     add_cost = float(delta.get("cost_usd") or 0.0) if math.isfinite(float(delta.get("cost_usd") or 0.0)) else 0.0
     return tokens, round(max(0.0, base_spent) + max(0.0, add_cost), 6)
+
+
+def _is_trusted_executable(path: str, *, check_user_prefix: str | None = None) -> bool:
+    """Return True if path is a regular executable owned by us or root and not group/other-writable."""
+    uid = os.geteuid()
+    try:
+        if check_user_prefix:
+            rel = os.path.relpath(path, check_user_prefix)
+            if rel.startswith(".."):
+                return False
+            cur = check_user_prefix
+            for part in rel.split(os.sep):
+                cur = os.path.join(cur, part)
+                st = os.lstat(cur)
+                if stat.S_ISLNK(st.st_mode):
+                    return False
+                if st.st_uid not in (uid, 0) or (st.st_mode & 0o022) != 0:
+                    return False
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(st.st_mode)
+        and st.st_uid in (uid, 0)
+        and (st.st_mode & 0o022) == 0
+        and os.access(path, os.X_OK)
+    )
+
+
+def _find_ai_monitor_mcp(env: dict | None = None) -> str | None:
+    """Locate maprisma-ai-monitor-mcp only in fixed trusted absolute locations (no PATH walk)."""
+    raw_home = (env or {}).get("HOME") if isinstance(env, dict) else None
+    home = raw_home if isinstance(raw_home, str) and raw_home.strip() else os.path.expanduser("~")
+    user_candidate = os.path.join(
+        home, ".local", "opt", "maprisma-ai-monitor", "bin", "maprisma-ai-monitor-mcp"
+    )
+    if _is_trusted_executable(user_candidate, check_user_prefix=home):
+        return user_candidate
+    sys_candidate = "/usr/bin/maprisma-ai-monitor-mcp"
+    if _is_trusted_executable(sys_candidate):
+        return sys_candidate
+    return None
+
+
+def _ai_journal_active(env: dict | None = None) -> bool:
+    """Only forward usage if the user already has an AI Journal database or config file."""
+    source_env = env if isinstance(env, dict) else os.environ
+    raw_home = source_env.get("HOME")
+    home = raw_home if isinstance(raw_home, str) and raw_home.strip() else os.path.expanduser("~")
+    xdg_data = source_env.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+    xdg_config = source_env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    for candidate in (
+        os.path.join(xdg_data, "ai-monitor", "ai-monitor.sqlite3"),
+        os.path.join(xdg_config, "ai-monitor", "config.json"),
+    ):
+        try:
+            st = os.lstat(candidate)
+            if stat.S_ISREG(st.st_mode):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def forward_usage_to_ai_journal(
+    *,
+    agent: str,
+    title: str,
+    delta: dict,
+    topic: str | None = None,
+    summary: str | None = None,
+    model: str | None = None,
+    started_at: int | None = None,
+    ended_at: int | None = None,
+    outcome: str = "done",
+    env: dict | None = None,
+    binary: str | None = None,
+) -> bool:
+    """Best-effort forward ACP/structured token usage to Maprisma AI Journal."""
+    if not isinstance(delta, dict):
+        return False
+    in_tok = _non_neg_int(delta.get("input_tokens")) + _non_neg_int(delta.get("cached_tokens"))
+    out_tok = _non_neg_int(delta.get("output_tokens"))
+    raw_cost = None if delta.get("has_cost") is False else _non_neg_float(delta.get("cost_usd"))
+    if raw_cost is not None and raw_cost > 0.0:
+        cost_usd = raw_cost
+    elif delta.get("has_cost") is True and raw_cost == 0.0:
+        cost_usd = 0.0
+    else:
+        cost_usd = None
+    if in_tok == 0 and out_tok == 0 and (cost_usd is None or cost_usd <= 0.0):
+        return False
+    if binary is None and not _ai_journal_active(env):
+        return False
+    exe = binary or _find_ai_monitor_mcp(env)
+    if not exe:
+        return False
+    payload = {
+        "agent": str(agent or "Assistant")[:80],
+        "title": str(title or "Agent task")[:160],
+        "topic": (str(topic).strip()[:60] if topic else None),
+        "summary": (str(summary).strip()[:500] if summary else None),
+        "model": (str(model).strip()[:80] if model else None),
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "cost_usd": cost_usd,
+        "outcome": outcome if outcome in ("done", "partial", "cancelled") else "done",
+        "create_if_missing": True,
+    }
+    try:
+        proc = subprocess.run(
+            [exe, "--record-usage"],
+            input=json.dumps(payload),
+            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
