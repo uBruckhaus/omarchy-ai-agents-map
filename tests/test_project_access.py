@@ -135,6 +135,9 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertEqual(levels["read-only"], facts())
         project.update(run_commands=["a"], capabilities={"project-commands": {"shell": True, "git_commit": True}})
         self.assertEqual(set(pa.project_capabilities(project)),
+                         {"read-only", "project-edit", "project-commands"})
+        project["cli_sandbox_enforced"] = True
+        self.assertEqual(set(pa.project_capabilities(project)),
                          {"read-only", "project-edit", "project-commands", "project-autonomous"})
         # The push level falls back to project-commands' facts.
         project["run_commands_push"] = ["a"]

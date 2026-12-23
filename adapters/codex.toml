@@ -165,6 +165,7 @@ run = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-w
 # to the user. Network stays off unless the project allows push: push can't be told apart from other network use.
 run_commands = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=false", "--add-dir", ".git", "-"]
 run_commands_push = ["codex", "--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "sandbox_workspace_write.network_access=true", "--add-dir", ".git", "-"]
+cli_sandbox_enforced = true
 permissions = "Planning and review are read-only. Edit project files: edits and runs commands in the project sandbox, without network; it can't commit (.git stays read-only) or install. Edit + commands: also commits, still without network; it can't install outside the project. With Allow push the sandbox has network for every command, not only git push."
 model_option = "--model"
 [project.capabilities.project-edit]

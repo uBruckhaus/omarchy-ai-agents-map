@@ -153,8 +153,10 @@ def open_setup_dialog(host, ctrl, initial_goal: str = "code_feature"):
             f"worktree={'on' if rec['use_worktree'] else 'off'} · runtime={rec['preferred_runtime']}",
             ("monospace", "am-project-small"), wrap=True))
         tech.append(parts.label(
-            _("In the Omarchy plugin, projects stay confined to your project folder (and any extra folders you add) "
-              "with sudo & credential blocks. Need Level 4 Full Machine Access (unattended host-wide mode)? "
+            _("Unattended autonomous mode (project-autonomous) is only enabled for agents with an OS-enforced "
+              "workspace sandbox (such as Codex workspace-write). Agents without OS filesystem isolation "
+              "(such as Claude Code or Copilot) stay in supervised Build & Test mode (curated command allowlist; "
+              "other commands require approval or are denied). Need Level 4 Full Machine Access? "
               "That is available in Maprisma Desktop."),
             ("am-project-small", "am-project-dim"), wrap=True))
         exp.set_child(tech)

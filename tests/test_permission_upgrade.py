@@ -221,6 +221,79 @@ class ProjectSetupAdvisorTest(unittest.TestCase):
         )
         self.assertEqual(rec_offline["suggested_team"], [])
 
+    def test_long_job_disables_autonomous_without_sandboxed_agent(self):
+        # Unconfined CLI agents (claude, copilot) must NOT get unattended project-autonomous
+        rec = project_access.recommend_project_setup(
+            "long_job",
+            hardware={"vram_gb": 16, "ram_gb": 32},
+            installed_agents=["claude", "copilot"],
+        )
+        self.assertEqual(rec["recommended_access"], "project-commands")
+        self.assertEqual(rec["escalation_policy"], "ask")
+        self.assertEqual(rec["suggested_team"][0]["agent"], "claude")
+        self.assertEqual(rec["suggested_team"][0]["access"], "project-commands")
+
+        # When codex (OS-enforced workspace-write sandbox) is installed, it leads autonomously
+        rec_codex = project_access.recommend_project_setup(
+            "long_job",
+            hardware={"vram_gb": 16, "ram_gb": 32},
+            installed_agents=["claude", "codex"],
+        )
+        self.assertEqual(rec_codex["recommended_access"], "project-autonomous")
+        self.assertEqual(rec_codex["suggested_team"][0]["agent"], "codex")
+        self.assertEqual(rec_codex["suggested_team"][0]["access"], "project-autonomous")
+        self.assertEqual(rec_codex["suggested_team"][1]["agent"], "claude")
+        self.assertEqual(rec_codex["suggested_team"][1]["access"], "read-only")
+
+    def test_resolve_transport_blocks_unconfined_autonomous_cli(self):
+        import project_center
+        unconfined_claude = {
+            "id": "claude",
+            "run_commands_argv": ["claude", "-p"],
+            "cli_sandbox_enforced": False,
+            "capabilities": {"project-commands": {"edit": True, "shell": True, "outside_project": True}},
+            "acp_project_ready": True,
+            "acp_argv": ["claude-agent-acp"],
+        }
+        # Direct CLI autonomous without sandbox -> refused
+        member_cli = {"agent": "claude", "role": "lead", "access": "project-autonomous", "model": "sonnet"}
+        with self.assertRaises(project_center.ProjectError) as ctx:
+            project_center._resolve_transport(member_cli, "running", {"allow_push": False}, unconfined_claude)
+        self.assertEqual(ctx.exception.code, "project_autonomous_requires_sandbox")
+
+        # Even if cli_sandbox_enforced were erroneously True while outside_project is True -> refused
+        contradictory = dict(unconfined_claude, cli_sandbox_enforced=True)
+        with self.assertRaises(project_center.ProjectError) as ctx2:
+            project_center._resolve_transport(member_cli, "running", {"allow_push": False}, contradictory)
+        self.assertEqual(ctx2.exception.code, "project_autonomous_requires_sandbox")
+
+        # Sandboxed codex CLI -> allowed
+        sandboxed_codex = {
+            "id": "codex",
+            "run_commands_argv": ["codex", "exec", "--sandbox", "workspace-write"],
+            "cli_sandbox_enforced": True,
+            "capabilities": {"project-commands": {"edit": True, "shell": True, "outside_project": False}},
+        }
+        transport, key = project_center._resolve_transport(
+            {"agent": "codex", "role": "lead", "access": "project-autonomous"},
+            "running",
+            {"allow_push": False},
+            sandboxed_codex,
+        )
+        self.assertEqual((transport, key), ("cli", "run_commands_argv"))
+
+    def test_adapter_capabilities_gate_project_autonomous(self):
+        import json
+        from pathlib import Path
+        import adapter_data
+        root = Path(__file__).resolve().parent.parent / "adapters"
+        codex_caps = project_access.project_capabilities(json.loads(adapter_data.load(root / "codex.toml").project))
+        claude_caps = project_access.project_capabilities(json.loads(adapter_data.load(root / "claude.toml").project))
+        agy_caps = project_access.project_capabilities(json.loads(adapter_data.load(root / "agy.toml").project))
+        self.assertIn("project-autonomous", codex_caps)
+        self.assertNotIn("project-autonomous", claude_caps)
+        self.assertNotIn("project-autonomous", agy_caps)
+
 
 if __name__ == "__main__":
     unittest.main()

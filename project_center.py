@@ -153,7 +153,7 @@ _SETUP_RETURN_KEYS = ("phase", "status", "next_member", "checkpoint_kind", "run_
 # Facts that change what an approved team would launch (model catalogs and served models are not:
 # every dispatch checks the chosen model again).
 _LAUNCH_FACTS = ("stdin", "access_modes", "permissions", "model_option", "provider_option", "subagent_option",
-                 "native_subagents")
+                 "native_subagents", "cli_sandbox_enforced")
 _APPROVAL_MATTERS = {"ready", "paused", "interrupted", "failed"}
 _LAUNCH_OPERATIONS = {"plan", "review", "run", "continue", "setup", "setup_apply"}
 _DISPLAY_OPERATIONS = {"list", "summary", "get", "save", "set_importance", "message_drop", "git_diff", "logs"}
@@ -514,17 +514,44 @@ def _acp_settings_supported(member: dict, item: dict) -> bool:
                 or member.get("subagents") or item.get("max_budget_usd") is not None)
 
 
+def _cli_autonomous_enforced(profile: dict | None, allow_push: bool = False) -> bool:
+    """True only when a CLI profile enforces OS filesystem confinement for project-autonomous."""
+    if not isinstance(profile, dict) or profile.get("cli_sandbox_enforced") is not True:
+        return False
+    if not _valid_argv(profile.get("run_commands_argv")):
+        return False
+    caps = profile.get("capabilities") if isinstance(profile.get("capabilities"), dict) else {}
+    cmd_caps = caps.get("project-commands") if isinstance(caps.get("project-commands"), dict) else {}
+    if cmd_caps.get("outside_project") is True:
+        return False
+    if allow_push:
+        push_caps = caps.get("project-commands-push") if isinstance(caps.get("project-commands-push"), dict) else {}
+        if push_caps.get("outside_project") is True:
+            return False
+    return True
+
+
 def _resolve_transport(member: dict, phase: str, item: dict, profile: dict | None) -> tuple[str, str]:
     """Return ('acp'|'cli', argv_key), shared consistently across readiness, approval, and dispatch."""
     if phase == "setup":
         return "cli", "setup_argv"
-    cli_key = _argv_key(member, phase, item.get("allow_push") is True, profile)
+    allow_push = item.get("allow_push") is True
+    cli_key = _argv_key(member, phase, allow_push, profile)
+    needs_autonomous_cli_sandbox = (
+        phase == "running"
+        and member.get("role") != "reviewer"
+        and member.get("access") == "project-autonomous"
+    )
     if _use_acp(profile):
         if _acp_settings_supported(member, item):
             return "acp", "acp_argv"
         if isinstance(profile, dict) and _valid_argv(profile.get(cli_key)):
+            if needs_autonomous_cli_sandbox and not _cli_autonomous_enforced(profile, allow_push):
+                raise ProjectError("project_autonomous_requires_sandbox")
             return "cli", cli_key
         raise ProjectError("project_acp_settings_unsupported")
+    if needs_autonomous_cli_sandbox and not _cli_autonomous_enforced(profile, allow_push):
+        raise ProjectError("project_autonomous_requires_sandbox")
     return "cli", cli_key
 
 
@@ -3077,6 +3104,8 @@ class ProjectCenter:
         except ProjectError as error:
             if error.code == "project_acp_settings_unsupported":
                 return [_issue("acp_settings_unsupported", "model", "team")]
+            if error.code == "project_autonomous_requires_sandbox":
+                return [_issue("access_unsupported", "access", "team")]
             transport, key = "cli", _argv_key(member, phase, allow_push, profile)
         if isinstance(modes, list) and member.get("access") not in modes:
             key = "plan_argv"
@@ -3663,6 +3692,17 @@ def default_agent_profiles() -> list:
         phase_env = {f"{phase}_env": dict(env[phase])
                      for phase in ("plan", "run", "setup", "run_commands", "run_commands_push")
                      if isinstance(env.get(phase), dict) and env[phase]}
+        caps = project_capabilities(facts)
+        cli_sandbox = (
+            facts.get("cli_sandbox_enforced") is True
+            and bool(facts.get("run_commands"))
+            and not (caps.get("project-commands") or {}).get("outside_project")
+        )
+        default_modes = ["read-only", "project-edit"]
+        if facts.get("run_commands"):
+            default_modes.append("project-commands")
+            if cli_sandbox or acp.get("terminal_sandbox_enforced") is True:
+                default_modes.append("project-autonomous")
         found.append({"id": agent.command, "name": agent.name, "aliases": [label], "installed": agent.installed,
                       # How the prompt reaches it (never argv): stdin (true, "agy-stream-json"), else a file.
                       "stdin": facts.get("stdin"),
@@ -3670,10 +3710,10 @@ def default_agent_profiles() -> list:
                       # Edit + commands (task 104); push only with the project's Allow push.
                       "run_commands_argv": facts.get("run_commands"),
                       "run_commands_push_argv": facts.get("run_commands_push"),
-                      "capabilities": project_capabilities(facts), "denied_marker": facts.get("denied_marker"),
+                      "cli_sandbox_enforced": cli_sandbox,
+                      "capabilities": caps, "denied_marker": facts.get("denied_marker"),
                       **phase_env,
-                      "access_modes": facts.get("access_modes") or (
-                          ["read-only", "project-edit"] + (["project-commands", "project-autonomous"] if facts.get("run_commands") else [])),
+                      "access_modes": facts.get("access_modes") or default_modes,
                       "models": models, "local_providers": local, "permissions": facts.get("permissions"),
                       "native_subagents": facts.get("native_subagents") is True,
                       "model_option": facts.get("model_option"), "provider_option": facts.get("provider_option"),

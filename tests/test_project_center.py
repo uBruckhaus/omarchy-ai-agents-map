@@ -2983,11 +2983,14 @@ class ProjectAccessTest(CenterCase):
                 mock.patch("online_models.choices", return_value=[]):
             found = {p["id"]: p for p in pc.default_agent_profiles()}
         claude = found["claude"]
-        self.assertEqual(claude["access_modes"], ["read-only", "project-edit", "project-commands", "project-autonomous"])
+        self.assertEqual(claude["access_modes"], ["read-only", "project-edit", "project-commands"])
         self.assertIn("Bash(git commit:*)", claude["run_commands_argv"])
         self.assertIn("Bash(git push:*)", claude["run_commands_push_argv"])
         self.assertEqual(set(claude["capabilities"]),
-                         {"read-only", "project-edit", "project-commands", "project-autonomous", "project-commands-push"})
+                         {"read-only", "project-edit", "project-commands", "project-commands-push"})
+        self.assertIn("project-autonomous", found["codex"]["access_modes"])
+        self.assertIn("project-autonomous", found["codex"]["capabilities"])
+        self.assertNotIn("project-autonomous", found["agy"]["access_modes"])
         self.assertFalse(claude["capabilities"]["project-commands"]["network"])
         self.assertIsNone(claude["denied_marker"])
         self.assertTrue(found["codex"]["capabilities"]["project-commands-push"]["network"])

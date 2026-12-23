@@ -105,7 +105,7 @@ PROJECT = {"setup": STRS, "plan": STRS, "run": STRS, "run_commands": STRS, "run_
            "stdin": "a value", "capabilities": TABLE, "denied_marker": STR, "permissions": STR, "access_modes": STRS,
            "model_option": STR, "provider_option": STR, "budget_option": STR, "timeout_option": STR,
            "native_subagents": BOOL, "subagent_option": STR,
-           "subagent_definitions": TABLE, "env": TABLE}
+           "subagent_definitions": TABLE, "env": TABLE, "cli_sandbox_enforced": BOOL}
 PROJECT_SUBAGENT = {"description": STR, "prompt": STR, "tools": STRS}
 # The access levels a team member can have, and what an adapter declares it can do in each
 # ([project.capabilities.<level>]; project-commands-push is project-commands with the project's Allow push).
@@ -323,6 +323,15 @@ def _check_project(project: dict, command: str, name: str) -> None:
         raise AdapterError(f"{name}: project.access_modes may only hold {', '.join(PROJECT_ACCESS)}")
     if "project-commands" in modes and "run_commands" not in project:
         raise AdapterError(f"{name}: project.access_modes project-commands needs project.run_commands")
+    if project.get("cli_sandbox_enforced") is True:
+        if "run_commands" not in project:
+            raise AdapterError(f"{name}: project.cli_sandbox_enforced needs project.run_commands")
+        if project.get("capabilities", {}).get("project-commands", {}).get("outside_project") is True:
+            raise AdapterError(f"{name}: project.cli_sandbox_enforced cannot combine with outside_project = true")
+        if project.get("capabilities", {}).get("project-commands-push", {}).get("outside_project") is True:
+            raise AdapterError(f"{name}: project.cli_sandbox_enforced cannot combine with push outside_project = true")
+    if "project-autonomous" in modes and project.get("cli_sandbox_enforced") is not True:
+        raise AdapterError(f"{name}: project.access_modes project-autonomous needs project.cli_sandbox_enforced = true")
     for level, facts in project.get("capabilities", {}).items():
         if level not in PROJECT_CAPABILITY_LEVELS or not isinstance(facts, dict):
             raise AdapterError(f"{name}: invalid project.capabilities.{level}")

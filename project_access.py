@@ -167,9 +167,30 @@ def recommend_project_setup(goal_kind: str, hardware: dict | None = None,
 
     # Match installed agents to Planner / Builder / Reviewer roles
     cloud_order = ["claude", "codex", "agy", "gemini", "copilot"]
+    # CLI profiles whose managed command runner enforces an OS workspace sandbox
+    # (no outside_project writes). Keep in sync with adapters/*.toml cli_sandbox_enforced.
+    sandboxed_autonomous = ("codex",)
     if goal_kind == "private_local":
         # Never recommend a cloud-only agent for a promised 100% offline project.
         pool = list(verified_local)
+    elif goal_kind == "long_job":
+        sandboxed = [a for a in sandboxed_autonomous if a in agents]
+        others = [a for a in cloud_order if a in agents and a not in sandboxed] + [
+            a for a in agents if a not in sandboxed and a not in cloud_order
+        ]
+        if sandboxed:
+            pool = sandboxed + others
+        else:
+            # No installed agent enforces an OS filesystem sandbox for unattended CLI runs:
+            # disable unattended autonomous mode and present supervised Build & Test instead.
+            pool = others
+            chosen["access"] = "project-commands"
+            chosen["escalation_policy"] = "ask"
+            chosen["plain_what"] = (
+                "No installed agent enforces an OS filesystem sandbox for unattended runs — "
+                "using supervised Build & Test mode (curated command allowlist; other commands "
+                "require approval or are denied) in an isolated Git copy."
+            )
     else:
         pool = [a for a in cloud_order if a in agents] or list(agents)
 
@@ -252,7 +273,9 @@ def project_capabilities(project: dict) -> dict:
     levels = {"read-only": level("read-only"), "project-edit": level("project-edit")}
     if project.get("run_commands") is not None:
         levels["project-commands"] = level("project-commands")
-        levels["project-autonomous"] = level("project-autonomous", "project-commands")
+        if (project.get("cli_sandbox_enforced") is True
+                and levels["project-commands"].get("outside_project") is not True):
+            levels["project-autonomous"] = level("project-autonomous", "project-commands")
     if project.get("run_commands_push") is not None:
         levels["project-commands-push"] = level("project-commands-push", "project-commands")
     return levels
