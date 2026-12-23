@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "ubruckhaus.ai-agents-map",
   "name": "AI Agents Map",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "author": "Uwe Bruckhaus",
   "license": "MIT",
-  "description": "Your AI setup on one map: coding agents with ACP readiness, plan, limits and usage, local LLMs (llama.cpp, Ollama, LM Studio, vLLM, Jan, KoboldCpp) and models, MCP servers and skills. Connect by drawing with preview and Undo. Projects: agent teams plan and run work with ACP live permission brokering, isolated Git worktrees, USD budgets, timeouts and Git review, only when you click. Plus Ask AI, Reports, 3D map, shortcuts and update badges.",
+  "description": "Your AI setup on one 2D/3D map: coding agents with ACP readiness & usage, local LLMs (llama.cpp, Ollama, LM Studio, vLLM, Jan, KoboldCpp), MCP servers & skills. Connect by drawing with preview & Undo. Guided Project Setup checks your PC's VRAM & AI to suggest safe setups for newcomers and pros. Projects run in isolated Git worktrees with project-confined autonomy, extra folders, budgets & live ACP approvals. Plus Ctrl+K Command Palette, live bar status & Reports.",
   "kinds": [
     "bar-widget"
   ],

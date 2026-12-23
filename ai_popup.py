@@ -1181,7 +1181,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.map_3d_btn = Gtk.ToggleButton(label="3D", valign=Gtk.Align.CENTER)
         for css in ("flat", "am-small-btn", "am-quiet-btn"):
             self.map_3d_btn.add_css_class(css)
-        self.map_3d_btn.set_active(bool(getattr(self.side_map, "three_d", True)))
+        self.map_3d_btn.set_active(bool(map_3d.enabled(ai_core.setting("flutter_map_layout"))))
         self.map_3d_btn.set_tooltip_text(_("Switch between 2D flat map and 3D extruded map"))
         self.map_3d_btn.connect("toggled", self._on_map_3d_toggled)
         bar.append(self.map_3d_btn)
@@ -5429,6 +5429,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             return
         self._last_bar_status = payload
         try:
+            import tempfile
             cache_base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
             status_dir = os.path.join(cache_base, "omarchy-ai-agents-map")
             os.makedirs(status_dir, mode=0o700, exist_ok=True)
@@ -5504,7 +5505,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             for title, subtitle, kind, action in items:
                 if q and q not in f"{title} {subtitle} {kind}".lower():
                     continue
-                row = Adw.ActionRow(title=title, subtitle=subtitle)
+                row = Adw.ActionRow(title=GLib.markup_escape_text(title),
+                                    subtitle=GLib.markup_escape_text(subtitle))
                 row.set_activatable(True)
                 listbox.append(row)
                 visible_actions.append(action)
