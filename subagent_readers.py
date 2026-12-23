@@ -251,7 +251,8 @@ def query(db: Path, sql: str, parameters: tuple = ()) -> list:
             any(parent.is_symlink() for parent in db.parents) or sa._written(db) is None or not sa._own_dir(db.parent):
         return []
     try:
-        with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.2) as con:
+        con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+        try:
             ticks = 0
             def stop():
                 nonlocal ticks
@@ -260,6 +261,8 @@ def query(db: Path, sql: str, parameters: tuple = ()) -> list:
             con.set_progress_handler(stop, 1000)
             con.execute("PRAGMA query_only=ON")
             return con.execute(sql, parameters).fetchmany(MAX_FILES)
+        finally:
+            con.close()
     except (sqlite3.Error, ValueError, OSError):
         return []
 

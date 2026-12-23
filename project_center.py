@@ -105,8 +105,8 @@ import project_supervisor
 import project_usage
 from acp_client import AcpClientSession
 from acp_permissions import AcpPermissionBroker, VALID_DECISIONS
-from project_access import (PROJECT_ACCESS, PROJECT_NEEDS, access_gaps, capability_text, not_done_items,
-                            plan_needs, project_capabilities)
+from project_access import (ESCALATION_POLICIES, PROJECT_ACCESS, PROJECT_NEEDS, access_gaps, capability_text,
+                            not_done_items, plan_needs, project_capabilities)
 from project_stage import BUCKETS, ProjectFacts, ProjectState, project_state
 from project_supervisor import ProjectError
 
@@ -498,7 +498,7 @@ def _argv_key(member: dict, phase: str, allow_push: bool = False, profile: dict 
         return "setup_argv"
     if phase == "planning" or member.get("role") == "reviewer" or member.get("access") == "read-only":
         return "plan_argv"
-    if member.get("access") == "project-commands":
+    if member.get("access") in ("project-commands", "project-autonomous"):
         return "run_commands_push_argv" if allow_push and (profile or {}).get("run_commands_push_argv") is not None \
             else "run_commands_argv"
     return "run_argv"
@@ -881,6 +881,12 @@ class ProjectCenter:
                 raise ValueError("require_acceptance")
             if "use_worktree" in item and not isinstance(item["use_worktree"], bool):
                 raise ValueError("use_worktree")
+            if "escalation_policy" in item and item["escalation_policy"] not in ESCALATION_POLICIES:
+                raise ValueError("escalation_policy")
+            if "extra_paths" in item:
+                ep = item["extra_paths"]
+                if not isinstance(ep, list) or len(ep) > 8 or any(not isinstance(p, str) or not p.strip() for p in ep):
+                    raise ValueError("extra_paths")
             wt = item.get("worktree")
             if wt is not None and (not isinstance(wt, dict) or not isinstance(wt.get("path"), str)
                                    or not isinstance(wt.get("branch"), str)
@@ -1085,6 +1091,8 @@ class ProjectCenter:
         view["messages_queued"] = len(self._queued(item))
         view["require_acceptance"] = item.get("require_acceptance") is True
         view["use_worktree"] = item.get("use_worktree") is True
+        view["escalation_policy"] = item.get("escalation_policy") or "ask"
+        view["extra_paths"] = list(item.get("extra_paths") or ())
         wt = item.get("worktree")
         view["worktree_active"] = isinstance(wt, dict)
         view["worktree_branch"] = wt.get("branch") if isinstance(wt, dict) else None
@@ -1310,6 +1318,10 @@ class ProjectCenter:
             bound["allow_push"] = True
         if item.get("use_worktree") is True:
             bound["use_worktree"] = True
+        if item.get("escalation_policy") and item.get("escalation_policy") != "ask":
+            bound["escalation_policy"] = item["escalation_policy"]
+        if item.get("extra_paths"):
+            bound["extra_paths"] = list(item["extra_paths"])
         if item.get("timeout_minutes") is not None:
             bound["timeout_minutes"] = item["timeout_minutes"]
         if item.get("max_budget_usd") is not None:
@@ -1325,11 +1337,17 @@ class ProjectCenter:
     def _save(self, params: dict) -> dict:
         allowed = {"id", "revision", "title", "brief", "path", "team", "plan_team", "setup_requests", "plan",
                    "allow_push", "timeout_minutes", "max_budget_usd", "require_acceptance", "use_worktree",
-                   "detach_worktree"}
+                   "detach_worktree", "escalation_policy", "extra_paths"}
         if any(key not in allowed for key in params):
             raise InvalidRequest("Invalid project fields")
         if "detach_worktree" in params and not isinstance(params["detach_worktree"], bool):
             raise InvalidRequest("Invalid detach_worktree")
+        if "escalation_policy" in params and params["escalation_policy"] not in ESCALATION_POLICIES:
+            raise InvalidRequest("Invalid escalation_policy")
+        if "extra_paths" in params and params["extra_paths"] is not None:
+            if not isinstance(params["extra_paths"], list) or len(params["extra_paths"]) > 8 \
+                    or any(not isinstance(p, str) for p in params["extra_paths"]):
+                raise InvalidRequest("Invalid extra_paths")
         if "allow_push" in params and not isinstance(params["allow_push"], bool):
             raise InvalidRequest("Invalid allow_push")
         if "require_acceptance" in params and not isinstance(params["require_acceptance"], bool):
@@ -1360,7 +1378,9 @@ class ProjectCenter:
             return json.dumps([item["brief"], item["path"], item["team"], item.get("plan_team"), item["plan"],
                                item.get("allow_push") is True, item.get("use_worktree") is True,
                                item.get("timeout_minutes"), item.get("max_budget_usd"),
-                               item.get("require_acceptance") is True], sort_keys=True)
+                               item.get("require_acceptance") is True,
+                               item.get("escalation_policy") or "ask",
+                               list(item.get("extra_paths") or ())], sort_keys=True)
         before = content()
         given = lambda key: params[key] if params.get(key) is not None else item[key]   # noqa: E731
         item["title"] = _text(given("title"), 200, required=True)
@@ -1384,6 +1404,26 @@ class ProjectCenter:
                 item[bool_key] = True
             elif params.get(bool_key) is False:
                 item.pop(bool_key, None)
+        if "escalation_policy" in params:
+            pol = params["escalation_policy"]
+            if not pol or pol == "ask":
+                item.pop("escalation_policy", None)
+            else:
+                item["escalation_policy"] = pol
+        if "extra_paths" in params:
+            raw_ep = params["extra_paths"]
+            if not raw_ep:
+                item.pop("extra_paths", None)
+            else:
+                cleaned_ep: list[str] = []
+                for p in raw_ep:
+                    resolved_ep = self._folder(p)
+                    if resolved_ep != item["path"] and resolved_ep not in cleaned_ep:
+                        cleaned_ep.append(resolved_ep)
+                if cleaned_ep:
+                    item["extra_paths"] = cleaned_ep
+                else:
+                    item.pop("extra_paths", None)
         if "timeout_minutes" in params:
             if params["timeout_minutes"] is None:
                 item.pop("timeout_minutes", None)
@@ -2545,10 +2585,14 @@ class ProjectCenter:
                 active.first_start.set(None)
 
         allow_push = False
+        extra_paths: list[str] = []
+        escalation_policy = "ask"
         with self._lock:
             cur = self._projects.get(project_id)
             if cur is not None:
                 allow_push = cur.get("allow_push") is True
+                extra_paths = list(cur.get("extra_paths") or ())
+                escalation_policy = cur.get("escalation_policy") or "ask"
 
         broker = AcpPermissionBroker(
             access=member.get("access") or "read-only",
@@ -2556,12 +2600,15 @@ class ProjectCenter:
             phase=phase,
             allow_push=allow_push,
             effective_cwd=cwd,
+            extra_paths=extra_paths,
+            escalation_policy=escalation_policy,
             headless=False,
             on_permission_change=on_permission_change,
         )
         session = AcpClientSession(
             process=process,
             effective_cwd=cwd,
+            extra_paths=extra_paths,
             broker=broker,
             protocol_version=int(profile.get("acp_protocol_version") or 1),
             fallback_model=member.get("model"),
@@ -3625,7 +3672,7 @@ def default_agent_profiles() -> list:
                       "capabilities": project_capabilities(facts), "denied_marker": facts.get("denied_marker"),
                       **phase_env,
                       "access_modes": facts.get("access_modes") or (
-                          ["read-only", "project-edit"] + (["project-commands"] if facts.get("run_commands") else [])),
+                          ["read-only", "project-edit"] + (["project-commands", "project-autonomous"] if facts.get("run_commands") else [])),
                       "models": models, "local_providers": local, "permissions": facts.get("permissions"),
                       "native_subagents": facts.get("native_subagents") is True,
                       "model_option": facts.get("model_option"), "provider_option": facts.get("provider_option"),

@@ -1723,9 +1723,7 @@ class ModelsPage:
             self.refresh_map()
             if error:
                 if done:
-                    model_move.undo(move, done)
-                    self.collect()
-                    self.refresh_map()
+                    self.undo_move(move, done)
                 self.show_note(_("Not moved: {0}").format(error))
             else:
                 self.toast(_("{0} moved to {1}").format(move.name, names), 10, _("Undo"),

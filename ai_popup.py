@@ -240,10 +240,16 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         add-ons (their signatures are checked), the pages and the looks at this PC follow after its
         first frame, behind the overview; right after login they can take a while."""
         self.booting = True
-        signal.signal(signal.SIGUSR1, lambda *_: GLib.idle_add(self.toggle))
-        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            signal.signal(sig, lambda *_: sys.exit(0))
-        GLib.timeout_add(100, lambda: True)  # Let Python dispatch SIGUSR1.
+        for sig, handler in (
+            (signal.SIGUSR1, lambda: (self.toggle(), GLib.SOURCE_CONTINUE)[1]),
+            (signal.SIGTERM, lambda: (self.quit(), GLib.SOURCE_REMOVE)[1]),
+            (signal.SIGINT, lambda: (self.quit(), GLib.SOURCE_REMOVE)[1]),
+            (signal.SIGHUP, lambda: (self.quit(), GLib.SOURCE_REMOVE)[1]),
+        ):
+            try:
+                GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, handler)
+            except Exception:
+                pass
         self.make_window()
         self.apply_theme_css()
         holder = Gtk.Overlay(child=Gtk.Box(hexpand=True, vexpand=True))
@@ -1631,61 +1637,67 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         logging = ai_core.setting("ai_activity_log") is True
 
         def work():
-            if light:
-                light_work()
-                return
             try:
-                usage = gpu_usage.snapshot(runtimes)
+                if light:
+                    light_work()
+                    return
+                try:
+                    usage = gpu_usage.snapshot(runtimes)
+                except Exception:
+                    usage = None
+                try:
+                    stamp = (inventory.models_stamp(runtimes), agents.install_stamp(), agent_details.setup_stamp(commands))
+                except Exception:
+                    stamp = None
+                pids = {}
+                running = self.running_now(pids)
+                agent_outside = self.outside_instances(pids)   # instances outside this window: the map's console
+                try:
+                    working = self.working_now(pids, usage, runtimes)
+                except Exception:
+                    working = set(running)
+                try:
+                    self.observe_activity(working, pids, usage, runtimes)   # the AI activity log (opt-in)
+                except Exception:
+                    pass
+                try:
+                    outside = self.outside_now(usage, runtimes)
+                except Exception:
+                    outside = {}
+                try:
+                    mcp_busy = self.mcp_now(pids, working)
+                except Exception:
+                    mcp_busy = set()
+                try:
+                    readings = self.usage_box_now(working, runtimes)
+                except Exception:
+                    readings = {}
+                try:
+                    helpers = {command: subagents.of(command, pids.get(command, ()), recent=keep[0] * 60, kept=keep[1])
+                               for command in running if subagents.where(command)}
+                except Exception:
+                    helpers = {}
+                try:
+                    using = subagents.agents_using_agents(pids)
+                except Exception:
+                    using = set()
+                # An agent's usage record written again (the desktop's updater, a sign-in, a changed plan):
+                # its plan, limits and battery read again (only the agents whose record changed).
+                try:
+                    records = agent_details.usage_stamps()
+                    known_records = getattr(self, "usage_stamps", None)
+                    renewed = {c: agent_details.details_for(c)          # also a record that went: its battery goes
+                               for c in agent_details.renewed_records(known_records, records, commands)}
+                except Exception:
+                    records, renewed = None, {}
+                GLib.idle_add(done, usage, running, working, outside, stamp, mcp_busy, readings, helpers, using,
+                              records, renewed, pids, agent_outside)
             except Exception:
-                usage = None
-            try:
-                stamp = (inventory.models_stamp(runtimes), agents.install_stamp(), agent_details.setup_stamp(commands))
-            except Exception:
-                stamp = None
-            pids = {}
-            running = self.running_now(pids)
-            self.agent_pids = pids
-            self.agent_outside = self.outside_instances(pids)   # instances outside this window: the map's console
-            try:
-                working = self.working_now(pids, usage, runtimes)
-            except Exception:
-                working = set(running)
-            try:
-                self.observe_activity(working, pids, usage, runtimes)   # the AI activity log (opt-in)
-            except Exception:
-                pass
-            try:
-                outside = self.outside_now(usage, runtimes)
-            except Exception:
-                outside = {}
-            try:
-                mcp_busy = self.mcp_now(pids, working)
-            except Exception:
-                mcp_busy = set()
-            try:
-                readings = self.usage_box_now(working, runtimes)
-            except Exception:
-                readings = {}
-            try:
-                helpers = {command: subagents.of(command, pids.get(command, ()), recent=keep[0] * 60, kept=keep[1])
-                           for command in running if subagents.where(command)}
-            except Exception:
-                helpers = {}
-            try:
-                using = subagents.agents_using_agents(pids)
-            except Exception:
-                using = set()
-            # An agent's usage record written again (the desktop's updater, a sign-in, a changed plan):
-            # its plan, limits and battery read again (only the agents whose record changed).
-            try:
-                records = agent_details.usage_stamps()
-                known_records = getattr(self, "usage_stamps", None)
-                renewed = {c: agent_details.details_for(c)          # also a record that went: its battery goes
-                           for c in agent_details.renewed_records(known_records, records, commands)}
-            except Exception:
-                records, renewed = None, {}
-            GLib.idle_add(done, usage, running, working, outside, stamp, mcp_busy, readings, helpers, using,
-                          records, renewed)
+                GLib.idle_add(_clear_reading)
+
+        def _clear_reading():
+            self.gpu_reading = False
+            return False
 
         def light_work():
             usage = None
@@ -1696,7 +1708,6 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                     usage = None
             pids = {}
             running = self.running_now(pids)
-            self.agent_pids = pids
             try:
                 working = self.working_now(pids, usage, runtimes)
             except Exception:
@@ -1718,10 +1729,12 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                                agent_details.renewed_records(getattr(self, "usage_stamps", None), records, commands)}
             except Exception:
                 records, renewed = None, {}
-            GLib.idle_add(light_done, running, working, records, renewed, seed)
+            GLib.idle_add(light_done, running, working, records, renewed, seed, pids)
 
-        def light_done(running, working, records=None, renewed=None, seeded=False):
+        def light_done(running, working, records=None, renewed=None, seeded=False, pids=None):
             self.gpu_reading = False
+            if pids is not None:
+                self.agent_pids = pids
             if seeded and records is not None:
                 self.limits_seeded = True
             self.limits_maintenance(records, renewed)
@@ -1734,8 +1747,12 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             return False
 
         def done(usage, running, working, outside, stamp, mcp_busy, readings, helpers, using, records=None,
-                 renewed=None):
+                 renewed=None, pids=None, agent_outside=None):
             self.gpu_reading = False
+            if pids is not None:
+                self.agent_pids = pids
+            if agent_outside is not None:
+                self.agent_outside = agent_outside
             self.limits_maintenance(records, renewed)
             self.set_subagent_lists(helpers)
             self.side_map.set_agent_links({(f"agent:{user}", f"agent:{used}") for user, used in using})

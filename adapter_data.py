@@ -110,7 +110,7 @@ PROJECT_SUBAGENT = {"description": STR, "prompt": STR, "tools": STRS}
 # The access levels a team member can have, and what an adapter declares it can do in each
 # ([project.capabilities.<level>]; project-commands-push is project-commands with the project's Allow push).
 PROJECT_PHASES = ("setup", "plan", "run", "run_commands", "run_commands_push")
-PROJECT_ACCESS = ("read-only", "project-edit", "project-commands")
+PROJECT_ACCESS = ("read-only", "project-edit", "project-commands", "project-autonomous")
 PROJECT_CAPABILITY_LEVELS = (*PROJECT_ACCESS, "project-commands-push")
 PROJECT_CAPABILITIES = ("edit", "shell", "network", "outside_project", "git_commit", "git_push")
 # Its plan's limits where no Omarchy collector is: asked of the agent's own program (argv: plain words,

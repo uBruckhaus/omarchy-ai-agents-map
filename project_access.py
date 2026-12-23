@@ -8,9 +8,198 @@ import re
 
 # The access levels a team member can have (adapter_data.PROJECT_ACCESS), and what an adapter
 # declares per level (project-commands-push is project-commands with the project's Allow push).
-PROJECT_ACCESS = ("read-only", "project-edit", "project-commands")
+# Under Option A (Omarchy Plugin Marketplace), project-autonomous is the highest tier in the plugin;
+# Level 4 (full-unrestricted / host-wide YOLO) lives in Maprisma Desktop.
+PROJECT_ACCESS = ("read-only", "project-edit", "project-commands", "project-autonomous")
 CAPABILITY_LEVELS = (*PROJECT_ACCESS, "project-commands-push")
 CAPABILITIES = ("edit", "shell", "network", "outside_project", "git_commit", "git_push")
+
+ESCALATION_POLICIES = ("ask", "auto_in_project", "skip_and_report")
+
+ACCESS_LEVEL_META = {
+    "read-only": {
+        "level": 0,
+        "plain_label": "Look & Advise",
+        "tech_label": "Read only",
+        "summary": "Reads files and writes plans or reviews. Changes nothing and runs no commands.",
+        "for_whom": "Best for exploring a folder, summarizing documents, planning, or code review.",
+    },
+    "project-edit": {
+        "level": 1,
+        "plain_label": "Edit Files Safely",
+        "tech_label": "Project edit",
+        "summary": "Reads and edits files inside the project folder only. No terminal commands.",
+        "for_whom": "Best for writing docs, notes, websites, or edits you want to test yourself.",
+    },
+    "project-commands": {
+        "level": 2,
+        "plain_label": "Build & Test (Supervised)",
+        "tech_label": "Edit + safe commands",
+        "summary": "Edits files and runs curated build, test, and git commit commands; pauses on anything else.",
+        "for_whom": "Best for everyday coding when you are nearby to approve unexpected commands.",
+    },
+    "project-autonomous": {
+        "level": 3,
+        "plain_label": "Work Independently in Project",
+        "tech_label": "Project autonomous",
+        "summary": "Unattended inside the project (and any extra folders you pick). Still blocks sudo, system folders, and credentials.",
+        "for_whom": "Best for longer independent jobs in an isolated Git worktree with time & budget caps.",
+    },
+}
+
+AGENT_ENFORCEMENT = {
+    "codex": {"kind": "os-sandbox", "label": "OS sandbox",
+              "detail": "Kernel-enforced workspace-write sandbox; blocks writes outside the project and blocks network unless enabled."},
+    "claude": {"kind": "tool-allowlist", "label": "Tool allowlist",
+               "detail": "CLI restricts allowed tools and command patterns; pair with an isolated Git worktree for long runs."},
+    "agy": {"kind": "os-sandbox", "label": "OS sandbox",
+            "detail": "Runs commands inside its terminal sandbox with workspace confinement and command allow rules."},
+    "gemini": {"kind": "os-sandbox", "label": "OS sandbox",
+               "detail": "Supports sandboxed execution and policy rules; verify installed CLI flags before unattended runs."},
+    "copilot": {"kind": "tool-allowlist", "label": "Tool allowlist",
+                "detail": "Tool-level allow/deny rules; shell path checks are heuristic (no OS sandbox)."},
+    "opencode": {"kind": "tool-allowlist", "label": "Rule broker",
+                 "detail": "Ordered permission rules act as an approval broker, not an OS sandbox."},
+    "pi": {"kind": "unfenced-host", "label": "Tool list only",
+           "detail": "No built-in sandbox or approval prompts; its enabled tools are its permissions."},
+    "goose": {"kind": "unfenced-host", "label": "Unfenced host",
+              "detail": "Developer extension runs with your user rights; keep it read-only or inside a worktree."},
+    "cursor-agent": {"kind": "tool-allowlist", "label": "CLI mode",
+                     "detail": "Mode-gated CLI execution; verify confinement for unattended work."},
+}
+
+
+def agent_enforcement(command: str) -> dict:
+    """Return honest enforcement metadata for an agent command."""
+    return dict(AGENT_ENFORCEMENT.get(str(command or "").strip().lower(), {
+        "kind": "unfenced-host",
+        "label": "Host rights",
+        "detail": "Runs with your normal user permissions; use an isolated Git worktree and guardrails.",
+    }))
+
+
+def recommend_project_setup(goal_kind: str, hardware: dict | None = None,
+                            installed_agents: list[str] | None = None,
+                            local_servers: list[str] | None = None) -> dict:
+    """Dual-audience Project Setup Advisor (newcomers + developers).
+
+    Given what the user wants to do (`research`, `edit_files`, `code_feature`, `long_job`,
+    `private_local`), detected PC hardware (`vram_gb`, `ram_gb`, `gpu_name`), installed agents,
+    and detected local LLM servers, returns plain-English + technical setup recommendations.
+    """
+    hw = hardware or {}
+    vram = float(hw.get("vram_gb") or 0.0)
+    ram = float(hw.get("ram_gb") or 0.0)
+    gpu_name = str(hw.get("gpu_name") or "").strip()
+    agents = [str(a).strip().lower() for a in (installed_agents or []) if a]
+    servers = [str(s).strip().lower() for s in (local_servers or []) if s]
+
+    if vram >= 48 or (vram == 0 and ram >= 64):
+        hw_tier = "local_workstation"
+        hw_verdict = "Workstation-class memory — great for fully local multi-agent teams."
+        local_tip = (
+            "Use llama.cpp (with flash attention + q8_0 KV-cache + prompt caching) or Ollama with a 30B–70B+ "
+            "coding/reasoning model for planning and a fast 14B–30B model for edits."
+        )
+    elif vram >= 20:
+        hw_tier = "local_sweet_spot"
+        hw_verdict = "Sweet spot for local AI — strong enough for fully local coding & writing."
+        local_tip = (
+            "Run a 4-bit 30B-class model (e.g. Qwen-Coder 30B or Devstral Small) on llama.cpp with KV-cache "
+            "quantization and prompt caching so repeated agent steps stay fast."
+        )
+    elif vram >= 8:
+        hw_tier = "hybrid"
+        hw_verdict = "Great for hybrid AI — local models for fast work, cloud agents for big plans."
+        local_tip = (
+            "Run a 7B–14B 4-bit model locally via llama.cpp or Ollama (keep prompt caching on) for quick edits "
+            "and offline tasks, paired with a cloud agent for architecture and review."
+        )
+    else:
+        hw_tier = "cloud_first"
+        hw_verdict = "Best with cloud agents (or tiny 3B–7B local models for short offline notes)."
+        local_tip = (
+            "With under 8 GB VRAM, use a cloud coding agent (Claude, Codex, Antigravity, Gemini) for multi-step "
+            "projects, and reserve small local models for quick private Q&A."
+        )
+
+    preferred_runtime = "llama.cpp" if "llamacpp" in servers else (
+        "Ollama" if "ollama" in servers else ("LM Studio" if "lmstudio" in servers else "llama.cpp or Ollama")
+    )
+
+    presets = {
+        "research": {
+            "access": "read-only", "use_worktree": False, "timeout_minutes": 20, "budget_usd": 1.00,
+            "escalation_policy": "ask",
+            "title_hint": "Understand & summarize this folder",
+            "plain_what": "Reads files and answers questions or drafts a plan — changes nothing.",
+        },
+        "edit_files": {
+            "access": "project-edit", "use_worktree": True, "timeout_minutes": 30, "budget_usd": 2.00,
+            "escalation_policy": "ask",
+            "title_hint": "Edit documents or project files",
+            "plain_what": "Edits files safely inside your folder (no terminal commands, no internet).",
+        },
+        "code_feature": {
+            "access": "project-commands", "use_worktree": True, "timeout_minutes": 45, "budget_usd": 4.00,
+            "escalation_policy": "ask",
+            "title_hint": "Fix a bug or add a feature",
+            "plain_what": "Plans, edits in an isolated Git copy, and runs tests before you review & merge.",
+        },
+        "long_job": {
+            "access": "project-autonomous", "use_worktree": True, "timeout_minutes": 180, "budget_usd": 10.00,
+            "escalation_policy": "auto_in_project",
+            "title_hint": "Long independent build or refactor",
+            "plain_what": "Works independently in an isolated Git copy with time & spend caps; still blocks sudo and credentials.",
+        },
+        "private_local": {
+            "access": "project-commands" if hw_tier in ("local_sweet_spot", "local_workstation") else "project-edit",
+            "use_worktree": True, "timeout_minutes": 60, "budget_usd": None,
+            "escalation_policy": "skip_and_report",
+            "title_hint": "100% private offline project",
+            "plain_what": f"Stays completely on your PC using {preferred_runtime} — nothing is sent to the cloud.",
+        },
+    }
+    chosen = dict(presets.get(goal_kind, presets["code_feature"]))
+
+    # Match installed agents to Planner / Builder / Reviewer roles
+    cloud_order = ["claude", "codex", "agy", "gemini", "copilot"]
+    local_capable = ["opencode", "pi", "goose", "codex", "claude"]
+    pool = [a for a in (local_capable if goal_kind == "private_local" else cloud_order) if a in agents]
+    if not pool:
+        pool = list(agents)
+
+    team: list[dict] = []
+    if pool:
+        builder = pool[0]
+        reviewer = pool[1] if len(pool) > 1 else pool[0]
+        if chosen["access"] == "read-only":
+            team.append({"agent": builder, "role": "lead", "access": "read-only"})
+        else:
+            team.append({"agent": builder, "role": "lead", "access": chosen["access"]})
+            if len(pool) > 1 and goal_kind in ("code_feature", "long_job"):
+                team.append({"agent": reviewer, "role": "reviewer", "access": "read-only"})
+
+    meta = ACCESS_LEVEL_META[chosen["access"]]
+    return {
+        "goal_kind": goal_kind if goal_kind in presets else "code_feature",
+        "recommended_access": chosen["access"],
+        "access_meta": meta,
+        "use_worktree": chosen["use_worktree"],
+        "timeout_minutes": chosen["timeout_minutes"],
+        "budget_usd": chosen["budget_usd"],
+        "escalation_policy": chosen["escalation_policy"],
+        "hardware_tier": hw_tier,
+        "gpu_name": gpu_name,
+        "vram_gb": round(vram, 1),
+        "ram_gb": round(ram, 1),
+        "hardware_verdict": hw_verdict,
+        "preferred_runtime": preferred_runtime,
+        "local_llm_strategy": local_tip,
+        "suggested_team": team,
+        "plain_what": chosen["plain_what"],
+        "title_hint": chosen["title_hint"],
+    }
 
 # The needs a plan can list, in display order, and the capability each one takes.
 PROJECT_NEEDS = ("edit", "build", "test", "install", "commit", "push", "network")
@@ -59,6 +248,7 @@ def project_capabilities(project: dict) -> dict:
     levels = {"read-only": level("read-only"), "project-edit": level("project-edit")}
     if project.get("run_commands") is not None:
         levels["project-commands"] = level("project-commands")
+        levels["project-autonomous"] = level("project-autonomous", "project-commands")
     if project.get("run_commands_push") is not None:
         levels["project-commands-push"] = level("project-commands-push", "project-commands")
     return levels

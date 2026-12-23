@@ -1207,7 +1207,12 @@ class SettingsPages:
             self.update_header()
             command = page[5:] if page.startswith("term:") else ""
             if command in getattr(self, "sessions", {}):
-                GLib.idle_add(lambda: self.sessions[command].terminal.grab_focus() and False)
+                def _focus_term(cmd=command):
+                    sess = getattr(self, "sessions", {}).get(cmd)
+                    if sess is not None:
+                        sess.terminal.grab_focus()
+                    return False
+                GLib.idle_add(_focus_term)
 
     def open_settings(self):
         if self.page_name() not in ("settings", "help", "info"):

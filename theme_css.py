@@ -4,7 +4,6 @@ ai_popup.py small)."""
 
 import colorsys
 import os
-import signal
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
@@ -17,27 +16,37 @@ from palette import collab_color, outside_color
 class ThemeCss:
     # --- theme ---------------------------------------------------------------------
 
+    def _schedule_theme_reload(self, delay_ms: int = 250):
+        pending = getattr(self, "_theme_reload_id", 0)
+        if pending:
+            GLib.source_remove(pending)
+        self._theme_reload_id = GLib.timeout_add(delay_ms, self.reload_theme)
+
     def watch_theme(self):
         # The system's light/dark style and accent colour: Adwaita's look (other desktops, or
         # Settings › Look on Omarchy).
         manager = Adw.StyleManager.get_default()
-        for signal in ("notify::dark", "notify::accent-color"):
-            manager.connect(signal, lambda *_: GLib.timeout_add(100, self.reload_theme))
+        for prop in ("notify::dark", "notify::accent-color"):
+            manager.connect(prop, lambda *_: self._schedule_theme_reload(100))
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            settings.connect("notify::gtk-enable-animations", lambda *_: self._schedule_theme_reload(50))
         path = str(desktop.theme_dir() or "")
         if not path:
             return
         try:
             self.theme_monitor = Gio.File.new_for_path(path).monitor(Gio.FileMonitorFlags.WATCH_MOVES, None)
-            self.theme_monitor.connect("changed", lambda *_: GLib.timeout_add(300, self.reload_theme))
+            self.theme_monitor.connect("changed", lambda *_: self._schedule_theme_reload(300))
             parent = Gio.File.new_for_path(os.path.dirname(path))
             self.theme_parent_monitor = parent.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
-            self.theme_parent_monitor.connect("changed", lambda *_: GLib.timeout_add(300, self.reload_theme))
+            self.theme_parent_monitor.connect("changed", lambda *_: self._schedule_theme_reload(300))
         except GLib.Error:
             pass                # no file monitor (e.g. none left): a theme change shows after a restart
 
     def reload_theme(self):
-        if self.theme.reload():
-            self.apply_theme_css()
+        self._theme_reload_id = 0
+        self.theme.reload()
+        self.apply_theme_css()
         return False
 
     def apply_style_scheme(self, background: str):
@@ -84,6 +93,8 @@ class ThemeCss:
     def apply_theme_css(self):
         colors = self.theme.colors
         display = Gdk.Display.get_default()
+        if display is None:
+            return
         if self.style_provider is not None:
             Gtk.StyleContext.remove_provider_for_display(display, self.style_provider)
         self.window_rounding = desktop.window_rounding()
@@ -535,9 +546,25 @@ class ThemeCss:
         .am-card .am-choice:hover .am-leader {{ border-bottom-color: alpha({accent_hex}, 0.8); }}
         .am-canvas {{ border: 1px dashed alpha({fg_hex}, 0.25); border-radius: {radius}px; padding: 12px; }}
         .am-warning-text {{ color: {yellow_hex}; font-size: 12px; }}
+        .am-problem {{ color: {red_hex}; font-size: 12px; font-weight: 600; }}
+        .am-ask-field {{ border: 1px solid alpha({fg_hex}, 0.22); border-radius: {radius}px;
+            background: alpha({fg_hex}, 0.04); padding: 4px; }}
+        .am-ask-field:focus-within {{ border-color: alpha({accent_hex}, 0.85); }}
         """
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings is None or gtk_settings.get_property("gtk-enable-animations"):
+            css += (
+                ".am-main-tab, .am-chip, .am-setup-tile, .am-addon-card, .am-project-card, "
+                ".am-card button.am-column-chip, .am-card button.am-segment "
+                "{ transition: background 120ms ease, border-color 120ms ease, color 120ms ease; }\n"
+            )
         import more_plugins                  # the Information page's cards (info_page)
         css += more_plugins.css("am", fg_hex, dim_hex, accent_hex, radius)
+        try:
+            import project_parts
+            project_parts.apply_css(colors, radius)
+        except Exception:
+            pass
         for view in (getattr(self, "map_view", None), getattr(self, "side_map", None), getattr(self, "sub_map", None)):
             if view is not None:
                 view.set_palette({"bg": bg_hex, "fg": fg_hex, "dim": dim_hex, "muted": muted_hex,

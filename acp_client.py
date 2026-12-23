@@ -8,6 +8,7 @@ import secrets
 import stat
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 import project_usage
@@ -81,21 +82,36 @@ def _extract_update_text(update: dict) -> str:
     return ""
 
 
+def _manifest_version() -> str:
+    try:
+        data = json.loads((Path(__file__).resolve().parent / "manifest.json").read_text(encoding="utf-8"))
+        ver = str(data.get("version") or "").strip()
+        if ver:
+            return ver
+    except OSError:
+        pass
+    except ValueError:
+        pass
+    return "0.0.0"
+
+
 class AcpClientSession:
     """Runs `initialize` -> `session/new` -> `session/prompt` over an interactive SupervisedProcess."""
 
     def __init__(self, *, process, effective_cwd: str, broker: AcpPermissionBroker,
+                 extra_paths: tuple[str, ...] | list[str] = (),
                  protocol_version: int = 1, client_name: str = "ai-agents-map",
-                 client_version: str = "2.5.0", fallback_model: str | None = None,
+                 client_version: str | None = None, fallback_model: str | None = None,
                  on_output: Callable[[str], None] | None = None,
                  on_usage: Callable[[dict], None] | None = None,
                  on_prompt_sent: Callable[[], None] | None = None):
         self.process = process
         self.effective_cwd = effective_cwd
+        self.extra_paths = tuple(p for p in (extra_paths or ()) if isinstance(p, str) and p.strip())
         self.broker = broker
         self.protocol_version = protocol_version
         self.client_name = client_name
-        self.client_version = client_version
+        self.client_version = client_version or _manifest_version()
         self.fallback_model = fallback_model
         self.on_output = on_output
         self.on_usage = on_usage
@@ -155,6 +171,15 @@ class AcpClientSession:
             if error.code != "acp_connection_closed":
                 raise
 
+    def _confined_root(self, requested: str, *, write: bool) -> str:
+        for root in (self.effective_cwd, *self.extra_paths):
+            try:
+                resolve_confined_path(root, requested, write=write)
+                return root
+            except ProjectError:
+                continue
+        raise ProjectError("acp_path_forbidden")
+
     def _read_confined_text_file(self, requested: str) -> str:
         uid = os.getuid()
 
@@ -182,7 +207,7 @@ class AcpClientSession:
                 except OSError:
                     pass
 
-        return _with_pinned_parent(self.effective_cwd, requested, write=False, action=do_read)
+        return _with_pinned_parent(self._confined_root(requested, write=False), requested, write=False, action=do_read)
 
     def _write_confined_text_file(self, requested: str, content: str) -> None:
         raw_bytes = content.encode("utf-8")
@@ -208,6 +233,11 @@ class AcpClientSession:
                 tmp_fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
                                  0o600, dir_fd=parent_fd)
                 created = True
+                if existing is not None:
+                    try:
+                        os.fchmod(tmp_fd, stat.S_IMODE(existing.st_mode))
+                    except OSError:
+                        pass
                 view = memoryview(raw_bytes)
                 while view:
                     view = view[os.write(tmp_fd, view):]
@@ -238,7 +268,7 @@ class AcpClientSession:
                     except OSError:
                         pass
 
-        _with_pinned_parent(self.effective_cwd, requested, write=True, action=do_write)
+        _with_pinned_parent(self._confined_root(requested, write=True), requested, write=True, action=do_write)
 
     def _fail_all(self, error: Exception) -> None:
         with self._lock:

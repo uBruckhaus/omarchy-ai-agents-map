@@ -174,8 +174,20 @@ class _Http:
         kind = re.search(r"^content-type:\s*(\S+)", head, re.MULTILINE | re.IGNORECASE)
         if "id" not in message:
             return
-        texts = [line[5:].strip() for line in body.splitlines() if line.startswith("data:")] \
-            if kind and "event-stream" in kind.group(1) else [body]
+        if kind and "event-stream" in kind.group(1):
+            texts, current = [], []
+            for line in body.splitlines():
+                if not line.strip():
+                    if current:
+                        texts.append("\n".join(current))
+                        current = []
+                elif line.startswith("data:"):
+                    val = line[5:]
+                    current.append(val[1:] if val.startswith(" ") else val)
+            if current:
+                texts.append("\n".join(current))
+        else:
+            texts = [body]
         for item in texts:
             try:
                 answer = json.loads(item)

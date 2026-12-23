@@ -127,6 +127,14 @@ main() {
     local pid_file
     pid_file="$(resolve_pid_file)"
 
+    # Serialize check + spawn so rapid bar clicks cannot start two instances.
+    if [[ -n "$pid_file" ]] && command -v flock >/dev/null 2>&1; then
+        local lock_file="${pid_file}.lock"
+        if [[ ! -L "$lock_file" ]]; then
+            exec 9>"$lock_file" 2>/dev/null && flock -w 2 9 2>/dev/null || true
+        fi
+    fi
+
     # Check recorded PID (only from a regular file this user owns)
     if [[ -n "$pid_file" && -f "$pid_file" && ! -L "$pid_file" && -O "$pid_file" ]]; then
         local rec_pid rec_st

@@ -306,18 +306,23 @@ class MapView(Gtk.DrawingArea):
         return self.to_pixels(rect)
 
     def set_focused(self, node_id):
-        """Show on map / Fix on map: the box framed in the accent colour, a ring pulsing around it."""
+        """Show on map / Fix on map: the box framed in the accent colour, a brief ring pulsing around it."""
         if node_id == self.focused:
             return
         self.focused = node_id
         self.focus_began = time.monotonic()
-        if node_id is not None and not self.pulse_id:
+        if node_id is None and self.pulse_id:
+            GLib.source_remove(self.pulse_id)
+            self.pulse_id = 0
+        elif node_id is not None and not self.pulse_id and self.animations_allowed():
             self.pulse_id = GLib.timeout_add(60, self.pulse)
         self.queue_draw()
 
     def pulse(self):
-        if self.focused is None or self.get_root() is None:
+        if (self.focused is None or self.get_root() is None or not self.get_mapped()
+                or not self.animations_allowed() or (time.monotonic() - self.focus_began) >= 2.4):
             self.pulse_id = 0
+            self.queue_draw()
             return False
         self.queue_draw()
         return True
@@ -348,6 +353,8 @@ class MapView(Gtk.DrawingArea):
         self.colors = dict(colors)
         self.radius = max(0, min(radius, 12))
         self.queue_draw()
+        if self.flow_layer is not None:
+            self.flow_layer.queue_draw()
 
     def set_batteries(self, batteries: dict):
         """{box id: (left, colour, tooltip)} from agent_details.battery or gpu_battery: drawn in the box."""

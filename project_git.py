@@ -8,6 +8,7 @@ import re
 import selectors
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import time
@@ -126,6 +127,16 @@ def _validate_folder(folder: str | Path, *, allow_group_write: bool = False) -> 
     return real
 
 
+def _kill_proc_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
 def _run_git_bytes(args: list[str], cwd: str, *, env: dict[str, str] | None = None,
                    push: bool = False, timeout: float = DEFAULT_TIMEOUT,
                    max_bytes: int = MAX_OUTPUT_BYTES) -> tuple[int, bytes, str, bool]:
@@ -140,6 +151,7 @@ def _run_git_bytes(args: list[str], cwd: str, *, env: dict[str, str] | None = No
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             close_fds=True,
+            start_new_session=True,
         )
     except (OSError, ValueError, subprocess.SubprocessError):
         raise ProjectError("project_git_unavailable") from None
@@ -163,7 +175,7 @@ def _run_git_bytes(args: list[str], cwd: str, *, env: dict[str, str] | None = No
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 timed_out = True
-                proc.kill()
+                _kill_proc_group(proc)
                 break
             events = sel.select(timeout=min(remaining, 0.2))
             for key, _mask in events:
@@ -179,18 +191,18 @@ def _run_git_bytes(args: list[str], cwd: str, *, env: dict[str, str] | None = No
                     continue
                 if len(buf) >= cap:
                     truncated = True
-                    proc.kill()
+                    _kill_proc_group(proc)
                     continue
                 room = cap - len(buf)
                 if len(chunk) > room:
                     buf.extend(chunk[:room])
                     truncated = True
-                    proc.kill()
+                    _kill_proc_group(proc)
                 else:
                     buf.extend(chunk)
         proc.wait(timeout=2.0)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        _kill_proc_group(proc)
         try:
             proc.wait(timeout=1.0)
         except subprocess.TimeoutExpired:
@@ -316,7 +328,32 @@ def _commit_exists(repo_path: str, sha: str) -> bool:
     return code == 0
 
 
+def _parse_porcelain_z(raw: str, limit: int = 500) -> list[dict[str, str]]:
+    """Parse `git status --porcelain=v1 -z` NUL-delimited records safely."""
+    files: list[dict[str, str]] = []
+    parts = (raw or "").split("\0")
+    i = 0
+    while i < len(parts):
+        entry = parts[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        status = entry[:2]
+        path = entry[3:]
+        # In -z mode, renames/copies (R/C in X or Y) emit destination first, then source in the next NUL field.
+        if ("R" in status or "C" in status) and i < len(parts):
+            i += 1
+        if not path:
+            continue
+        files.append({"status": status.strip() or "?", "path": path})
+        if len(files) >= limit:
+            break
+    return files
+
+
 def _parse_porcelain(raw: str, limit: int = 500) -> list[dict[str, str]]:
+    if "\0" in (raw or ""):
+        return _parse_porcelain_z(raw, limit=limit)
     files: list[dict[str, str]] = []
     for line in (raw or "").splitlines():
         if len(line) < 4:
@@ -362,8 +399,8 @@ def status_summary(folder: str) -> dict:
     if not snap.get("is_repo"):
         return {"is_repo": False, "branch": "", "dirty": False, "changed_files": [], "base_sha": None}
     real = snap["project_path"]
-    code, out, _err, s_trunc = _run_git(["status", "--porcelain=v1", "-uall", "--", "."], real)
-    files = _parse_porcelain(out) if code == 0 else []
+    code, out, _err, s_trunc = _run_git(["status", "--porcelain=v1", "-z", "-uall", "--", "."], real)
+    files = _parse_porcelain_z(out) if code == 0 else []
     return {
         "is_repo": True,
         "branch": snap["branch"],
@@ -386,8 +423,8 @@ def diff_since(folder: str, base_sha: str | None = None, max_bytes: int = MAX_DI
     _check_safe_filters(real)
     branch = _branch(real)
     head = head_sha(real)
-    code, out, _err, s_trunc = _run_git(["status", "--porcelain=v1", "-uall", "--", "."], real)
-    files = _parse_porcelain(out) if code == 0 else []
+    code, out, _err, s_trunc = _run_git(["status", "--porcelain=v1", "-z", "-uall", "--", "."], real)
+    files = _parse_porcelain_z(out) if code == 0 else []
     valid_base = base_sha if isinstance(base_sha, str) and _commit_exists(real, base_sha) else None
     target = valid_base or head
     diff_ref = [target] if target else ["--cached"]

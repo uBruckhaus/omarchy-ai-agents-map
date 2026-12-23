@@ -8,7 +8,7 @@ BarWidget {
 
   moduleName: "ubruckhaus.ai-agents-map"
 
-  readonly property string togglePath: Qt.resolvedUrl("ai-agents-map-toggle").toString().replace(/^file:\/\//, "")
+  readonly property string togglePath: decodeURIComponent(Qt.resolvedUrl("ai-agents-map-toggle").toString().replace(/^file:\/\//, ""))
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -22,7 +22,7 @@ BarWidget {
     tooltipText: "AI Agents Map"
 
     onPressed: function(mouseButton) {
-      if (!root.bar) return
+      if (!root.bar || mouseButton !== Qt.LeftButton) return
       // Detached so a click is never dropped while a previous toggle is still running.
       Quickshell.execDetached([root.togglePath])
     }

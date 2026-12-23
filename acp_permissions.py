@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import stat
 import threading
 import time
@@ -126,11 +127,83 @@ def command_text(tool_call: dict) -> str | None:
     return title or None
 
 
+_UNSAFE_ARG_FLAGS = frozenset({
+    "-f", "--file", "--makefile",
+    "-c", "-C", "--config", "--config-env", "--exec-path", "--git-dir", "--work-tree",
+    "--output", "--ext-diff", "--textconv", "-e", "--eval",
+})
+
+
 def _is_known_safe_command(cmd: str) -> bool:
     trimmed = cmd.strip()
-    if not trimmed or any(tok in trimmed for tok in ("\n", "&&", "||", ";", "|", "`", "$(")):
+    if not trimmed or any(tok in trimmed for tok in ("\n", "&&", "||", ";", "|", "`", "$(", ">", "<")):
         return False
-    return any(trimmed == prefix or trimmed.startswith(prefix + " ") for prefix in _SAFE_COMMAND_PREFIXES)
+    try:
+        tokens = shlex.split(trimmed)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    matched_len = 0
+    for prefix in _SAFE_COMMAND_PREFIXES:
+        parts = prefix.split()
+        if tokens[:len(parts)] == parts and len(parts) > matched_len:
+            matched_len = len(parts)
+    if matched_len == 0:
+        return False
+    for arg in tokens[matched_len:]:
+        flag = arg.split("=", 1)[0]
+        if flag in _UNSAFE_ARG_FLAGS:
+            return False
+        # Reject single-letter flag bundles like -fMakefile or -C/other
+        if len(arg) > 2 and arg.startswith("-") and not arg.startswith("--") and arg[:2] in ("-f", "-c", "-C", "-e"):
+            return False
+    return True
+
+
+_SHELL_WRAPPERS = frozenset({
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "eval", "env", "xargs", "nohup",
+})
+_SENSITIVE_PATH_PARTS = (".ssh", ".gnupg", ".aws", ".kube", "auth.json", ".credentials.json", "credentials.json")
+
+
+def _is_project_confined_command(cmd: str, allowed_roots: tuple[str, ...]) -> bool:
+    """Strict confinement check for `project-autonomous` + `auto_in_project`:
+    rejects shell metacharacters, shell wrappers, inline code eval, tilde/sensitive paths,
+    and any path-like token that escapes `allowed_roots`."""
+    trimmed = cmd.strip()
+    if not trimmed or any(tok in trimmed for tok in ("\n", "&&", "||", ";", "|", "`", "$(", ">", "<")):
+        return False
+    try:
+        tokens = shlex.split(trimmed)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    prog = os.path.basename(tokens[0]).lower()
+    if prog in _SHELL_WRAPPERS:
+        return False
+    # Reject inline eval flags on scripting runtimes (e.g. python3 -c, node -e, perl -e)
+    for tok in tokens[1:]:
+        flag = tok.split("=", 1)[0]
+        if flag in ("-c", "-e", "--eval", "--exec-path", "--config", "--config-env", "--git-dir", "--work-tree"):
+            return False
+        if tok.startswith("~") or any(part in tok for part in _SENSITIVE_PATH_PARTS):
+            return False
+        # Validate any path-like argument (or flag=path value) against allowed_roots
+        candidate = tok.split("=", 1)[1] if (tok.startswith("-") and "=" in tok) else ("" if tok.startswith("-") else tok)
+        if candidate and (candidate.startswith("/") or candidate.startswith("..") or "/" in candidate):
+            ok = False
+            for root in allowed_roots:
+                try:
+                    resolve_confined_path(root, candidate, write=False)
+                    ok = True
+                    break
+                except ProjectError:
+                    continue
+            if not ok:
+                return False
+    return True
 
 
 def _referenced_paths(tool_call: dict) -> list[str]:
@@ -162,6 +235,8 @@ class AcpPermissionBroker:
 
     def __init__(self, *, access: str, role: str, phase: str, allow_push: bool,
                  effective_cwd: str, headless: bool = False,
+                 extra_paths: tuple[str, ...] | list[str] = (),
+                 escalation_policy: str = "ask",
                  on_permission_change: Callable[[dict | None], None] | None = None,
                  escalation_timeout: float = 300.0):
         self.access = access
@@ -169,6 +244,8 @@ class AcpPermissionBroker:
         self.phase = phase
         self.allow_push = bool(allow_push)
         self.effective_cwd = effective_cwd
+        self.extra_paths = tuple(p for p in (extra_paths or ()) if isinstance(p, str) and p.strip())
+        self.escalation_policy = escalation_policy if escalation_policy in ("ask", "auto_in_project", "skip_and_report") else "ask"
         self.headless = bool(headless)
         self.on_permission_change = on_permission_change
         self.escalation_timeout = escalation_timeout
@@ -181,7 +258,16 @@ class AcpPermissionBroker:
     @property
     def can_edit_in_project(self) -> bool:
         return (self.phase != "planning" and self.role != "reviewer"
-                and self.access in ("project-edit", "project-commands"))
+                and self.access in ("project-edit", "project-commands", "project-autonomous"))
+
+    def _path_allowed(self, candidate: str, *, write: bool) -> bool:
+        for root in (self.effective_cwd, *self.extra_paths):
+            try:
+                resolve_confined_path(root, candidate, write=write)
+                return True
+            except ProjectError:
+                continue
+        return False
 
     @staticmethod
     def _scope_key(tool_call: dict, kind: str) -> str:
@@ -224,9 +310,7 @@ class AcpPermissionBroker:
         is_write = kind in EDIT_KINDS
 
         for candidate in _referenced_paths(tool_call):
-            try:
-                resolve_confined_path(self.effective_cwd, candidate, write=is_write)
-            except ProjectError:
+            if not self._path_allowed(candidate, write=is_write):
                 return {"response": self._wire_outcome("deny", options),
                         "decision": "deny", "reason": "acp_path_forbidden"}
 
@@ -245,7 +329,7 @@ class AcpPermissionBroker:
                     "decision": "allow_once", "reason": "policy_allowed"}
 
         if kind == "execute":
-            if self.access != "project-commands":
+            if self.access not in ("project-commands", "project-autonomous"):
                 return {"response": self._wire_outcome("deny", options),
                         "decision": "deny", "reason": "commands_disabled"}
             cmd = command_text(tool_call) or ""
@@ -260,6 +344,13 @@ class AcpPermissionBroker:
             if _is_known_safe_command(cmd):
                 return {"response": self._wire_outcome("allow_once", options),
                         "decision": "allow_once", "reason": "safe_command_allowed"}
+            if self.access == "project-autonomous" and self.escalation_policy == "auto_in_project":
+                if _is_project_confined_command(cmd, (self.effective_cwd, *self.extra_paths)):
+                    return {"response": self._wire_outcome("allow_once", options),
+                            "decision": "allow_once", "reason": "autonomous_project_allowed"}
+            if self.escalation_policy == "skip_and_report":
+                return {"response": self._wire_outcome("deny", options),
+                        "decision": "deny", "reason": "skipped_unattended"}
 
         scope = self._scope_key(tool_call, kind)
         with self._lock:
