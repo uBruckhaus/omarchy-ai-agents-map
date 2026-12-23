@@ -536,14 +536,15 @@ ABILITIES_NONE = "Choose an agent to see what it can do."
 # --- access levels, plan needs and steps left to the user (Maprisma task 104, project_access.dart) ----
 
 _ACCESS_LABELS = {"read-only": "Read-only", "project-edit": "Edit project files",
-                  "project-commands": "Edit + commands"}
+                  "project-commands": "Edit + commands",
+                  "project-autonomous": "Work independently in project"}
 # The capability facts in display order with their labels.
 CAPABILITY_LABELS = (("shell", "Run commands"), ("outside_project", "Install outside the project"),
                      ("git_commit", "Commit with git"), ("git_push", "Push with git"),
                      ("network", "Use the network"))
 _NEED_LABELS = {"edit": "Edit files", "build": "Build the project", "test": "Run tests", "install": "Install",
                 "commit": "Commit", "push": "Push", "network": "Network access"}
-_RANK = {"read-only": 0, "project-edit": 1, "project-commands": 2}
+_RANK = {"read-only": 0, "project-edit": 1, "project-commands": 2, "project-autonomous": 3}
 # The Edit + commands risk note under the access choice: agent-neutral, each agent's own limits are in
 # its shield (review round 2).
 COMMANDS_RISK = ("Higher risk: runs commands on this PC, and builds and tests run the project's own code. "
@@ -577,7 +578,7 @@ def capabilities_at(profile, access: str, allow_push: bool = False):
     found = profile.get("capabilities") if isinstance(profile, dict) else None
     if not isinstance(found, dict):
         return None
-    level = "project-commands-push" if access == "project-commands" and allow_push \
+    level = "project-commands-push" if access in ("project-commands", "project-autonomous") and allow_push \
         and isinstance(found.get("project-commands-push"), dict) else access
     facts = found.get(level)
     if not isinstance(facts, dict):
@@ -733,7 +734,7 @@ def execution_argv(profile: dict, member: dict, planning: bool, allow_push: bool
     level and Allow push), for the Team tab's Execution command."""
     if planning or member.get("role") == "reviewer" or member.get("access") == "read-only":
         argv = profile.get("plan_argv")
-    elif member.get("access") == "project-commands":
+    elif member.get("access") in ("project-commands", "project-autonomous"):
         argv = profile.get("run_commands_push_argv") if allow_push \
             and isinstance(profile.get("run_commands_push_argv"), list) else profile.get("run_commands_argv")
     else:
@@ -758,7 +759,7 @@ def agent_abilities(profile: dict, access: str, allow_push: bool = False) -> dic
     modes = list(modes) if isinstance(modes, list) else ["read-only", "project-edit"]
     # Only a member whose access the profile offers edits (a stale or unknown value is refused by the
     # core, so it is not editing either).
-    editing = access in modes and access in ("project-edit", "project-commands")
+    editing = access in modes and access in ("project-edit", "project-commands", "project-autonomous")
     if "project-edit" not in modes:
         cannot.append(_("Edit project files"))
     elif not editing:
@@ -782,6 +783,7 @@ def agent_abilities(profile: dict, access: str, allow_push: bool = False) -> dic
     details = str(profile.get("permissions") or "").strip()
     return {"can": can, "cannot": cannot,
             "here": _("In this team: read-only") if not editing
+            else _("In this team: works independently in project") if access == "project-autonomous"
             else _("In this team: edits files and runs commands") if access == "project-commands"
             else _("In this team: edits project files"),
             "details": _(details) if details else ""}

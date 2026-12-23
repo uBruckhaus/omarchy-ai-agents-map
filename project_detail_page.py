@@ -212,24 +212,26 @@ class ProjectDetail:
     def build_goal(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP_TIGHT)
         box.append(parts.label(_("Project title"), ("am-section-heading",)))
-        self.title_entry = Gtk.Entry()
+        self.title_entry = Gtk.Entry(placeholder_text=_("e.g. Fix login bug and add tests"))
         self.title_entry.connect("changed", lambda e: self.edit("title", e.get_text()))
         box.append(self.title_entry)
         box.append(parts.label(_("Project goal"), ("am-section-heading",)))
         self.brief_view = text_view(5, lambda text: self.edit("brief", text))
         box.append(self.brief_view)
         box.append(parts.label(_("Working folder"), ("am-section-heading",)))
-        self.path_entry = Gtk.Entry()
+        path_row = Gtk.Box(spacing=ai_core.GAP_INLINE)
+        self.path_entry = Gtk.Entry(hexpand=True, placeholder_text=_("/path/to/your/folder"))
         self.path_entry.connect("changed", lambda e: self.edit("path", e.get_text()))
-        box.append(self.path_entry)
-        self.folder_button = Gtk.Button(halign=Gtk.Align.END)
+        path_row.append(self.path_entry)
+        self.folder_button = Gtk.Button(valign=Gtk.Align.CENTER)
         content = Gtk.Box(spacing=4)
         content.append(parts.icon("folder-open-symbolic"))
         content.append(Gtk.Label(label=_("Choose folder")))
         self.folder_button.set_child(content)
         self.folder_button.add_css_class("am-small-btn")
         self.folder_button.connect("clicked", lambda *_a: self.choose_folder())
-        box.append(self.folder_button)
+        path_row.append(self.folder_button)
+        box.append(path_row)
         self.importance_row = Gtk.Box(spacing=ai_core.GAP_INLINE)
         box.append(self.importance_row)
         # Execution guardrails (Track 3 & Track 4)
@@ -273,6 +275,38 @@ class ProjectDetail:
                                      and self.ctrl.set_option("use_worktree", s.get_active()))
         self.worktree_switch_row.append(self.worktree_switch)
         box.append(self.worktree_switch_row)
+        # Unattended escalation policy & extra folders (Option A: project-confined long jobs)
+        esc_row = Gtk.Box(spacing=ai_core.GAP_INLINE)
+        esc_words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        esc_words.append(parts.label(_("When an unexpected command is needed")))
+        esc_words.append(parts.label(
+            _("Controls how long or unattended ACP runs handle commands outside the curated safe list."),
+            ("am-project-small", "am-project-dim"), wrap=True))
+        esc_row.append(esc_words)
+        self._escalation_choices = [
+            ("ask", _("Ask me (pause & wait)")),
+            ("auto_in_project", _("Auto-approve inside project")),
+            ("skip_and_report", _("Skip & list in Left Undone")),
+        ]
+        self.escalation_drop = Gtk.DropDown.new_from_strings([lbl for _k, lbl in self._escalation_choices])
+        self.escalation_drop.set_valign(Gtk.Align.CENTER)
+        self.escalation_drop.connect("notify::selected", lambda d, _p: not self.syncing
+                                     and d.get_selected() < len(self._escalation_choices)
+                                     and self.ctrl.set_option("escalation_policy", self._escalation_choices[d.get_selected()][0]))
+        esc_row.append(self.escalation_drop)
+        box.append(esc_row)
+        extra_head = Gtk.Box(spacing=ai_core.GAP_INLINE)
+        extra_lbl = parts.label(_("Extra allowed folders (optional)"), ("am-project-small", "am-project-dim"))
+        extra_lbl.set_hexpand(True)
+        extra_head.append(extra_lbl)
+        add_extra = Gtk.Button(label=_("+ Add folder"))
+        add_extra.add_css_class("am-small-btn")
+        add_extra.connect("clicked", lambda *_a: self.choose_extra_folder())
+        extra_head.append(add_extra)
+        box.append(extra_head)
+        self.extra_paths_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.append(self.extra_paths_box)
+        self._shown_extra_paths = None
         self.spend_label = parts.label("", ("am-project-small", "am-project-dim"))
         self.spend_label.set_visible(False)
         box.append(self.spend_label)
@@ -470,8 +504,35 @@ class ProjectDetail:
                 self.acceptance_switch.set_active(ctrl.require_acceptance)
             if self.worktree_switch.get_active() != ctrl.use_worktree:
                 self.worktree_switch.set_active(ctrl.use_worktree)
+            esc_keys = [k for k, _lbl in self._escalation_choices]
+            esc_idx = esc_keys.index(ctrl.escalation_policy) if ctrl.escalation_policy in esc_keys else 0
+            if self.escalation_drop.get_selected() != esc_idx:
+                self.escalation_drop.set_selected(esc_idx)
+            if tuple(ctrl.extra_paths) != self._shown_extra_paths:
+                self._shown_extra_paths = tuple(ctrl.extra_paths)
+                parts.clear(self.extra_paths_box)
+                for ep in ctrl.extra_paths:
+                    row = Gtk.Box(spacing=6)
+                    lbl = parts.label(ep, ("monospace", "am-project-small"), wrap=True)
+                    lbl.set_hexpand(True)
+                    rm = Gtk.Button(label="×")
+                    rm.add_css_class("am-small-btn")
+                    rm.set_tooltip_text(_("Remove extra folder"))
+                    rm.connect("clicked", lambda *_a, p=ep: self.ctrl.set_option(
+                        "extra_paths", [x for x in self.ctrl.extra_paths if x != p]))
+                    row.append(lbl)
+                    row.append(rm)
+                    self.extra_paths_box.append(row)
         finally:
             self.syncing = False
+
+    def choose_extra_folder(self):
+        import folder_picker
+        start = self.ctrl.texts.get("path") or os.path.expanduser("~")
+        def picked(path):
+            if path and path not in self.ctrl.extra_paths and path != self.ctrl.texts.get("path"):
+                self.ctrl.set_option("extra_paths", [*self.ctrl.extra_paths, path])
+        folder_picker.pick_folder(self.host.window, _("Add extra folder"), start, picked)
 
     def render_spend(self, project: dict):
         spent = float(project.get("spent_usd") or 0.0)
@@ -790,8 +851,13 @@ class ProjectDetail:
                 line = parts.label(texts.capability_line(facts), ("am-project-small",), wrap=True)
                 line.set_name(f"access-facts-{index}")
                 card.append(line)
-            if access == "project-commands":
+            if access in ("project-commands", "project-autonomous"):
                 card.append(parts.warn_line(_(texts.COMMANDS_RISK)))
+        import project_access
+        enf = project_access.agent_enforcement(str(member.get("agent") or ""))
+        enf_lbl = parts.label(f"{_('Enforcement')}: {_(enf['label'])} — {_(enf['detail'])}",
+                              ("am-project-small", "am-project-dim"), wrap=True)
+        card.append(enf_lbl)
         card.append(parts.label(_("Role instructions"), ("am-project-small", "am-project-dim")))
         instructions = Gtk.Entry(text=str(member.get("instructions") or ""), sensitive=not locked)
         instructions.field_key = (ctrl.phase, index, "instructions")

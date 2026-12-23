@@ -53,7 +53,7 @@ class SetupPage:
         self.setup_count.add_css_class("am-agent-detail")
         buttons.append(self.setup_count)
         self.setup_later = self.action_button(_("Later"), size="page")
-        self.setup_later.set_tooltip_text(_("Start with an empty map; Setup in the header brings this page back."))
+        self.setup_later.set_tooltip_text(_("Start with an empty map; press Ctrl+K or open Help to return to Setup anytime."))
         self.setup_later.connect("clicked", lambda *_a: self.finish_setup(False))
         buttons.append(self.setup_later)
         self.setup_ok = self.action_button(role="primary", size="page")

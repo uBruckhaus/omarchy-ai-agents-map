@@ -75,6 +75,8 @@ class ProjectsController:
         self.max_budget_usd = None
         self.require_acceptance = False
         self.use_worktree = False
+        self.escalation_policy = "ask"
+        self.extra_paths: list[str] = []
         self.git_diff_data = None
         self.git_loading = False
         self.git_error = None
@@ -452,6 +454,8 @@ class ProjectsController:
         self.max_budget_usd = (project or {}).get("max_budget_usd")
         self.require_acceptance = (project or {}).get("require_acceptance") is True
         self.use_worktree = (project or {}).get("use_worktree") is True
+        self.escalation_policy = str((project or {}).get("escalation_policy") or "ask")
+        self.extra_paths = list((project or {}).get("extra_paths") or ())
         if project is None and self.profiles:
             first = self.profiles[0]
             self.run_team = [{"agent": first.get("id"), "role": "lead", "instructions": "",
@@ -625,6 +629,16 @@ class ProjectsController:
             if value == self.max_budget_usd:
                 return
             self.max_budget_usd = value
+        elif key == "escalation_policy":
+            new_val = str(value or "ask")
+            if new_val == self.escalation_policy:
+                return
+            self.escalation_policy = new_val
+        elif key == "extra_paths":
+            new_val = [str(p) for p in (value or ()) if str(p).strip()]
+            if new_val == self.extra_paths:
+                return
+            self.extra_paths = new_val
         else:
             return
         self.dirty = True
@@ -772,6 +786,45 @@ class ProjectsController:
                 done(True)
             self.run(lambda: self.call("get", {"id": project.get("id")}), read)
         self.before_leave(left)
+
+    def open_guided_draft(self, rec: dict):
+        """Open a new project draft pre-filled from `project_access.recommend_project_setup()`."""
+        def _apply():
+            if self.project is not None or not isinstance(rec, dict):
+                return
+            if rec.get("title_hint"):
+                self.texts["title"] = str(rec["title_hint"])
+            self.use_worktree = bool(rec.get("use_worktree"))
+            if rec.get("timeout_minutes") is not None:
+                self.timeout_minutes = int(rec["timeout_minutes"])
+            if rec.get("budget_usd") is not None:
+                self.max_budget_usd = float(rec["budget_usd"])
+            self.escalation_policy = str(rec.get("escalation_policy") or "ask")
+            team_rows = []
+            for entry in (rec.get("suggested_team") or ()):
+                prof = self.profile(entry.get("agent"))
+                if not prof:
+                    continue
+                modes = prof.get("access_modes") or ["read-only"]
+                want = entry.get("access") or "read-only"
+                chosen = want if want in modes else ("project-commands" if want == "project-autonomous" and "project-commands" in modes else modes[-1])
+                team_rows.append({"agent": prof["id"], "role": entry.get("role") or "lead",
+                                  "instructions": "", "access": chosen})
+            if team_rows:
+                self.run_team = team_rows
+                self.team_version += 1
+            self.adopt_version += 1
+            self.dirty = True
+            self.notify()
+
+        self.open_card(None, done=_apply)
+
+    def clear_filters(self):
+        self.filter = "all"
+        self.importance = "all"
+        self.agent = None
+        self.agent_name = ""
+        self.notify()
 
     def open_card(self, project, tab: int = texts.TAB_GOAL, done=None):
         """Open a card's project (None: New project); opened only once it was read (a deleted project
@@ -1054,6 +1107,10 @@ class ProjectsController:
             params["require_acceptance"] = self.require_acceptance
         if project is not None or self.use_worktree:
             params["use_worktree"] = self.use_worktree
+        if project is not None or self.escalation_policy != "ask":
+            params["escalation_policy"] = self.escalation_policy
+        if project is not None or self.extra_paths:
+            params["extra_paths"] = list(self.extra_paths)
         if project is not None or self.timeout_minutes is not None:
             params["timeout_minutes"] = self.timeout_minutes
         if project is not None or self.max_budget_usd is not None:

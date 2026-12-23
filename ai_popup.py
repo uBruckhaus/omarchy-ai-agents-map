@@ -1178,6 +1178,13 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             if step == 0:
                 self.zoom_label = button
         bar.append(zoom)
+        self.map_3d_btn = Gtk.ToggleButton(label="3D", valign=Gtk.Align.CENTER)
+        for css in ("flat", "am-small-btn", "am-quiet-btn"):
+            self.map_3d_btn.add_css_class(css)
+        self.map_3d_btn.set_active(bool(getattr(self.side_map, "three_d", True)))
+        self.map_3d_btn.set_tooltip_text(_("Switch between 2D flat map and 3D extruded map"))
+        self.map_3d_btn.connect("toggled", self._on_map_3d_toggled)
+        bar.append(self.map_3d_btn)
         # Right of the zoom: the pin that keeps the map's layout (card places, box order, folded
         # cards) after Refresh and a restart; unpinned, both start from the default layout.
         self.layout_pin = Gtk.Button(valign=Gtk.Align.CENTER)
@@ -1744,6 +1751,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             if running != self.running:
                 self.running = running
                 self.map_stale = True          # drawn again when the AI Map shows
+            self._write_bar_status(len(self.working_agents))
             return False
 
         def done(usage, running, working, outside, stamp, mcp_busy, readings, helpers, using, records=None,
@@ -1757,6 +1765,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             self.set_subagent_lists(helpers)
             self.side_map.set_agent_links({(f"agent:{user}", f"agent:{used}") for user, used in using})
             self.side_map.set_working(working)
+            self._write_bar_status(len(working))
             self.side_map.set_usage_box({f"agent:{command}": r for command, r in readings.items()})
             self.side_map.set_mcp_busy(mcp_busy)
             self.side_map.set_outside({rid: {mid: _("in use · {0}").format(names) for mid, names in models.items()}
@@ -5032,6 +5041,20 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
         if page == "terminal":
             return False          # Esc, Backspace, Ctrl+… belong to the agent
+        if ctrl and keyval in (Gdk.KEY_k, Gdk.KEY_K) \
+                and not state & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK):
+            self.open_command_palette()
+            return True
+        if ctrl and keyval in (Gdk.KEY_question, Gdk.KEY_slash) \
+                and not state & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK):
+            self.open_shortcuts_dialog()
+            return True
+        if ctrl and keyval in (Gdk.KEY_n, Gdk.KEY_N) and page == "main" and getattr(self, "main_tab", "map") == "projects" \
+                and not self.editing():
+            ctrl_obj = getattr(self, "projects_ctrl", None)
+            if ctrl_obj is not None:
+                ctrl_obj.open_card(None)
+                return True
         if ctrl and keyval in (Gdk.KEY_1, Gdk.KEY_KP_1, Gdk.KEY_KP_End, Gdk.KEY_2, Gdk.KEY_KP_2, Gdk.KEY_KP_Down) \
                 and not state & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.SUPER_MASK):
             # Ctrl+1 Projects, Ctrl+2 the AI Map (task 086), also in a text field.
@@ -5046,8 +5069,11 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         if keyval == Gdk.KEY_F1 and page != "help":
             self.after_leaving(self.open_help)
             return True
-        if keyval == Gdk.KEY_F5 and (page == "main" or page == "setup" and not self.setup_welcome):
-            self.reload_setup()
+        if keyval == Gdk.KEY_F5 and (page in ("main", "reports", "models") or (page == "setup" and not self.setup_welcome)):
+            if page == "main" and getattr(self, "main_tab", "map") == "projects" and getattr(self, "projects_ctrl", None):
+                self.projects_ctrl.refresh(profiles=True, force=True)
+            else:
+                self.reload_setup()
             return True
         if keyval in (Gdk.KEY_Escape, Gdk.KEY_BackSpace):
             # A page with a Back button: Esc and Backspace go back, unless a field on it is being
@@ -5385,6 +5411,175 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             or projects_active             # project agents run on with the window closed (never quit then)
         if not desktop.stays_in_background() and not busy:
             self.quit()             # other desktops: closing quits, unless agents or downloads still run here
+
+    def _on_map_3d_toggled(self, button):
+        self.save_three_d(bool(button.get_active()))
+
+    def _write_bar_status(self, active_agents: int):
+        counts = main_tabs.tab_counts(getattr(self, "project_summary", None))
+        active = max(0, int(active_agents)) + max(0, int(counts.get("running", 0)))
+        attention = max(0, int(counts.get("attention", 0)))
+        parts_txt = [_("AI Agents Map")]
+        if active > 0:
+            parts_txt.append(_("{0} active").format(active))
+        if attention > 0:
+            parts_txt.append(_("{0} need you").format(attention))
+        payload = {"active": active, "attention": attention, "tooltip": " · ".join(parts_txt)}
+        if payload == getattr(self, "_last_bar_status", None):
+            return
+        self._last_bar_status = payload
+        try:
+            cache_base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+            status_dir = os.path.join(cache_base, "omarchy-ai-agents-map")
+            os.makedirs(status_dir, mode=0o700, exist_ok=True)
+            target = os.path.join(status_dir, "bar-status.json")
+            fd, tmp = tempfile.mkstemp(prefix=".bar-status-", dir=status_dir)
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(payload, fh, ensure_ascii=False)
+                os.replace(tmp, target)
+            except Exception:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def open_command_palette(self):
+        """Global Command Palette (Ctrl+K): jump to pages, agents, projects, or quick actions."""
+        items: list[tuple[str, str, str, object]] = [
+            (_("Projects"), _("Switch to Projects tab (Ctrl+1)"), "page", lambda: self.select_tab("projects")),
+            (_("AI Map"), _("Switch to AI Map tab (Ctrl+2)"), "page", lambda: self.select_tab("map")),
+            (_("Guided Project Setup"), _("Pick what you want to do & see what your PC can run"), "action",
+             lambda: (self.select_tab("projects"), getattr(self, "projects_board", None) and self.projects_board.open_setup_guide())),
+            (_("Ask AI"), _("Ask a question about your AI setup"), "page", lambda: self.open_askai()),
+            (_("Reports"), _("Activity log, usage, and topic reports"), "page", lambda: self.open_reports()),
+            (_("Settings"), _("Configure AI Agents Map (Ctrl+,)"), "page", lambda: self.open_settings()),
+            (_("Help"), _("Manual, troubleshooting, and setup help (F1)"), "page", lambda: self.open_help()),
+            (_("Setup"), _("Install or configure coding agents and local LLMs"), "page", lambda: self.open_setup()),
+            (_("Toggle 2D / 3D Map"), _("Switch between flat 2D and extruded 3D map"), "action",
+             lambda: getattr(self, "map_3d_btn", None) and self.map_3d_btn.set_active(not self.map_3d_btn.get_active())),
+            (_("Refresh"), _("Rescan agents, models, and projects (F5)"), "action", lambda: self.reload_setup()),
+            (_("Keyboard Shortcuts"), _("View all keyboard shortcuts (Ctrl+?)"), "action", lambda: self.open_shortcuts_dialog()),
+        ]
+        for cmd in self.installed_commands():
+            items.append((cmd, _("Focus agent on AI Map"), "agent",
+                          lambda c=cmd: (self.select_tab("map"), self.side_map.set_focused(f"agent:{c}"))))
+        ctrl_obj = getattr(self, "projects_ctrl", None)
+        if ctrl_obj is not None:
+            for proj in (ctrl_obj.projects or ()):
+                title = str(proj.get("title") or proj.get("id") or "")
+                if title:
+                    items.append((title, _("Open project"), "project",
+                                  lambda p=proj: (self.select_tab("projects"), ctrl_obj.open_card(p))))
+
+        dialog = Adw.Dialog()
+        dialog.set_title(_("Command Palette"))
+        dialog.set_content_width(480)
+        dialog.set_content_height(420)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_top(12)
+        box.set_margin_bottom(12)
+        box.set_margin_start(14)
+        box.set_margin_end(14)
+
+        entry = Gtk.SearchEntry(placeholder_text=_("Jump to agent, project, page, or action…"))
+        box.append(entry)
+        listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        listbox.add_css_class("boxed-list")
+        scroller = Gtk.ScrolledWindow(vexpand=True)
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_child(listbox)
+        box.append(scroller)
+
+        visible_actions: list = []
+
+        def rebuild(*_a):
+            q = entry.get_text().strip().lower()
+            while (child := listbox.get_first_child()) is not None:
+                listbox.remove(child)
+            visible_actions.clear()
+            for title, subtitle, kind, action in items:
+                if q and q not in f"{title} {subtitle} {kind}".lower():
+                    continue
+                row = Adw.ActionRow(title=title, subtitle=subtitle)
+                row.set_activatable(True)
+                listbox.append(row)
+                visible_actions.append(action)
+                if len(visible_actions) >= 25:
+                    break
+            first = listbox.get_row_at_index(0)
+            if first is not None:
+                listbox.select_row(first)
+
+        def run_row(row):
+            idx = row.get_index() if row is not None else -1
+            if 0 <= idx < len(visible_actions):
+                act = visible_actions[idx]
+                dialog.close()
+                act()
+
+        entry.connect("search-changed", rebuild)
+        entry.connect("activate", lambda *_a: run_row(listbox.get_selected_row() or listbox.get_row_at_index(0)))
+        listbox.connect("row-activated", lambda _lb, row: run_row(row))
+        rebuild()
+        dialog.set_child(box)
+        dialog.present(self.window)
+        entry.grab_focus()
+
+    def open_shortcuts_dialog(self):
+        """Keyboard shortcuts cheat sheet (Ctrl+?)."""
+        shortcuts = [
+            (_("Navigation"), [
+                ("Ctrl+K", _("Open Command Palette")),
+                ("Ctrl+1", _("Switch to Projects")),
+                ("Ctrl+2", _("Switch to AI Map")),
+                ("Ctrl+,", _("Open Settings")),
+                ("F1", _("Open Help")),
+                ("Esc / Backspace", _("Go back or clear selection")),
+            ]),
+            (_("Projects & Map"), [
+                ("Ctrl+N", _("New project (on Projects tab)")),
+                ("F5", _("Refresh agents, models, and projects")),
+                ("Ctrl++ / Ctrl+- / Ctrl+0", _("Zoom map in / out / 100%")),
+                ("F12", _("Save private window screenshot")),
+                ("Ctrl+?", _("Show keyboard shortcuts")),
+            ]),
+        ]
+        if hasattr(Adw, "ShortcutsDialog") and hasattr(Adw, "ShortcutsSection") and hasattr(Adw, "ShortcutsItem"):
+            dlg = Adw.ShortcutsDialog()
+            for sec_title, pairs in shortcuts:
+                sec = Adw.ShortcutsSection(title=sec_title)
+                for accel, desc in pairs:
+                    sec.add(Adw.ShortcutsItem(title=desc, accelerator=accel))
+                dlg.add(sec)
+            dlg.present(self.window)
+            return
+        dlg = Adw.Dialog()
+        dlg.set_title(_("Keyboard Shortcuts"))
+        dlg.set_content_width(420)
+        dlg.set_content_height(360)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(14)
+        box.set_margin_bottom(14)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
+        for sec_title, pairs in shortcuts:
+            lbl = Gtk.Label(label=sec_title, xalign=0)
+            lbl.add_css_class("heading")
+            box.append(lbl)
+            for accel, desc in pairs:
+                row = Gtk.Box(spacing=12)
+                k = Gtk.Label(label=accel, xalign=0)
+                k.add_css_class("monospace")
+                d = Gtk.Label(label=desc, xalign=0, hexpand=True)
+                row.append(k)
+                row.append(d)
+                box.append(row)
+        dlg.set_child(box)
+        dlg.present(self.window)
 
 
 def main():

@@ -80,12 +80,14 @@ def agent_enforcement(command: str) -> dict:
 
 def recommend_project_setup(goal_kind: str, hardware: dict | None = None,
                             installed_agents: list[str] | None = None,
-                            local_servers: list[str] | None = None) -> dict:
+                            local_servers: list[str] | None = None,
+                            local_agents: list[str] | None = None) -> dict:
     """Dual-audience Project Setup Advisor (newcomers + developers).
 
     Given what the user wants to do (`research`, `edit_files`, `code_feature`, `long_job`,
     `private_local`), detected PC hardware (`vram_gb`, `ram_gb`, `gpu_name`), installed agents,
-    and detected local LLM servers, returns plain-English + technical setup recommendations.
+    detected local LLM servers, and locally-configured agents, returns plain-English + technical
+    setup recommendations.
     """
     hw = hardware or {}
     vram = float(hw.get("vram_gb") or 0.0)
@@ -93,6 +95,7 @@ def recommend_project_setup(goal_kind: str, hardware: dict | None = None,
     gpu_name = str(hw.get("gpu_name") or "").strip()
     agents = [str(a).strip().lower() for a in (installed_agents or []) if a]
     servers = [str(s).strip().lower() for s in (local_servers or []) if s]
+    verified_local = [str(a).strip().lower() for a in (local_agents or []) if a]
 
     if vram >= 48 or (vram == 0 and ram >= 64):
         hw_tier = "local_workstation"
@@ -164,10 +167,11 @@ def recommend_project_setup(goal_kind: str, hardware: dict | None = None,
 
     # Match installed agents to Planner / Builder / Reviewer roles
     cloud_order = ["claude", "codex", "agy", "gemini", "copilot"]
-    local_capable = ["opencode", "pi", "goose", "codex", "claude"]
-    pool = [a for a in (local_capable if goal_kind == "private_local" else cloud_order) if a in agents]
-    if not pool:
-        pool = list(agents)
+    if goal_kind == "private_local":
+        # Never recommend a cloud-only agent for a promised 100% offline project.
+        pool = list(verified_local)
+    else:
+        pool = [a for a in cloud_order if a in agents] or list(agents)
 
     team: list[dict] = []
     if pool:

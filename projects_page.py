@@ -96,6 +96,11 @@ class ProjectsBoard:
             self.view_buttons[code] = button
             self.view_switch.append(button)
         self.summary.append(self.view_switch)
+        self.guide_button = Gtk.Button(label=_("Setup guide"), valign=Gtk.Align.CENTER)
+        self.guide_button.add_css_class("am-small-btn")
+        self.guide_button.set_tooltip_text(_("Guided setup: pick what you want to do and see what your PC can run"))
+        self.guide_button.connect("clicked", lambda *_a: self.open_setup_guide())
+        self.summary.append(self.guide_button)
         self.new_button = Gtk.Button(valign=Gtk.Align.CENTER)
         self.new_button.add_css_class("am-primary")
         self.new_button.connect("clicked", lambda *_a: ctrl.open_card(None))
@@ -104,9 +109,14 @@ class ProjectsBoard:
         self.root.append(Gtk.Separator())
         self.content = Gtk.Stack(vexpand=True)
         self.content.add_named(self._empty_card(), "empty")
-        none = parts.label(_("No projects here."), xalign=0.5)
-        none.set_valign(Gtk.Align.CENTER)
-        self.content.add_named(none, "none")
+        none_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP_TIGHT,
+                           halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        none_box.append(parts.label(_("No projects match these filters."), xalign=0.5))
+        reset_btn = Gtk.Button(label=_("Reset filters"), halign=Gtk.Align.CENTER)
+        reset_btn.add_css_class("am-small-btn")
+        reset_btn.connect("clicked", lambda *_a: ctrl.clear_filters())
+        none_box.append(reset_btn)
+        self.content.add_named(none_box, "none")
         self.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, valign=Gtk.Align.START,
                                 activate_on_single_click=True, column_spacing=ai_core.GAP, row_spacing=ai_core.GAP,
                                 max_children_per_line=2, min_children_per_line=1)
@@ -123,17 +133,49 @@ class ProjectsBoard:
         self.content.add_named(self.phases.root, "phases")
         self.root.append(self.content)
 
+    def open_setup_guide(self, initial_goal: str = "code_feature"):
+        import project_setup_dialog
+        project_setup_dialog.open_setup_dialog(self.host, self.ctrl, initial_goal=initial_goal)
+
     def _empty_card(self) -> Gtk.Widget:
-        button = Gtk.Button(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        button.add_css_class("am-project-card")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP_TIGHT)
-        box.append(parts.icon("list-add-symbolic", 40))
-        box.append(parts.label(_("New project"), ("am-project-title",), xalign=0.5))
-        box.append(parts.label(_("Give a team of agents a goal and a folder."), xalign=0.5))
-        button.set_child(box)
-        button.connect("clicked", lambda *_a: self.ctrl.open_card(None))
-        self.empty_new = button
-        return button
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP,
+                       halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        wrap.add_css_class("am-project-card")
+        wrap.set_size_request(460, -1)
+        wrap.append(parts.icon("applications-engineering-symbolic", 40))
+        wrap.append(parts.label(_("Start your first AI Project"), ("am-project-title",), xalign=0.5))
+        wrap.append(parts.label(
+            _("Give one or more AI agents a folder and a goal. They plan first, work in a safe copy, "
+              "and wait for your review before touching your main files."),
+            ("am-project-dim",), wrap=True, xalign=0.5))
+        steps = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        for num, text in (("1", _("Pick goal & folder")), ("2", _("Review plan & safety")), ("3", _("Run & review changes"))):
+            pill = Gtk.Box(spacing=6)
+            pill.add_css_class("am-chip")
+            pill.append(parts.label(f"{num}. {text}", ("am-project-small",)))
+            steps.append(pill)
+        wrap.append(steps)
+        actions = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        guide_btn = Gtk.Button(label=_("Guided Project Setup"))
+        guide_btn.add_css_class("am-primary")
+        guide_btn.connect("clicked", lambda *_a: self.open_setup_guide())
+        blank_btn = Gtk.Button(label=_("Blank project"))
+        blank_btn.add_css_class("am-small-btn")
+        blank_btn.connect("clicked", lambda *_a: self.ctrl.open_card(None))
+        actions.append(guide_btn)
+        actions.append(blank_btn)
+        wrap.append(actions)
+        starters = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+        for goal_id, label in (("research", _("Understand a folder")),
+                               ("code_feature", _("Fix a bug & test")),
+                               ("long_job", _("Long independent job"))):
+            chip = Gtk.Button(label=label)
+            chip.add_css_class("am-small-btn")
+            chip.connect("clicked", lambda *_a, g=goal_id: self.open_setup_guide(g))
+            starters.append(chip)
+        wrap.append(starters)
+        self.empty_new = blank_btn
+        return wrap
 
     def on_width(self, width: int):
         if self.ctrl.disposed:

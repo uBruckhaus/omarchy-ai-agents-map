@@ -185,6 +185,15 @@ class ProjectSetupAdvisorTest(unittest.TestCase):
         self.assertEqual(project_access.agent_enforcement("codex")["kind"], "os-sandbox")
         self.assertEqual(project_access.agent_enforcement("pi")["kind"], "unfenced-host")
 
+        rec_offline = project_access.recommend_project_setup(
+            "private_local",
+            hardware={"vram_gb": 24, "ram_gb": 64, "gpu_name": "RTX 4090"},
+            installed_agents=["claude", "codex"],
+            local_servers=["llamacpp"],
+            local_agents=[],
+        )
+        self.assertEqual(rec_offline["suggested_team"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
