@@ -2602,6 +2602,7 @@ class ProjectCenter:
             effective_cwd=cwd,
             extra_paths=extra_paths,
             escalation_policy=escalation_policy,
+            terminal_sandbox_enforced=bool(profile.get("acp_terminal_sandbox_enforced") is True),
             headless=False,
             on_permission_change=on_permission_change,
         )

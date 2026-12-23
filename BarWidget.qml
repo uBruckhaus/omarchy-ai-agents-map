@@ -1,7 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 BarWidget {
@@ -77,7 +77,7 @@ BarWidget {
       anchors.right: parent.right
       anchors.topMargin: 4
       anchors.rightMargin: 4
-      color: root.attentionCount > 0 ? Color.warning : Color.accent
+      color: root.attentionCount > 0 ? Commons.Color.warning : Commons.Color.accent
     }
   }
 }

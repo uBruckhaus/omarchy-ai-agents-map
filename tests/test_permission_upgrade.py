@@ -37,6 +37,24 @@ class SafeCommandAndBrokerTest(unittest.TestCase):
                 d.mkdir()
             opts = [{"kind": "allow_once", "optionId": "ok"}, {"kind": "reject_once", "optionId": "no"}]
 
+            # Unsandboxed adapter (default terminal_sandbox_enforced=False) MUST NOT auto-approve unattended commands
+            broker_unsandboxed = acp_permissions.AcpPermissionBroker(
+                access="project-autonomous",
+                role="lead",
+                phase="running",
+                allow_push=False,
+                effective_cwd=str(proj),
+                extra_paths=[str(extra)],
+                escalation_policy="auto_in_project",
+                headless=True,
+            )
+            res_unsandboxed = broker_unsandboxed.evaluate({
+                "toolCall": {"kind": "execute", "rawInput": {"command": "./build.sh"}},
+                "options": opts,
+            })
+            self.assertEqual(res_unsandboxed["decision"], "deny")
+            self.assertEqual(res_unsandboxed["reason"], "headless_policy_denied")
+
             broker = acp_permissions.AcpPermissionBroker(
                 access="project-autonomous",
                 role="lead",
@@ -45,8 +63,9 @@ class SafeCommandAndBrokerTest(unittest.TestCase):
                 effective_cwd=str(proj),
                 extra_paths=[str(extra)],
                 escalation_policy="auto_in_project",
+                terminal_sandbox_enforced=True,
             )
-            # Allowlisted in-project command allowed autonomously
+            # Allowlisted in-project command allowed autonomously only when terminal_sandbox_enforced=True
             res = broker.evaluate({
                 "toolCall": {"kind": "execute", "rawInput": {"command": "./build.sh"}},
                 "options": opts,
@@ -63,6 +82,7 @@ class SafeCommandAndBrokerTest(unittest.TestCase):
                 effective_cwd=str(proj),
                 extra_paths=[str(extra)],
                 escalation_policy="auto_in_project",
+                terminal_sandbox_enforced=True,
                 headless=True,
             )
             for bad_cmd in (

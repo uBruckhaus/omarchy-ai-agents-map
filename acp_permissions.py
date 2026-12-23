@@ -250,6 +250,7 @@ class AcpPermissionBroker:
                  effective_cwd: str, headless: bool = False,
                  extra_paths: tuple[str, ...] | list[str] = (),
                  escalation_policy: str = "ask",
+                 terminal_sandbox_enforced: bool = False,
                  on_permission_change: Callable[[dict | None], None] | None = None,
                  escalation_timeout: float = 300.0):
         self.access = access
@@ -259,6 +260,7 @@ class AcpPermissionBroker:
         self.effective_cwd = effective_cwd
         self.extra_paths = tuple(p for p in (extra_paths or ()) if isinstance(p, str) and p.strip())
         self.escalation_policy = escalation_policy if escalation_policy in ("ask", "auto_in_project", "skip_and_report") else "ask"
+        self.terminal_sandbox_enforced = bool(terminal_sandbox_enforced)
         self.headless = bool(headless)
         self.on_permission_change = on_permission_change
         self.escalation_timeout = escalation_timeout
@@ -357,7 +359,9 @@ class AcpPermissionBroker:
             if _is_known_safe_command(cmd):
                 return {"response": self._wire_outcome("allow_once", options),
                         "decision": "allow_once", "reason": "safe_command_allowed"}
-            if self.access == "project-autonomous" and self.escalation_policy == "auto_in_project":
+            if (self.access == "project-autonomous"
+                    and self.escalation_policy == "auto_in_project"
+                    and self.terminal_sandbox_enforced):
                 if _is_project_confined_command(cmd, (self.effective_cwd, *self.extra_paths)):
                     return {"response": self._wire_outcome("allow_once", options),
                             "decision": "allow_once", "reason": "autonomous_project_allowed"}
