@@ -42,7 +42,7 @@ ACCESS_LEVEL_META = {
         "level": 3,
         "plain_label": "Work Independently in Project",
         "tech_label": "Project autonomous",
-        "summary": "Unattended inside the project (and any extra folders you pick). Still blocks sudo, system folders, and credentials.",
+        "summary": "Unattended inside a workspace-write OS sandbox (writes stay in the project folder; network stays off unless Allow push is enabled; host reads outside the project remain possible).",
         "for_whom": "Best for longer independent jobs in an isolated Git worktree with time & budget caps.",
     },
 }
@@ -153,7 +153,7 @@ def recommend_project_setup(goal_kind: str, hardware: dict | None = None,
             "access": "project-autonomous", "use_worktree": True, "timeout_minutes": 180, "budget_usd": 10.00,
             "escalation_policy": "auto_in_project",
             "title_hint": "Long independent build or refactor",
-            "plain_what": "Works independently in an isolated Git copy with time & spend caps; still blocks sudo and credentials.",
+            "plain_what": "Works independently in an isolated Git copy inside a workspace-write OS sandbox (writes stay in the project folder; network off unless Allow push is enabled; host reads outside the project remain possible) with time & spend caps.",
         },
         "private_local": {
             "access": "project-commands" if hw_tier in ("local_sweet_spot", "local_workstation") else "project-edit",
