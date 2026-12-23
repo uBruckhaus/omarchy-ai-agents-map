@@ -800,17 +800,27 @@ class ProjectsController:
             if rec.get("budget_usd") is not None:
                 self.max_budget_usd = float(rec["budget_usd"])
             self.escalation_policy = str(rec.get("escalation_policy") or "ask")
+            offline_goal = rec.get("goal_kind") == "private_local"
             team_rows = []
             for entry in (rec.get("suggested_team") or ()):
                 prof = self.profile(entry.get("agent"))
                 if not prof:
                     continue
+                if offline_goal and not (prof.get("local_providers") or ()):
+                    continue
                 modes = prof.get("access_modes") or ["read-only"]
                 want = entry.get("access") or "read-only"
                 chosen = want if want in modes else ("project-commands" if want == "project-autonomous" and "project-commands" in modes else modes[-1])
-                team_rows.append({"agent": prof["id"], "role": entry.get("role") or "lead",
-                                  "instructions": "", "access": chosen})
-            if team_rows:
+                row = {"agent": prof["id"], "role": entry.get("role") or "lead",
+                       "instructions": "", "access": chosen}
+                if offline_goal and prof.get("local_providers"):
+                    row["provider"] = str(prof["local_providers"][0])
+                team_rows.append(row)
+            if offline_goal:
+                # Never leave a cloud-backed default team in place for a promised 100% offline draft.
+                self.run_team = team_rows
+                self.team_version += 1
+            elif team_rows:
                 self.run_team = team_rows
                 self.team_version += 1
             self.adopt_version += 1

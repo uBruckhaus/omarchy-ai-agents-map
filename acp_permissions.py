@@ -167,12 +167,18 @@ _SHELL_WRAPPERS = frozenset({
 _SENSITIVE_PATH_PARTS = (".ssh", ".gnupg", ".aws", ".kube", "auth.json", ".credentials.json", "credentials.json")
 
 
+_AUTONOMOUS_EXTRA_PREFIXES = (
+    "rg", "fd", "ls", "find", "cat", "head", "tail", "wc", "diff", "mkdir", "touch",
+    "tools/test-changed", "./tools/test-changed", "./build.sh", "./install.sh",
+)
+
+
 def _is_project_confined_command(cmd: str, allowed_roots: tuple[str, ...]) -> bool:
-    """Strict confinement check for `project-autonomous` + `auto_in_project`:
-    rejects shell metacharacters, shell wrappers, inline code eval, tilde/sensitive paths,
-    and any path-like token that escapes `allowed_roots`."""
+    """Narrow allowlist + path-confinement check for `project-autonomous` + `auto_in_project`:
+    only permits curated safe/build/test/inspection prefixes (never arbitrary executables,
+    package installers, network URLs, shell wrappers, or paths escaping `allowed_roots`)."""
     trimmed = cmd.strip()
-    if not trimmed or any(tok in trimmed for tok in ("\n", "&&", "||", ";", "|", "`", "$(", ">", "<")):
+    if not trimmed or "://" in trimmed or any(tok in trimmed for tok in ("\n", "&&", "||", ";", "|", "`", "$(", ">", "<")):
         return False
     try:
         tokens = shlex.split(trimmed)
@@ -180,17 +186,24 @@ def _is_project_confined_command(cmd: str, allowed_roots: tuple[str, ...]) -> bo
         return False
     if not tokens:
         return False
+    # Must match either a curated safe prefix or a narrow in-project inspection/script prefix.
+    allowed_prefix = False
+    for prefix in (*_SAFE_COMMAND_PREFIXES, *_AUTONOMOUS_EXTRA_PREFIXES):
+        parts = prefix.split()
+        if tokens[:len(parts)] == parts:
+            allowed_prefix = True
+            break
+    if not allowed_prefix:
+        return False
     prog = os.path.basename(tokens[0]).lower()
     if prog in _SHELL_WRAPPERS:
         return False
-    # Reject inline eval flags on scripting runtimes (e.g. python3 -c, node -e, perl -e)
     for tok in tokens[1:]:
         flag = tok.split("=", 1)[0]
-        if flag in ("-c", "-e", "--eval", "--exec-path", "--config", "--config-env", "--git-dir", "--work-tree"):
+        if flag in _UNSAFE_ARG_FLAGS or flag in ("-c", "-e", "--eval"):
             return False
         if tok.startswith("~") or any(part in tok for part in _SENSITIVE_PATH_PARTS):
             return False
-        # Validate any path-like argument (or flag=path value) against allowed_roots
         candidate = tok.split("=", 1)[1] if (tok.startswith("-") and "=" in tok) else ("" if tok.startswith("-") else tok)
         if candidate and (candidate.startswith("/") or candidate.startswith("..") or "/" in candidate):
             ok = False

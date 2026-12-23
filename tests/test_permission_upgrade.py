@@ -46,15 +46,15 @@ class SafeCommandAndBrokerTest(unittest.TestCase):
                 extra_paths=[str(extra)],
                 escalation_policy="auto_in_project",
             )
-            # In-project custom script allowed autonomously
+            # Allowlisted in-project command allowed autonomously
             res = broker.evaluate({
-                "toolCall": {"kind": "execute", "rawInput": {"command": "./tools/custom-check.sh"}},
+                "toolCall": {"kind": "execute", "rawInput": {"command": "./build.sh"}},
                 "options": opts,
             })
             self.assertEqual(res["decision"], "allow_once")
             self.assertEqual(res["reason"], "autonomous_project_allowed")
 
-            # Shell wrappers / outside paths must NOT be auto-approved
+            # Arbitrary executables, pip install, URLs, shell wrappers & outside paths must NOT be auto-approved
             broker_headless = acp_permissions.AcpPermissionBroker(
                 access="project-autonomous",
                 role="lead",
@@ -65,7 +65,13 @@ class SafeCommandAndBrokerTest(unittest.TestCase):
                 escalation_policy="auto_in_project",
                 headless=True,
             )
-            for bad_cmd in ("sh -c 'cat ~/.ssh/id_rsa'", "cat /etc/passwd", f"cat {outside}/secret.txt"):
+            for bad_cmd in (
+                "sh -c 'cat ~/.ssh/id_rsa'",
+                "cat /etc/passwd",
+                f"cat {outside}/secret.txt",
+                "python3 -m pip install evil-pkg",
+                "curl https://example.com/script.sh",
+            ):
                 res_bad = broker_headless.evaluate({
                     "toolCall": {"kind": "execute", "rawInput": {"command": bad_cmd}},
                     "options": opts,

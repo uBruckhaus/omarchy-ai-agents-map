@@ -25,11 +25,19 @@ BarWidget {
     onFileChanged: reload()
     onLoaded: {
       try {
-        const data = JSON.parse(text())
-        root.activeCount = Math.max(0, Number(data.active) || 0)
-        root.attentionCount = Math.max(0, Number(data.attention) || 0)
-        root.liveTooltip = (typeof data.tooltip === "string" && data.tooltip.length > 0)
-          ? data.tooltip : "AI Agents Map"
+        const raw = text()
+        if (!raw || raw.length > 2048) {
+          root.activeCount = 0
+          root.attentionCount = 0
+          root.liveTooltip = "AI Agents Map"
+          return
+        }
+        const data = JSON.parse(raw)
+        root.activeCount = Math.max(0, Math.min(99, Number(data.active) || 0))
+        root.attentionCount = Math.max(0, Math.min(99, Number(data.attention) || 0))
+        const tip = (typeof data.tooltip === "string" && data.tooltip.length > 0)
+          ? data.tooltip.slice(0, 120) : "AI Agents Map"
+        root.liveTooltip = tip
       } catch (e) {
         root.activeCount = 0
         root.attentionCount = 0

@@ -131,7 +131,8 @@ main() {
     if [[ -n "$pid_file" ]] && command -v flock >/dev/null 2>&1; then
         local lock_file="${pid_file}.lock"
         if [[ ! -L "$lock_file" ]]; then
-            exec 9>"$lock_file" 2>/dev/null && flock -w 2 9 2>/dev/null || true
+            exec 9>"$lock_file" 2>/dev/null || exit 0
+            flock -w 2 9 2>/dev/null || exit 0
         fi
     fi
 
@@ -160,8 +161,8 @@ main() {
         fi
     done < <(pgrep -u "$USER_ID" -f "${CANONICAL_SCRIPT}" 2>/dev/null || true)
 
-    # Not running: start the popup in the background
-    "$PYTHON_BIN" "${CANONICAL_SCRIPT}" >/dev/null 2>&1 &
+    # Not running: start the popup in the background (close lock FD 9 so child never holds it)
+    "$PYTHON_BIN" "${CANONICAL_SCRIPT}" >/dev/null 2>&1 9>&- &
     local child_pid=$!
     st="$(get_proc_starttime "$child_pid")"
     [[ -n "$pid_file" ]] && write_pid_file "$pid_file" "${child_pid}:${st}"
