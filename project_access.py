@@ -52,8 +52,8 @@ AGENT_ENFORCEMENT = {
               "detail": "Kernel-enforced workspace-write sandbox; blocks writes outside the project and blocks network unless enabled."},
     "claude": {"kind": "tool-allowlist", "label": "Tool allowlist",
                "detail": "CLI restricts allowed tools and command patterns; pair with an isolated Git worktree for long runs."},
-    "agy": {"kind": "os-sandbox", "label": "OS sandbox",
-            "detail": "Runs commands inside its terminal sandbox with workspace confinement and command allow rules."},
+    "agy": {"kind": "tool-allowlist", "label": "Sandbox + allowlist",
+            "detail": "Runs in its terminal sandbox with a curated command allowlist; allowed install commands can write outside the project (excluded from autonomous CLI mode)."},
     "gemini": {"kind": "os-sandbox", "label": "OS sandbox",
                "detail": "Supports sandboxed execution and policy rules; verify installed CLI flags before unattended runs."},
     "copilot": {"kind": "tool-allowlist", "label": "Tool allowlist",
@@ -182,14 +182,14 @@ def recommend_project_setup(goal_kind: str, hardware: dict | None = None,
             pool = sandboxed + others
         else:
             # No installed agent enforces an OS filesystem sandbox for unattended CLI runs:
-            # disable unattended autonomous mode and present supervised Build & Test instead.
+            # disable unattended autonomous mode and present Build & Test (curated allowlist) instead.
             pool = others
             chosen["access"] = "project-commands"
-            chosen["escalation_policy"] = "ask"
+            chosen["escalation_policy"] = "skip_and_report"
             chosen["plain_what"] = (
                 "No installed agent enforces an OS filesystem sandbox for unattended runs — "
-                "using supervised Build & Test mode (curated command allowlist; other commands "
-                "require approval or are denied) in an isolated Git copy."
+                "using Build & Test mode (curated command allowlist; other commands are denied "
+                "and reported in Left Undone) in an isolated Git copy."
             )
     else:
         pool = [a for a in cloud_order if a in agents] or list(agents)

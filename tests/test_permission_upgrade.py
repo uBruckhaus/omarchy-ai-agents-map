@@ -229,7 +229,7 @@ class ProjectSetupAdvisorTest(unittest.TestCase):
             installed_agents=["claude", "copilot"],
         )
         self.assertEqual(rec["recommended_access"], "project-commands")
-        self.assertEqual(rec["escalation_policy"], "ask")
+        self.assertEqual(rec["escalation_policy"], "skip_and_report")
         self.assertEqual(rec["suggested_team"][0]["agent"], "claude")
         self.assertEqual(rec["suggested_team"][0]["access"], "project-commands")
 

@@ -149,15 +149,15 @@ def open_setup_dialog(host, ctrl, initial_goal: str = "code_feature"):
         tech = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         tech.set_margin_top(6)
         tech.append(parts.label(
-            f"access={rec['recommended_access']} · escalation={rec['escalation_policy']} · "
+            f"access={rec['recommended_access']} · acp_escalation={rec['escalation_policy']} · "
             f"worktree={'on' if rec['use_worktree'] else 'off'} · runtime={rec['preferred_runtime']}",
             ("monospace", "am-project-small"), wrap=True))
         tech.append(parts.label(
             _("Unattended autonomous mode (project-autonomous) is only enabled for agents with an OS-enforced "
               "workspace sandbox (such as Codex workspace-write). Agents without OS filesystem isolation "
-              "(such as Claude Code or Copilot) stay in supervised Build & Test mode (curated command allowlist; "
-              "other commands require approval or are denied). Need Level 4 Full Machine Access? "
-              "That is available in Maprisma Desktop."),
+              "(such as Claude Code or Copilot) stay in Build & Test mode (curated command allowlist; "
+              "other commands are denied and reported in Left Undone; interactive approval applies on ACP). "
+              "Need Level 4 Full Machine Access? That is available in Maprisma Desktop."),
             ("am-project-small", "am-project-dim"), wrap=True))
         exp.set_child(tech)
         summary_box.append(exp)
