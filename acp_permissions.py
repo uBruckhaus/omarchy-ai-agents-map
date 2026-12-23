@@ -351,20 +351,24 @@ class AcpPermissionBroker:
             if _PRIVILEGE_ESCAPE_RE.search(cmd):
                 return {"response": self._wire_outcome("deny", options),
                         "decision": "deny", "reason": "command_forbidden"}
+            unattended_ok = (self.access == "project-commands"
+                             or (self.access == "project-autonomous" and self.terminal_sandbox_enforced))
             if _GIT_PUSH_RE.search(cmd):
-                dec = "allow_once" if self.allow_push else "deny"
-                return {"response": self._wire_outcome(dec, options),
-                        "decision": dec,
-                        "reason": "push_allowed" if dec == "allow_once" else "git_push_disabled"}
-            if _is_known_safe_command(cmd):
+                if not self.allow_push:
+                    return {"response": self._wire_outcome("deny", options),
+                            "decision": "deny", "reason": "git_push_disabled"}
+                if unattended_ok:
+                    return {"response": self._wire_outcome("allow_once", options),
+                            "decision": "allow_once", "reason": "push_allowed"}
+            elif unattended_ok and _is_known_safe_command(cmd):
                 return {"response": self._wire_outcome("allow_once", options),
                         "decision": "allow_once", "reason": "safe_command_allowed"}
-            if (self.access == "project-autonomous"
-                    and self.escalation_policy == "auto_in_project"
-                    and self.terminal_sandbox_enforced):
-                if _is_project_confined_command(cmd, (self.effective_cwd, *self.extra_paths)):
-                    return {"response": self._wire_outcome("allow_once", options),
-                            "decision": "allow_once", "reason": "autonomous_project_allowed"}
+            elif (self.access == "project-autonomous"
+                  and self.escalation_policy == "auto_in_project"
+                  and self.terminal_sandbox_enforced
+                  and _is_project_confined_command(cmd, (self.effective_cwd, *self.extra_paths))):
+                return {"response": self._wire_outcome("allow_once", options),
+                        "decision": "allow_once", "reason": "autonomous_project_allowed"}
             if self.escalation_policy == "skip_and_report":
                 return {"response": self._wire_outcome("deny", options),
                         "decision": "deny", "reason": "skipped_unattended"}
