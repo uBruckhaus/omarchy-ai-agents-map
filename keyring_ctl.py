@@ -14,6 +14,7 @@ backup so Undo can still restore it.
 
 import os
 import re
+import selectors
 import shutil
 import subprocess
 import time
@@ -22,7 +23,7 @@ SERVICE = "ai-agents-map"
 TIMEOUT_SECONDS = 5
 MAX_LOOKUP_BYTES = 64 * 1024
 MAX_SEARCH_BYTES = 256 * 1024
-MAX_STDERR_BYTES = 16 * 1024
+MAX_STDERR_BYTES = 64 * 1024
 ATTR_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,127}$")
 KEYRING_URI_RE = re.compile(
@@ -81,28 +82,59 @@ def _require_secret_tool() -> str:
 
 
 def _run_bounded(cmd: list[str], *, input_text: str | None = None,
-                 max_stdout: int = MAX_LOOKUP_BYTES) -> tuple[int, str, str]:
-    """Run secret-tool with bounded stdout/stderr and a strict timeout."""
+                 max_stdout: int = MAX_LOOKUP_BYTES,
+                 max_stderr: int = MAX_STDERR_BYTES) -> tuple[int, str, str]:
+    """Run secret-tool with incremental bounded reads on stdout/stderr and a shared deadline."""
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
+    assert proc.stdout is not None and proc.stderr is not None
+    if input_text is not None and proc.stdin is not None:
+        try:
+            proc.stdin.write(input_text.encode("utf-8"))
+        except BrokenPipeError:
+            pass
+        finally:
+            proc.stdin.close()
+
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, ("out", max_stdout))
+    sel.register(proc.stderr, selectors.EVENT_READ, ("err", max_stderr))
+    bufs = {"out": bytearray(), "err": bytearray()}
+    deadline = time.monotonic() + TIMEOUT_SECONDS
     try:
-        out_b, err_b = proc.communicate(
-            input=input_text.encode("utf-8") if input_text is not None else None,
-            timeout=TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-        raise
-    if len(out_b) > max_stdout:
-        raise KeyringError(f"Keyring output exceeded {max_stdout} bytes limit.")
-    out = out_b.decode("utf-8", errors="replace")
-    err = err_b[:MAX_STDERR_BYTES].decode("utf-8", errors="replace")
-    return proc.returncode, out, err
+        while sel.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                proc.kill()
+                proc.wait()
+                raise subprocess.TimeoutExpired(cmd, TIMEOUT_SECONDS)
+            for key, _ in sel.select(timeout=remaining):
+                name, limit = key.data
+                chunk = os.read(key.fileobj.fileno(), 4096)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+                bufs[name].extend(chunk)
+                if len(bufs[name]) > limit:
+                    proc.kill()
+                    proc.wait()
+                    raise KeyringError(f"Keyring output exceeded {limit} bytes limit.")
+        remaining = max(0.05, deadline - time.monotonic())
+        code = proc.wait(timeout=remaining)
+    finally:
+        sel.close()
+        proc.stdout.close()
+        proc.stderr.close()
+
+    return (
+        code,
+        bufs["out"].decode("utf-8", errors="replace"),
+        bufs["err"].decode("utf-8", errors="replace"),
+    )
 
 
 def store(provider: str, entry: str, secret: str, label: str = "") -> str:
@@ -168,6 +200,7 @@ def list_entries() -> list[dict]:
         code, out, err = _run_bounded(
             [tool, "search", "--all", "service", SERVICE],
             max_stdout=MAX_SEARCH_BYTES,
+            max_stderr=MAX_SEARCH_BYTES,
         )
     except subprocess.TimeoutExpired as exc:
         raise KeyringError(
@@ -175,14 +208,16 @@ def list_entries() -> list[dict]:
         ) from exc
     except OSError as exc:
         raise KeyringError(f"Keyring search failed: {exc}") from exc
-    if code == 1 and err.strip():
-        detail = err.strip().splitlines()
-        raise KeyringError(f"Keyring search failed: {detail[-1][:160]}")
+    # Upstream secret-tool writes item attributes to stderr (and secrets to stdout).
+    entries = _parse_search_output(err + "\n" + out)
     if code not in (0, 1):
         detail = err.strip().splitlines()
         msg = detail[-1][:160] if detail else f"exit code {code}"
         raise KeyringError(f"Keyring search failed: {msg}")
-    return _parse_search_output(out)
+    if code == 1 and not entries and any(line.startswith("secret-tool:") for line in err.splitlines()):
+        detail = err.strip().splitlines()
+        raise KeyringError(f"Keyring search failed: {detail[-1][:160]}")
+    return entries
 
 
 def _parse_search_output(text: str) -> list[dict]:

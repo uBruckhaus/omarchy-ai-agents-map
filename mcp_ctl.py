@@ -516,8 +516,12 @@ def plan(agent: str, name: str, sources=(), remove: bool = False, entry: dict | 
             raise ValueError(f"{agent}: keyring references are unsupported for {entry['transport']} servers")
         if tier == "wrapper":
             entry = wrap_keyring_entry(entry)
-        old_own = normal(raw_entries(agent).get(name)) if result.connected else None
-        result.secrets = _secrets(entry) + (_secrets(old_own) if old_own else [])
+        extra_secrets = []
+        for raw in raw_entries(agent).values():
+            other = normal(raw)
+            if other is not None:
+                extra_secrets.extend(_secrets(other))
+        result.secrets = _secrets(entry) + extra_secrets
     else:
         _source, entry = entry_from([s for s in sources if s != agent], name)
         if entry is None:

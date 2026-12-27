@@ -157,6 +157,35 @@ class McpKeyringPlanTest(unittest.TestCase):
         ])
         self.assertEqual(needs[0].value, "")
 
+    def test_resolve_entry_requires_explicit_approval(self):
+        entry = {
+            "transport": "stdio",
+            "command": "npx",
+            "args": ["-y", "firecrawl-mcp"],
+            "env": {"FIRECRAWL_API_KEY": "keyring://ai-agents-map/firecrawl/FIRECRAWL_API_KEY"},
+            "url": "",
+            "headers": {},
+        }
+        with self.assertRaises(keyring_ctl.KeyringError):
+            keyring_ctl.resolve_entry(entry)
+        with self.assertRaises(keyring_ctl.KeyringError):
+            keyring_ctl.resolve_entry(entry, approved_refs=set())
+
+    def test_list_entries_parses_stderr_attributes(self):
+        stderr_sample = (
+            "[/org/freedesktop/secrets/collection/login/1]\n"
+            "label = AI Agents Map: github/GITHUB_TOKEN\n"
+            "attribute.service = ai-agents-map\n"
+            "attribute.provider = github\n"
+            "attribute.entry = GITHUB_TOKEN\n"
+        )
+        with mock.patch.dict(os.environ, {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/bus"}):
+            with mock.patch("shutil.which", return_value="/usr/bin/secret-tool"):
+                with mock.patch.object(keyring_ctl, "_run_bounded", return_value=(0, "secret = hidden\n", stderr_sample)):
+                    entries = keyring_ctl.list_entries()
+                    self.assertEqual(len(entries), 1)
+                    self.assertEqual(entries[0]["ref"], "keyring://ai-agents-map/github/GITHUB_TOKEN")
+
 
 class McpKeyringExecTest(unittest.TestCase):
     def test_wrapper_injects_env_into_child_only(self):

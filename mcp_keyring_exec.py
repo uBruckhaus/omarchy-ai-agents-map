@@ -11,9 +11,11 @@ execs the target MCP server without writing secrets to disk or argv.
 
 import os
 import re
+import selectors
 import shutil
 import subprocess
 import sys
+import time
 
 SERVICE = "ai-agents-map"
 TIMEOUT_SECONDS = 5
@@ -48,20 +50,44 @@ def _lookup(var: str, ref: str) -> str:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        out_b, _err_b = proc.communicate(timeout=TIMEOUT_SECONDS)
+        assert proc.stdout is not None and proc.stderr is not None
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ, ("out", 64 * 1024))
+        sel.register(proc.stderr, selectors.EVENT_READ, ("err", 16 * 1024))
+        bufs = {"out": bytearray(), "err": bytearray()}
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        try:
+            while sel.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    proc.kill()
+                    proc.wait()
+                    raise subprocess.TimeoutExpired(tool, TIMEOUT_SECONDS)
+                for key, _ in sel.select(timeout=remaining):
+                    name, limit = key.data
+                    chunk = os.read(key.fileobj.fileno(), 4096)
+                    if not chunk:
+                        sel.unregister(key.fileobj)
+                        continue
+                    bufs[name].extend(chunk)
+                    if len(bufs[name]) > limit:
+                        proc.kill()
+                        proc.wait()
+                        _fail(f"lookup output too large for {var} ({provider}/{entry})")
+            code = proc.wait(timeout=max(0.05, deadline - time.monotonic()))
+        finally:
+            sel.close()
+            proc.stdout.close()
+            proc.stderr.close()
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
         _fail(
             f"lookup timed out after {TIMEOUT_SECONDS}s for {var} ({provider}/{entry}); "
             "keyring may be locked or waiting on a prompt"
         )
     except OSError as exc:
         _fail(f"lookup failed for {var} ({provider}/{entry}): {exc}")
-    if len(out_b) > 64 * 1024:
-        _fail(f"lookup output too large for {var} ({provider}/{entry})")
-    secret = out_b.decode("utf-8", errors="replace").rstrip("\r\n")
-    if proc.returncode != 0 or not secret:
+    secret = bufs["out"].decode("utf-8", errors="replace").rstrip("\r\n")
+    if code != 0 or not secret:
         _fail(
             f"lookup failed for {var} ({provider}/{entry}): entry not found or keyring locked"
         )
