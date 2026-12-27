@@ -59,7 +59,7 @@ def fetch(url: str, max_bytes: int = 2 * 1024 * 1024, timeout: float = 20, redir
         if not re.fullmatch(r"[A-Za-z0-9-]{1,100}", str(name)):
             raise FetchError("not a header name")
         config.append(f"header = {_quote(f'{name}: {value}')}")
-    argv = ["curl", "--disable", "--globoff", "--config", "-", "--silent", "--show-error"] + ([] if errors else ["--fail"]) + [
+    argv = ["curl", "--config", "-", "--silent", "--show-error"] + ([] if errors else ["--fail"]) + [
             "--proto", "=https" if not (local or user_url) else "=http,https",
             "--max-time", str(int(timeout)), "--max-filesize", str(max_bytes),
             "--user-agent", "ai-agents-map"]

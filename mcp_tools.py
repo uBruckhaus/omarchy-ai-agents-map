@@ -22,7 +22,6 @@ import subprocess
 import time
 from pathlib import Path
 import ai_core
-import keyring_ctl
 
 HOME = Path.home()
 CACHE_DIR = HOME / ".cache/ai-agents-map/mcp-tools"
@@ -209,15 +208,11 @@ class _Http:
 
 # --- asking -------------------------------------------------------------------------------------
 
-def ask(entry: dict, approved_refs: set[str] | None = None) -> dict:
+def ask(entry: dict) -> dict:
     """{"tools": [...], "prompts": [...], "server": "name version"} from a
     server (mcp_ctl.normal entry). Raises on any failure."""
     if entry["transport"] == "sse":
         raise RuntimeError("an SSE server: not asked")
-    bad_env = [k for k in (entry.get("env") or {}) if k.upper() in keyring_ctl.BLOCKED_ENV_VARS]
-    if bad_env:
-        raise ValueError(f"Refusing {', '.join(bad_env)} in MCP server environment")
-    entry = keyring_ctl.resolve_entry(entry, approved_refs=approved_refs)
     link = _Stdio(entry) if entry["transport"] == "stdio" else _Http(entry)
     try:
         link.send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -279,6 +274,7 @@ def ask_and_keep(name: str, entry: dict, identity: str = "") -> dict:
         result = {"status": "ok", "checked": now, **ask(entry)}
     except Exception as error:          # any odd server: a failed ask, never a dead worker
         result = {"status": "failed", "checked": now, "error": str(error)[:300]}
+    import ai_core
     try:
         kept = {**result, "identity": identity} if identity else result
         ai_core.atomic_write(cache_file(name), json.dumps(kept, ensure_ascii=False, indent=1))   # 0600, no links followed

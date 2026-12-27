@@ -6,7 +6,6 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 import ai_core
 import connect
 import harnesses
-import keyring_ctl
 import mcp_advice
 import mcp_catalog
 import mcp_ctl
@@ -1522,10 +1521,6 @@ class McpPages:
 
     def fill_add_form(self, name, kind, command, url, pairs, needs, source):
         self.add_filling = True
-        self.add_form_gen = getattr(self, "add_form_gen", 0) + 1
-        self.keyring_saving_fields = set()
-        self.keyring_saving_refs = set()
-        self.keyring_blocked_fields = set()
         self.add_name.set_text(name)
         self.add_kind.set_selected(kind)
         self.add_command.set_text(command)
@@ -1540,30 +1535,10 @@ class McpPages:
                               placeholder_text=need.hint or (_("needed") if need.required else _("optional")))
             entry.connect("changed", lambda *_: self.add_changed())
             self.guard_text_field(entry)
-            control = entry
-            if need.secret:
-                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, hexpand=True)
-                row_box.append(entry)
-                save_btn = Gtk.Button(label=_("Save to keyring"),
-                                      tooltip_text=_("Store this secret once in Linux Secret Service and keep only its reference"))
-                save_btn.add_css_class("flat")
-                save_btn.connect("clicked", lambda b, e=entry, n=need: self._store_need_in_keyring(b, e, n))
-                pick_btn = Gtk.MenuButton(label=_("Keyring"),
-                                          tooltip_text=_("Reuse an existing entry from Linux Secret Service"))
-                pick_btn.add_css_class("flat")
-                self._bind_keyring_menu(pick_btn, entry)
-                row_box.append(save_btn)
-                row_box.append(pick_btn)
-                entry.connect("changed", lambda e, sb=save_btn, fn=need.name: (
-                    getattr(self, "keyring_blocked_fields", set()).discard(fn),
-                    setattr(sb, "_confirm_state", None),
-                    e.set_visibility(keyring_ctl.is_ref(e.get_text().strip())),
-                ))
-                control = row_box
             label = _(need.description) if need.name.startswith("arg:") else need.name
             hint = _(need.description) if need.description and not need.name.startswith("arg:") else ""
             hint = (hint + " · " if hint else "") + (_("needed") if need.required else _("optional"))
-            self.setting_line(box, label[:40], hint, control)
+            self.setting_line(box, label[:40], hint, entry)
             entry.set_halign(Gtk.Align.FILL)
             self.add_need_entries[need.name] = (entry, need)
         self.add_source.set_label(source)
@@ -1573,147 +1548,6 @@ class McpPages:
                                   _("Tick the agents, then Test or Add."))
         self.add_timer and GLib.source_remove(self.add_timer)
         self.add_timer = GLib.timeout_add(1500, self.update_add_preview)    # the hint first, then why Add is off
-
-    def _keyring_provider_slug(self) -> str:
-        raw = self.add_name.get_text().strip() or "mcp"
-        slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw).strip("-")[:64]
-        return slug or "mcp"
-
-    def _keyring_entry_slug(self, name: str) -> str:
-        slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", name).strip("-")[:64]
-        return slug or "secret"
-
-    def _store_need_in_keyring(self, button: Gtk.Button, entry: Gtk.Entry, need):
-        secret = entry.get_text()
-        if not secret.strip():
-            self.add_status.set_label("⚠ " + _("Enter a secret first before saving to the keyring."))
-            return
-        if keyring_ctl.is_ref(secret.strip()):
-            self.add_status.set_label(_("Already using keyring reference: {0}").format(secret.strip()))
-            return
-        provider = self._keyring_provider_slug()
-        item_name = self._keyring_entry_slug(need.name)
-        target_ref = keyring_ctl.make_ref(provider, item_name)
-        saving_refs = getattr(self, "keyring_saving_refs", set())
-        if target_ref in saving_refs:
-            return
-        gen = getattr(self, "add_form_gen", 0)
-        confirm_overwrite = getattr(button, "_confirm_state", None) == (gen, target_ref, secret)
-        saving_fields = getattr(self, "keyring_saving_fields", set())
-        saving_fields.add(need.name)
-        self.keyring_saving_fields = saving_fields
-        getattr(self, "keyring_blocked_fields", set()).discard(need.name)
-        saving_refs.add(target_ref)
-        self.keyring_saving_refs = saving_refs
-        self.add_ok.set_sensitive(False)
-        button.set_sensitive(False)
-        self.add_status.set_label(_("Saving to keyring…"))
-
-        def work():
-            with keyring_ctl.store_lock(target_ref):
-                try:
-                    if not confirm_overwrite:
-                        existing = keyring_ctl.list_entries()
-                        if any(x["ref"] == target_ref for x in existing):
-                            return None, "exists"
-                    ref = keyring_ctl.store(provider, item_name, secret, label=f"AI Agents Map: {provider}/{item_name}")
-                    return ref, ""
-                except (keyring_ctl.KeyringError, ValueError) as error:
-                    return None, str(error)
-
-        def done(ref, error):
-            button.set_sensitive(True)
-            if getattr(self, "add_form_gen", 0) != gen:
-                return False
-            getattr(self, "keyring_saving_fields", set()).discard(need.name)
-            getattr(self, "keyring_saving_refs", set()).discard(target_ref)
-            if error == "exists":
-                button._confirm_state = (gen, target_ref, secret)
-                blocked = getattr(self, "keyring_blocked_fields", set())
-                blocked.add(need.name)
-                self.keyring_blocked_fields = blocked
-                self.add_ok.set_sensitive(False)
-                self.add_status.set_label("⚠ " + _("Keyring entry {0} already exists; click Save to keyring again to overwrite.").format(target_ref))
-                return False
-            button._confirm_state = None
-            if error:
-                blocked = getattr(self, "keyring_blocked_fields", set())
-                blocked.add(need.name)
-                self.keyring_blocked_fields = blocked
-                self.add_ok.set_sensitive(False)
-                self.add_status.set_label("⚠ " + error)
-                return False
-            if entry.get_text() == secret:
-                entry.set_text(ref)
-                entry.set_visibility(True)
-            self.add_status.set_label(_("Saved to keyring: {0}").format(ref))
-            self.add_changed()
-            return False
-
-        threading.Thread(target=lambda: GLib.idle_add(done, *work()), daemon=True).start()
-
-    def _bind_keyring_menu(self, button: Gtk.MenuButton, entry: Gtk.Entry):
-        popover = Gtk.Popover()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        box.set_margin_top(6)
-        box.set_margin_bottom(6)
-        box.set_margin_start(6)
-        box.set_margin_end(6)
-        popover.set_child(box)
-        button.set_popover(popover)
-
-        def populate(*_args):
-            while (child := box.get_first_child()) is not None:
-                box.remove(child)
-            box.append(Gtk.Label(label=_("Loading keyring entries…"), xalign=0))
-
-            def work():
-                try:
-                    return keyring_ctl.list_entries(), ""
-                except keyring_ctl.KeyringError as error:
-                    return [], str(error)
-
-            def done(entries, error):
-                while (child := box.get_first_child()) is not None:
-                    box.remove(child)
-                if error:
-                    box.append(Gtk.Label(label=error, wrap=True, max_width_chars=42, xalign=0))
-                    return False
-                if not entries:
-                    box.append(Gtk.Label(label=_("No AI Agents Map keyring entries found yet."), xalign=0))
-                    return False
-                for item in entries[:30]:
-                    btn = Gtk.Button(label=f"{item['provider']} / {item['entry']}")
-                    btn.add_css_class("flat")
-                    btn.set_tooltip_text(item["ref"])
-                    def choose(_b, ref=item["ref"]):
-                        entry.set_text(ref)
-                        entry.set_visibility(True)
-                        popover.popdown()
-                        self.add_changed()
-                    btn.connect("clicked", choose)
-                    box.append(btn)
-                return False
-
-            threading.Thread(target=lambda: GLib.idle_add(done, *work()), daemon=True).start()
-
-        popover.connect("show", populate)
-
-    def _keyring_tier_summary(self, entry: dict, agents: list) -> tuple[str, bool]:
-        if not keyring_ctl.has_refs(entry):
-            return "", False
-        names = self.agent_names()
-        tiers = {"native": [], "wrapper": [], "unsupported": []}
-        for agent in agents:
-            tiers[mcp_ctl.keyring_tier(agent, entry)].append(names.get(agent, agent))
-        lines = []
-        if tiers["native"]:
-            lines.append(_("Keyring (native reference): {0} — stores only the keyring URI.").format(", ".join(tiers["native"])))
-        if tiers["wrapper"]:
-            lines.append(_("Keyring (runtime lookup wrapper): {0} — runs mcp_keyring_exec.py (secret-tool lookup, 5s timeout) and injects env vars into the child process only.").format(", ".join(tiers["wrapper"])))
-        if tiers["unsupported"]:
-            lines.append(_("Keyring (unsupported): {0} — cannot resolve keyring references for {1} servers; plaintext will not be written.").format(", ".join(tiers["unsupported"]), entry.get("transport", "")))
-        return "\n".join(lines), bool(tiers["unsupported"])
 
     # The form ------------------------------------------------------------------------------------
 
@@ -1746,7 +1580,7 @@ class McpPages:
                     if not need.required and not values[name]]
         values = {k: v for k, v in values.items() if v}
         missing = [need.description if name.startswith("arg:") else name
-                   for name, (_entry, need) in self.add_need_entries.items() if need.required and not values.get(name)]
+                   for name, (entry, need) in self.add_need_entries.items() if need.required and not values[name]]
         if missing:
             raise ValueError(_("Fill in: {0}").format(", ".join(missing)))
         kind = self.add_kind.get_selected()
@@ -1781,23 +1615,12 @@ class McpPages:
         if leaked := mcp_registry.secret_in_args(entry, secrets):
             raise ValueError(_("{0} would be on the command line, where other users of this PC can read it.")
                              .format(", ".join(leaked)))
-        if any(f"{{{s}}}" in entry.get("url", "") for s in secrets):
-            raise ValueError(_("Secret fields cannot be placed inside the server URL."))
-        if any(keyring_ctl.contains_ref(v) for v in (entry.get("url", ""),)):
-            raise ValueError(_("Keyring references cannot be placed inside the server URL."))
         entry = mcp_registry.drop_unfilled(mcp_registry.fill(entry, values), optional)
         # Optional fields left empty: their {placeholders} go.
         entry["env"] = {k: v for k, v in entry["env"].items() if not re.fullmatch(r"\{[^}]+\}", v)}
         entry["headers"] = {k: v for k, v in entry["headers"].items() if not re.fullmatch(r"\{[^}]+\}", v)}
         if mcp_registry.unfilled(entry):
             raise ValueError(_("Fill in: {0}").format(", ".join(mcp_registry.unfilled(entry))))
-        # Reject any keyring:// reference not explicitly supplied in a user field.
-        user_refs = {v for v in values.values() if keyring_ctl.is_ref(v)}
-        for _k, v in keyring_ctl.entry_refs(entry)["env"] + keyring_ctl.entry_refs(entry)["headers"]:
-            if v not in user_refs:
-                raise ValueError(_("Keyring references must be selected explicitly by the user."))
-        if any(keyring_ctl.contains_ref(a) for a in entry.get("args", [])):
-            raise ValueError(_("Keyring references cannot be placed on command-line arguments."))
         return mcp_ctl.check_entry(entry)
 
     def new_mcp_plan(self):
@@ -1812,37 +1635,26 @@ class McpPages:
 
     def update_add_preview(self):
         self.add_timer = 0
-        tier_note = ""
         try:
-            entry = self.new_mcp_entry()
-            agents = [c for c, check in self.add_checks.items() if check.get_active()]
-            tier_note, has_unsupported = self._keyring_tier_summary(entry, agents)
             plan_now, _entry, agents = self.new_mcp_plan()
             name = self.add_name.get_text().strip()
             taken = [self.agent_names().get(a, a) for a in agents if mcp_ctl.is_connected(a, name)]
             text = plan_now.diff() or _("Nothing changes: it is set up like this already.")
             if taken:
                 text = _("Replaces the server {0} of {1}.").format(name, ", ".join(taken)) + "\n\n" + text
-            if tier_note:
-                text = tier_note + "\n\n" + text
             if (self.add_from or {}).get("appimage"):
                 text = self.add_source.get_label().split("\n")[0] + "\n\n" + text
-            self.add_ok.set_sensitive(
-                not plan_now.empty()
-                and not has_unsupported
-                and not getattr(self, "keyring_saving_fields", set())
-                and not getattr(self, "keyring_blocked_fields", set())
-            )
+            self.add_ok.set_sensitive(not plan_now.empty())
             self.add_ok.set_tooltip_text(None)
-            if self.add_status.get_label().startswith("⚠") and not getattr(self, "keyring_blocked_fields", set()):
+            if self.add_status.get_label().startswith("⚠"):
                 self.add_status.set_label("")
         except (OSError, ValueError) as error:
-            text = (tier_note + "\n\n" if tier_note else "") + str(error)
+            text = str(error)
             self.add_ok.set_sensitive(False)
             # Why Add is off, right under the button (the preview is further down).
-            self.add_ok.set_tooltip_text(str(error))
+            self.add_ok.set_tooltip_text(text)
             if getattr(self, "add_tab", "") != "installed":     # Installed has no form
-                self.add_status.set_label("⚠ " + str(error))
+                self.add_status.set_label("⚠ " + text)
         self.add_preview.get_buffer().set_text(text)
         self.update_add_test()
         return False
@@ -1866,17 +1678,10 @@ class McpPages:
         except ValueError as error:
             self.add_status.set_label(str(error))
             return
-        approved_refs = {
-            v for _k, v in keyring_ctl.entry_refs(entry)["env"] + keyring_ctl.entry_refs(entry)["headers"]
-            if keyring_ctl.is_ref(v)
-        }
         found = (self.add_from or {})
         self.add_status.set_label(_("Asking the server…"))
         self.add_testing = True
         self.add_test.set_sensitive(False)
-
-        gen = getattr(self, "add_form_gen", 0)
-        server_label = self.add_name.get_text()
 
         def work():
             temp = None
@@ -1886,10 +1691,10 @@ class McpPages:
                     # Not unpacked yet: its usr/bin into a temporary folder, removed below.
                     temp, folder = mcp_scan.unpack_bin(Path(found["appimage"]))
                     run = {**entry, "command": str(folder / found["inner"])}
-                result = mcp_tools.ask(run, approved_refs=approved_refs)
+                result = mcp_tools.ask(run)
                 text = ngettext("Works: {1} offers 1 tool.", "Works: {1} offers {0} tools.", len(result["tools"])) \
-                    .format(len(result["tools"]), result["server"] or server_label)
-            except (OSError, ValueError, RuntimeError, TimeoutError, RecursionError) as error:
+                    .format(len(result["tools"]), result["server"] or self.add_name.get_text())
+            except (OSError, ValueError, RuntimeError, TimeoutError) as error:
                 text = _("Does not answer: {0}").format(error)
             finally:
                 if temp is not None:
@@ -1897,8 +1702,6 @@ class McpPages:
             GLib.idle_add(done, text)
 
         def done(text):
-            if getattr(self, "add_form_gen", 0) != gen:
-                return False
             self.add_testing = False
             self.update_add_test()
             self.add_status.set_label(text)
@@ -1935,8 +1738,6 @@ class McpPages:
         self.write_new_mcp()
 
     def write_new_mcp(self):
-        if getattr(self, "keyring_saving_fields", set()) or getattr(self, "keyring_blocked_fields", set()):
-            return
         if not self.rule_allows("install", "mcp", self.add_name.get_text().strip()):
             self.add_ok.set_sensitive(True)
             return

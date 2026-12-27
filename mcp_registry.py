@@ -26,7 +26,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 import ai_core
-import keyring_ctl
 
 API = "https://registry.modelcontextprotocol.io/v0/servers"
 TIMEOUT = 45                # its search often takes 10 s or more
@@ -103,11 +102,6 @@ MAX_PLACEHOLDERS = 10
 MAX_FIELDS = 40
 
 
-def _safe_default(text: str, limit: int = 500) -> str:
-    value = _s(text, limit)
-    return "" if keyring_ctl.contains_ref(value) else value
-
-
 def _inner_needs(item: dict, value: str) -> list:
     """The {placeholders} in a value such as "Bearer {api_key}": one field each (the registry's
     "variables" describe them)."""
@@ -118,7 +112,7 @@ def _inner_needs(item: dict, value: str) -> list:
         needs.append(Need(name, _s(info.get("description")) or _s(item.get("description")) or name,
                           info.get("isRequired") is True or item.get("isRequired") is True,
                           info.get("isSecret") is True or item.get("isSecret") is True,
-                          _safe_default(info.get("default") or "", 500)))
+                          _s(info.get("default") or "", 500)))
     return needs
 
 
@@ -128,7 +122,7 @@ def _needs_env(items) -> list:
         # A str name, all of it (re.match's $ would let a trailing newline through).
         if isinstance(item, dict) and isinstance(item.get("name"), str) \
                 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,127}", item["name"]):
-            value = _safe_default(item.get("default") or item.get("value") or "", 500)
+            value = _s(item.get("default") or item.get("value") or "", 500)
             needs.append(Need(item["name"], _s(item.get("description")), item.get("isRequired") is True,
                               item.get("isSecret") is True, value, inner=_inner_needs(item, value)))
     return needs[:40]
@@ -151,7 +145,7 @@ def _arguments(items) -> tuple[list, list] | None:
     for number, item in enumerate(items if isinstance(items, list) else []):
         if not isinstance(item, dict):
             continue
-        value = _safe_default(item.get("value") or item.get("default") or "", 500)
+        value = _s(item.get("value") or item.get("default") or "", 500)
         name = _s(item.get("name"), 80)
         if not value and item.get("isRequired"):
             key = f"arg:{number}"
