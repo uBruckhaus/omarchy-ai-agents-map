@@ -209,12 +209,12 @@ class _Http:
 
 # --- asking -------------------------------------------------------------------------------------
 
-def ask(entry: dict) -> dict:
+def ask(entry: dict, approved_refs: set[str] | None = None) -> dict:
     """{"tools": [...], "prompts": [...], "server": "name version"} from a
     server (mcp_ctl.normal entry). Raises on any failure."""
     if entry["transport"] == "sse":
         raise RuntimeError("an SSE server: not asked")
-    entry = keyring_ctl.resolve_entry(entry)
+    entry = keyring_ctl.resolve_entry(entry, approved_refs=approved_refs)
     link = _Stdio(entry) if entry["transport"] == "stdio" else _Http(entry)
     try:
         link.send({"jsonrpc": "2.0", "id": 1, "method": "initialize",

@@ -431,7 +431,7 @@ def check_entry(entry: dict) -> dict:
 
 def _secrets(entry: dict) -> list:
     """Values the preview masks: env and headers (excluding opaque keyring:// refs),
-    and credentials in the url (user-info password, query values)."""
+    including JSON-escaped forms, and credentials in the url."""
     values = [v for v in list(entry["env"].values()) + list(entry["headers"].values())
               if not keyring_ctl.is_ref(v)]
     if entry.get("url"):
@@ -442,7 +442,14 @@ def _secrets(entry: dict) -> list:
             values += [v for _k, v in parse_qsl(parts.query, keep_blank_values=True)]
         except ValueError:
             pass
-    return [v for v in values if len(v) >= 4]
+    out = []
+    for v in values:
+        if len(v) >= 4:
+            out.append(v)
+            escaped = json.dumps(v)[1:-1]
+            if escaped != v:
+                out.append(escaped)
+    return out
 
 
 WRAPPER_PATH = str(Path(__file__).resolve().parent / "mcp_keyring_exec.py")

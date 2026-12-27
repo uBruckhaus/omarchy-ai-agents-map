@@ -767,6 +767,15 @@ the backup and Undo), and the agent is told the same context. A context you set 
   LLM's port). From settings it takes names, model ids, folders and addresses; it never
   opens credential files (`auth.json`, `.credentials.json`). MCP server entries are read whole so
   they can be copied to another agent; their environment and header values are never shown.
+- **Linux Secret Service (`secret-tool` / session D-Bus, optional)**: when adding an MCP server,
+  secret fields offer **Save to keyring** and **Keyring** (pick an existing `service=ai-agents-map`
+  entry). Lookups and stores use a 5 s timeout with bounded output. For `stdio` servers, agent
+  configs store only a runtime lookup wrapper (`mcp_keyring_exec.py`, which calls `secret-tool lookup`
+  at spawn time and injects env vars strictly into the child process) rather than plaintext secrets.
+  Remote `http`/`sse` headers or unsupported transports warn clearly in the preview and block apply
+  instead of writing plaintext. Replacing an existing plaintext server retains the prior file in
+  Undo's backup so Undo can restore it. Removing the plugin stops `mcp_keyring_exec.py` from running
+  unless you switch those MCP entries back or remove them first.
 - **Used from outside the map** reads, every 2 s while the window is open and for 1.5 s of that
   (100 ms apart, since a request holds its connection for a moment only), while the GPU is busy
   (a local LLM that answers keeps it busy; with a model loaded outside the GPU's memory, or no busy

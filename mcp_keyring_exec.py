@@ -42,20 +42,25 @@ def _lookup(var: str, ref: str) -> str:
             "(DBUS_SESSION_BUS_ADDRESS is unset; unlock your keyring or run inside a desktop session)"
         )
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [tool, "lookup", "service", SERVICE, "provider", provider, "entry", entry],
-            text=True,
-            capture_output=True,
-            timeout=TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
+        out_b, _err_b = proc.communicate(timeout=TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
         _fail(
             f"lookup timed out after {TIMEOUT_SECONDS}s for {var} ({provider}/{entry}); "
             "keyring may be locked or waiting on a prompt"
         )
     except OSError as exc:
         _fail(f"lookup failed for {var} ({provider}/{entry}): {exc}")
-    secret = proc.stdout.rstrip("\r\n")
+    if len(out_b) > 64 * 1024:
+        _fail(f"lookup output too large for {var} ({provider}/{entry})")
+    secret = out_b.decode("utf-8", errors="replace").rstrip("\r\n")
     if proc.returncode != 0 or not secret:
         _fail(
             f"lookup failed for {var} ({provider}/{entry}): entry not found or keyring locked"

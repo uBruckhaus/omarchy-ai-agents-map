@@ -1522,6 +1522,9 @@ class McpPages:
 
     def fill_add_form(self, name, kind, command, url, pairs, needs, source):
         self.add_filling = True
+        self.add_form_gen = getattr(self, "add_form_gen", 0) + 1
+        self.keyring_saving = 0
+        self.keyring_saving_refs = set()
         self.add_name.set_text(name)
         self.add_kind.set_selected(kind)
         self.add_command.set_text(command)
@@ -1576,17 +1579,25 @@ class McpPages:
         return slug or "secret"
 
     def _store_need_in_keyring(self, button: Gtk.Button, entry: Gtk.Entry, need):
-        secret = entry.get_text().strip()
-        if not secret:
+        secret = entry.get_text()
+        if not secret.strip():
             self.add_status.set_label("⚠ " + _("Enter a secret first before saving to the keyring."))
             return
-        if keyring_ctl.is_ref(secret):
-            self.add_status.set_label(_("Already using keyring reference: {0}").format(secret))
+        if keyring_ctl.is_ref(secret.strip()):
+            self.add_status.set_label(_("Already using keyring reference: {0}").format(secret.strip()))
             return
         provider = self._keyring_provider_slug()
         item_name = self._keyring_entry_slug(need.name)
         target_ref = keyring_ctl.make_ref(provider, item_name)
+        saving_refs = getattr(self, "keyring_saving_refs", set())
+        if target_ref in saving_refs:
+            return
         confirm_overwrite = getattr(button, "_confirm_ref", None) == target_ref
+        gen = getattr(self, "add_form_gen", 0)
+        self.keyring_saving = getattr(self, "keyring_saving", 0) + 1
+        saving_refs.add(target_ref)
+        self.keyring_saving_refs = saving_refs
+        self.add_ok.set_sensitive(False)
         button.set_sensitive(False)
         self.add_status.set_label(_("Saving to keyring…"))
 
@@ -1602,17 +1613,24 @@ class McpPages:
                 return None, str(error)
 
         def done(ref, error):
+            self.keyring_saving = max(0, getattr(self, "keyring_saving", 1) - 1)
+            getattr(self, "keyring_saving_refs", set()).discard(target_ref)
             button.set_sensitive(True)
+            if getattr(self, "add_form_gen", 0) != gen:
+                return False
             if error == "exists":
                 button._confirm_ref = target_ref
                 self.add_status.set_label("⚠ " + _("Keyring entry {0} already exists; click Save to keyring again to overwrite.").format(target_ref))
+                self.update_add_preview()
                 return False
             button._confirm_ref = None
             if error:
                 self.add_status.set_label("⚠ " + error)
+                self.update_add_preview()
                 return False
-            entry.set_text(ref)
-            entry.set_visibility(True)
+            if entry.get_text() == secret:
+                entry.set_text(ref)
+                entry.set_visibility(True)
             self.add_status.set_label(_("Saved to keyring: {0}").format(ref))
             self.add_changed()
             return False
@@ -1754,6 +1772,13 @@ class McpPages:
         entry["headers"] = {k: v for k, v in entry["headers"].items() if not re.fullmatch(r"\{[^}]+\}", v)}
         if mcp_registry.unfilled(entry):
             raise ValueError(_("Fill in: {0}").format(", ".join(mcp_registry.unfilled(entry))))
+        # Reject any keyring:// reference not explicitly supplied in a user field.
+        user_refs = {v for v in values.values() if keyring_ctl.is_ref(v)}
+        for _k, v in keyring_ctl.entry_refs(entry)["env"] + keyring_ctl.entry_refs(entry)["headers"]:
+            if v not in user_refs:
+                raise ValueError(_("Keyring references must be selected explicitly by the user."))
+        if any(keyring_ctl.contains_ref(a) for a in entry.get("args", [])):
+            raise ValueError(_("Keyring references cannot be placed on command-line arguments."))
         return mcp_ctl.check_entry(entry)
 
     def new_mcp_plan(self):
@@ -1783,7 +1808,11 @@ class McpPages:
                 text = tier_note + "\n\n" + text
             if (self.add_from or {}).get("appimage"):
                 text = self.add_source.get_label().split("\n")[0] + "\n\n" + text
-            self.add_ok.set_sensitive(not plan_now.empty() and not has_unsupported)
+            self.add_ok.set_sensitive(
+                not plan_now.empty()
+                and not has_unsupported
+                and getattr(self, "keyring_saving", 0) == 0
+            )
             self.add_ok.set_tooltip_text(None)
             if self.add_status.get_label().startswith("⚠"):
                 self.add_status.set_label("")
@@ -1817,6 +1846,10 @@ class McpPages:
         except ValueError as error:
             self.add_status.set_label(str(error))
             return
+        approved_refs = {
+            v for _k, v in keyring_ctl.entry_refs(entry)["env"] + keyring_ctl.entry_refs(entry)["headers"]
+            if keyring_ctl.is_ref(v)
+        }
         found = (self.add_from or {})
         self.add_status.set_label(_("Asking the server…"))
         self.add_testing = True
@@ -1830,10 +1863,10 @@ class McpPages:
                     # Not unpacked yet: its usr/bin into a temporary folder, removed below.
                     temp, folder = mcp_scan.unpack_bin(Path(found["appimage"]))
                     run = {**entry, "command": str(folder / found["inner"])}
-                result = mcp_tools.ask(run)
+                result = mcp_tools.ask(run, approved_refs=approved_refs)
                 text = ngettext("Works: {1} offers 1 tool.", "Works: {1} offers {0} tools.", len(result["tools"])) \
                     .format(len(result["tools"]), result["server"] or self.add_name.get_text())
-            except (OSError, ValueError, RuntimeError, TimeoutError) as error:
+            except (OSError, ValueError, RuntimeError, TimeoutError, RecursionError) as error:
                 text = _("Does not answer: {0}").format(error)
             finally:
                 if temp is not None:
@@ -1877,6 +1910,8 @@ class McpPages:
         self.write_new_mcp()
 
     def write_new_mcp(self):
+        if getattr(self, "keyring_saving", 0) > 0:
+            return
         if not self.rule_allows("install", "mcp", self.add_name.get_text().strip()):
             self.add_ok.set_sensitive(True)
             return

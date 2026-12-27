@@ -5,18 +5,24 @@ Secrets are stored in the user's keyring with structured attributes:
     provider = <server or provider name>
     entry = <credential or field name>
 
-Saved agent configs, diff previews, and undo backups store only the opaque
-reference URI ``keyring://ai-agents-map/<provider>/<entry>`` (or a runtime
-lookup wrapper command for stdio servers), never the secret itself.
+New keyring-backed agent configs, diff previews, and their backups store only
+the opaque reference URI ``keyring://ai-agents-map/<provider>/<entry>`` (or a
+runtime lookup wrapper command for stdio servers), never the secret itself.
+Replacing an existing plaintext server retains the previous file in Undo's
+backup so Undo can still restore it.
 """
 
 import os
 import re
 import shutil
 import subprocess
+import time
 
 SERVICE = "ai-agents-map"
 TIMEOUT_SECONDS = 5
+MAX_LOOKUP_BYTES = 64 * 1024
+MAX_SEARCH_BYTES = 256 * 1024
+MAX_STDERR_BYTES = 16 * 1024
 ATTR_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,127}$")
 KEYRING_URI_RE = re.compile(
@@ -74,6 +80,31 @@ def _require_secret_tool() -> str:
     return tool
 
 
+def _run_bounded(cmd: list[str], *, input_text: str | None = None,
+                 max_stdout: int = MAX_LOOKUP_BYTES) -> tuple[int, str, str]:
+    """Run secret-tool with bounded stdout/stderr and a strict timeout."""
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        out_b, err_b = proc.communicate(
+            input=input_text.encode("utf-8") if input_text is not None else None,
+            timeout=TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise
+    if len(out_b) > max_stdout:
+        raise KeyringError(f"Keyring output exceeded {max_stdout} bytes limit.")
+    out = out_b.decode("utf-8", errors="replace")
+    err = err_b[:MAX_STDERR_BYTES].decode("utf-8", errors="replace")
+    return proc.returncode, out, err
+
+
 def store(provider: str, entry: str, secret: str, label: str = "") -> str:
     """Store a secret in Linux Secret Service via stdin and return its reference URI."""
     ref = make_ref(provider, entry)
@@ -82,7 +113,7 @@ def store(provider: str, entry: str, secret: str, label: str = "") -> str:
     tool = _require_secret_tool()
     display_label = (label or f"AI Agents Map: {provider}/{entry}").replace("\n", " ").replace("\r", " ")[:120]
     try:
-        proc = subprocess.run(
+        code, _out, err = _run_bounded(
             [
                 tool, "store",
                 "--label", display_label,
@@ -90,10 +121,8 @@ def store(provider: str, entry: str, secret: str, label: str = "") -> str:
                 "provider", provider,
                 "entry", entry,
             ],
-            input=secret,
-            text=True,
-            capture_output=True,
-            timeout=TIMEOUT_SECONDS,
+            input_text=secret,
+            max_stdout=MAX_STDERR_BYTES,
         )
     except subprocess.TimeoutExpired as exc:
         raise KeyringError(
@@ -101,23 +130,21 @@ def store(provider: str, entry: str, secret: str, label: str = "") -> str:
         ) from exc
     except OSError as exc:
         raise KeyringError(f"Keyring store failed: {exc}") from exc
-    if proc.returncode != 0:
-        detail = (proc.stderr or "").strip().splitlines()
-        msg = detail[-1][:160] if detail else f"exit code {proc.returncode}"
+    if code != 0:
+        detail = err.strip().splitlines()
+        msg = detail[-1][:160] if detail else f"exit code {code}"
         raise KeyringError(f"Keyring store failed for {provider}/{entry}: {msg}")
     return ref
 
 
 def lookup(ref: str) -> str:
-    """Look up a secret by its keyring URI with a short timeout."""
+    """Look up a secret by its keyring URI with a short timeout and bounded output."""
     provider, entry = parse_ref(ref)
     tool = _require_secret_tool()
     try:
-        proc = subprocess.run(
+        code, out, err = _run_bounded(
             [tool, "lookup", "service", SERVICE, "provider", provider, "entry", entry],
-            text=True,
-            capture_output=True,
-            timeout=TIMEOUT_SECONDS,
+            max_stdout=MAX_LOOKUP_BYTES,
         )
     except subprocess.TimeoutExpired as exc:
         raise KeyringError(
@@ -126,9 +153,9 @@ def lookup(ref: str) -> str:
         ) from exc
     except OSError as exc:
         raise KeyringError(f"Keyring lookup failed for {provider}/{entry}: {exc}") from exc
-    secret = proc.stdout.rstrip("\r\n")
-    if proc.returncode != 0 or not secret:
-        detail = (proc.stderr or "").strip().splitlines()
+    secret = out.rstrip("\r\n")
+    if code != 0 or not secret:
+        detail = err.strip().splitlines()
         msg = detail[-1][:160] if detail else "entry not found or keyring locked"
         raise KeyringError(f"Keyring lookup failed for {provider}/{entry}: {msg}")
     return secret
@@ -138,11 +165,9 @@ def list_entries() -> list[dict]:
     """List existing ai-agents-map keyring entries without reading secret values."""
     tool = _require_secret_tool()
     try:
-        proc = subprocess.run(
+        code, out, err = _run_bounded(
             [tool, "search", "--all", "service", SERVICE],
-            text=True,
-            capture_output=True,
-            timeout=TIMEOUT_SECONDS,
+            max_stdout=MAX_SEARCH_BYTES,
         )
     except subprocess.TimeoutExpired as exc:
         raise KeyringError(
@@ -150,11 +175,14 @@ def list_entries() -> list[dict]:
         ) from exc
     except OSError as exc:
         raise KeyringError(f"Keyring search failed: {exc}") from exc
-    if proc.returncode not in (0, 1):
-        detail = (proc.stderr or "").strip().splitlines()
-        msg = detail[-1][:160] if detail else f"exit code {proc.returncode}"
+    if code == 1 and err.strip():
+        detail = err.strip().splitlines()
+        raise KeyringError(f"Keyring search failed: {detail[-1][:160]}")
+    if code not in (0, 1):
+        detail = err.strip().splitlines()
+        msg = detail[-1][:160] if detail else f"exit code {code}"
         raise KeyringError(f"Keyring search failed: {msg}")
-    return _parse_search_output(proc.stdout)
+    return _parse_search_output(out)
 
 
 def _parse_search_output(text: str) -> list[dict]:
@@ -217,10 +245,22 @@ def has_refs(entry: dict) -> bool:
     return bool(refs["env"] or refs["headers"] or args_have)
 
 
-def resolve_entry(entry: dict) -> dict:
-    """Return a copy of entry with exact keyring references resolved in memory (for live Test only)."""
+def resolve_entry(entry: dict, approved_refs: set[str] | None = None) -> dict:
+    """Return a copy of entry with approved keyring references resolved in memory (for live Test only)."""
     if not has_refs(entry):
         return entry
-    env = {k: lookup(v) if is_ref(v) else v for k, v in (entry.get("env") or {}).items()}
-    headers = {k: lookup(v) if is_ref(v) else v for k, v in (entry.get("headers") or {}).items()}
+    if approved_refs is None:
+        raise KeyringError("Keyring reference resolution requires explicit user authorization.")
+
+    def _resolve(v):
+        if is_ref(v):
+            if v not in approved_refs:
+                raise KeyringError(f"Unapproved keyring reference: {v}")
+            return lookup(v)
+        if contains_ref(v):
+            raise KeyringError("Embedded keyring references are not supported.")
+        return v
+
+    env = {k: _resolve(v) for k, v in (entry.get("env") or {}).items()}
+    headers = {k: _resolve(v) for k, v in (entry.get("headers") or {}).items()}
     return {**entry, "env": env, "headers": headers}
