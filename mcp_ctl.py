@@ -16,6 +16,7 @@ be readable by other accounts in /proc/<pid>/cmdline.
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import cast
 
@@ -23,6 +24,7 @@ import agent_profiles
 import connect
 import harnesses
 import ai_core
+import keyring_ctl
 
 HOME = Path.home()
 
@@ -428,9 +430,10 @@ def check_entry(entry: dict) -> dict:
 
 
 def _secrets(entry: dict) -> list:
-    """Values the preview masks: env and headers, and credentials in the url
-    (user-info password, query values)."""
-    values = list(entry["env"].values()) + list(entry["headers"].values())
+    """Values the preview masks: env and headers (excluding opaque keyring:// refs),
+    and credentials in the url (user-info password, query values)."""
+    values = [v for v in list(entry["env"].values()) + list(entry["headers"].values())
+              if not keyring_ctl.is_ref(v)]
     if entry.get("url"):
         from urllib.parse import parse_qsl, urlsplit
         try:
@@ -440,6 +443,50 @@ def _secrets(entry: dict) -> list:
         except ValueError:
             pass
     return [v for v in values if len(v) >= 4]
+
+
+WRAPPER_PATH = str(Path(__file__).resolve().parent / "mcp_keyring_exec.py")
+
+
+def keyring_tier(agent: str, entry: dict) -> str:
+    """Return 'native', 'wrapper', 'unsupported', or 'none' for keyring refs in entry."""
+    if not keyring_ctl.has_refs(entry):
+        return "none"
+    if not supported(agent):
+        return "unsupported"
+    spec = _spec(agent)
+    if spec is not None and getattr(spec, "keyring_native", False):
+        return "native"
+    refs = keyring_ctl.entry_refs(entry)
+    args_have = any(keyring_ctl.contains_ref(a) for a in (entry.get("args") or []))
+    if (
+        entry.get("transport") == "stdio"
+        and not refs["headers"]
+        and not args_have
+        and all(keyring_ctl.is_ref(v) for _k, v in refs["env"])
+    ):
+        return "wrapper"
+    return "unsupported"
+
+
+def wrap_keyring_entry(entry: dict, wrapper_path: str | None = None) -> dict:
+    """Rewrite a stdio entry with keyring env refs to invoke mcp_keyring_exec.py."""
+    if entry.get("transport") != "stdio":
+        return entry
+    refs = keyring_ctl.entry_refs(entry)["env"]
+    if not refs:
+        return entry
+    plain_env = {k: v for k, v in entry["env"].items() if not keyring_ctl.is_ref(v)}
+    wrapper = wrapper_path or WRAPPER_PATH
+    ref_args = []
+    for key, uri in sorted(refs):
+        ref_args.extend(["--ref", f"{key}={uri}"])
+    return {
+        **entry,
+        "command": sys.executable or "python3",
+        "args": [wrapper, *ref_args, "--", entry["command"], *entry["args"]],
+        "env": plain_env,
+    }
 
 
 def plan(agent: str, name: str, sources=(), remove: bool = False, entry: dict | None = None,
@@ -457,7 +504,13 @@ def plan(agent: str, name: str, sources=(), remove: bool = False, entry: dict | 
         result.secrets = _secrets(own) if own else []
     elif entry is not None:
         entry = check_entry(entry)
-        result.secrets = _secrets(entry)
+        tier = keyring_tier(agent, entry)
+        if tier == "unsupported":
+            raise ValueError(f"{agent}: keyring references are unsupported for {entry['transport']} servers")
+        if tier == "wrapper":
+            entry = wrap_keyring_entry(entry)
+        old_own = normal(raw_entries(agent).get(name)) if result.connected else None
+        result.secrets = _secrets(entry) + (_secrets(old_own) if old_own else [])
     else:
         _source, entry = entry_from([s for s in sources if s != agent], name)
         if entry is None:

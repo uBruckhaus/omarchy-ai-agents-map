@@ -6,6 +6,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 import ai_core
 import connect
 import harnesses
+import keyring_ctl
 import mcp_advice
 import mcp_catalog
 import mcp_ctl
@@ -1535,10 +1536,26 @@ class McpPages:
                               placeholder_text=need.hint or (_("needed") if need.required else _("optional")))
             entry.connect("changed", lambda *_: self.add_changed())
             self.guard_text_field(entry)
+            control = entry
+            if need.secret:
+                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, hexpand=True)
+                row_box.append(entry)
+                save_btn = Gtk.Button(label=_("Save to keyring"),
+                                      tooltip_text=_("Store this secret once in Linux Secret Service and keep only its reference"))
+                save_btn.add_css_class("flat")
+                save_btn.connect("clicked", lambda b, e=entry, n=need: self._store_need_in_keyring(b, e, n))
+                pick_btn = Gtk.MenuButton(label=_("Keyring"),
+                                          tooltip_text=_("Reuse an existing entry from Linux Secret Service"))
+                pick_btn.add_css_class("flat")
+                self._bind_keyring_menu(pick_btn, entry)
+                row_box.append(save_btn)
+                row_box.append(pick_btn)
+                entry.connect("changed", lambda e: e.set_visibility(keyring_ctl.is_ref(e.get_text().strip())))
+                control = row_box
             label = _(need.description) if need.name.startswith("arg:") else need.name
             hint = _(need.description) if need.description and not need.name.startswith("arg:") else ""
             hint = (hint + " · " if hint else "") + (_("needed") if need.required else _("optional"))
-            self.setting_line(box, label[:40], hint, entry)
+            self.setting_line(box, label[:40], hint, control)
             entry.set_halign(Gtk.Align.FILL)
             self.add_need_entries[need.name] = (entry, need)
         self.add_source.set_label(source)
@@ -1548,6 +1565,122 @@ class McpPages:
                                   _("Tick the agents, then Test or Add."))
         self.add_timer and GLib.source_remove(self.add_timer)
         self.add_timer = GLib.timeout_add(1500, self.update_add_preview)    # the hint first, then why Add is off
+
+    def _keyring_provider_slug(self) -> str:
+        raw = self.add_name.get_text().strip() or "mcp"
+        slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw).strip("-")[:64]
+        return slug or "mcp"
+
+    def _keyring_entry_slug(self, name: str) -> str:
+        slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", name).strip("-")[:64]
+        return slug or "secret"
+
+    def _store_need_in_keyring(self, button: Gtk.Button, entry: Gtk.Entry, need):
+        secret = entry.get_text().strip()
+        if not secret:
+            self.add_status.set_label("⚠ " + _("Enter a secret first before saving to the keyring."))
+            return
+        if keyring_ctl.is_ref(secret):
+            self.add_status.set_label(_("Already using keyring reference: {0}").format(secret))
+            return
+        provider = self._keyring_provider_slug()
+        item_name = self._keyring_entry_slug(need.name)
+        target_ref = keyring_ctl.make_ref(provider, item_name)
+        confirm_overwrite = getattr(button, "_confirm_ref", None) == target_ref
+        button.set_sensitive(False)
+        self.add_status.set_label(_("Saving to keyring…"))
+
+        def work():
+            try:
+                if not confirm_overwrite:
+                    existing = keyring_ctl.list_entries()
+                    if any(x["ref"] == target_ref for x in existing):
+                        return None, "exists"
+                ref = keyring_ctl.store(provider, item_name, secret, label=f"AI Agents Map: {provider}/{item_name}")
+                return ref, ""
+            except (keyring_ctl.KeyringError, ValueError) as error:
+                return None, str(error)
+
+        def done(ref, error):
+            button.set_sensitive(True)
+            if error == "exists":
+                button._confirm_ref = target_ref
+                self.add_status.set_label("⚠ " + _("Keyring entry {0} already exists; click Save to keyring again to overwrite.").format(target_ref))
+                return False
+            button._confirm_ref = None
+            if error:
+                self.add_status.set_label("⚠ " + error)
+                return False
+            entry.set_text(ref)
+            entry.set_visibility(True)
+            self.add_status.set_label(_("Saved to keyring: {0}").format(ref))
+            self.add_changed()
+            return False
+
+        threading.Thread(target=lambda: GLib.idle_add(done, *work()), daemon=True).start()
+
+    def _bind_keyring_menu(self, button: Gtk.MenuButton, entry: Gtk.Entry):
+        popover = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+        box.set_margin_start(6)
+        box.set_margin_end(6)
+        popover.set_child(box)
+        button.set_popover(popover)
+
+        def populate(*_args):
+            while (child := box.get_first_child()) is not None:
+                box.remove(child)
+            box.append(Gtk.Label(label=_("Loading keyring entries…"), xalign=0))
+
+            def work():
+                try:
+                    return keyring_ctl.list_entries(), ""
+                except keyring_ctl.KeyringError as error:
+                    return [], str(error)
+
+            def done(entries, error):
+                while (child := box.get_first_child()) is not None:
+                    box.remove(child)
+                if error:
+                    box.append(Gtk.Label(label=error, wrap=True, max_width_chars=42, xalign=0))
+                    return False
+                if not entries:
+                    box.append(Gtk.Label(label=_("No AI Agents Map keyring entries found yet."), xalign=0))
+                    return False
+                for item in entries[:30]:
+                    btn = Gtk.Button(label=f"{item['provider']} / {item['entry']}")
+                    btn.add_css_class("flat")
+                    btn.set_tooltip_text(item["ref"])
+                    def choose(_b, ref=item["ref"]):
+                        entry.set_text(ref)
+                        entry.set_visibility(True)
+                        popover.popdown()
+                        self.add_changed()
+                    btn.connect("clicked", choose)
+                    box.append(btn)
+                return False
+
+            threading.Thread(target=lambda: GLib.idle_add(done, *work()), daemon=True).start()
+
+        popover.connect("show", populate)
+
+    def _keyring_tier_summary(self, entry: dict, agents: list) -> tuple[str, bool]:
+        if not keyring_ctl.has_refs(entry):
+            return "", False
+        names = self.agent_names()
+        tiers = {"native": [], "wrapper": [], "unsupported": []}
+        for agent in agents:
+            tiers[mcp_ctl.keyring_tier(agent, entry)].append(names.get(agent, agent))
+        lines = []
+        if tiers["native"]:
+            lines.append(_("Keyring (native reference): {0} — stores only the keyring URI.").format(", ".join(tiers["native"])))
+        if tiers["wrapper"]:
+            lines.append(_("Keyring (runtime lookup wrapper): {0} — runs mcp_keyring_exec.py (secret-tool lookup, 5s timeout) and injects env vars into the child process only.").format(", ".join(tiers["wrapper"])))
+        if tiers["unsupported"]:
+            lines.append(_("Keyring (unsupported): {0} — cannot resolve keyring references for {1} servers; plaintext will not be written.").format(", ".join(tiers["unsupported"]), entry.get("transport", "")))
+        return "\n".join(lines), bool(tiers["unsupported"])
 
     # The form ------------------------------------------------------------------------------------
 
@@ -1635,26 +1768,32 @@ class McpPages:
 
     def update_add_preview(self):
         self.add_timer = 0
+        tier_note = ""
         try:
+            entry = self.new_mcp_entry()
+            agents = [c for c, check in self.add_checks.items() if check.get_active()]
+            tier_note, has_unsupported = self._keyring_tier_summary(entry, agents)
             plan_now, _entry, agents = self.new_mcp_plan()
             name = self.add_name.get_text().strip()
             taken = [self.agent_names().get(a, a) for a in agents if mcp_ctl.is_connected(a, name)]
             text = plan_now.diff() or _("Nothing changes: it is set up like this already.")
             if taken:
                 text = _("Replaces the server {0} of {1}.").format(name, ", ".join(taken)) + "\n\n" + text
+            if tier_note:
+                text = tier_note + "\n\n" + text
             if (self.add_from or {}).get("appimage"):
                 text = self.add_source.get_label().split("\n")[0] + "\n\n" + text
-            self.add_ok.set_sensitive(not plan_now.empty())
+            self.add_ok.set_sensitive(not plan_now.empty() and not has_unsupported)
             self.add_ok.set_tooltip_text(None)
             if self.add_status.get_label().startswith("⚠"):
                 self.add_status.set_label("")
         except (OSError, ValueError) as error:
-            text = str(error)
+            text = (tier_note + "\n\n" if tier_note else "") + str(error)
             self.add_ok.set_sensitive(False)
             # Why Add is off, right under the button (the preview is further down).
-            self.add_ok.set_tooltip_text(text)
+            self.add_ok.set_tooltip_text(str(error))
             if getattr(self, "add_tab", "") != "installed":     # Installed has no form
-                self.add_status.set_label("⚠ " + text)
+                self.add_status.set_label("⚠ " + str(error))
         self.add_preview.get_buffer().set_text(text)
         self.update_add_test()
         return False
