@@ -18,6 +18,7 @@ import selectors
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 SERVICE = "ai-agents-map"
@@ -33,9 +34,24 @@ KEYRING_URI_RE = re.compile(
 KEYRING_EMBEDDED_RE = re.compile(
     r"keyring://ai-agents-map/[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,64}"
 )
+BLOCKED_ENV_VARS = frozenset({
+    "PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "LD_PRELOAD", "LD_LIBRARY_PATH",
+})
+_STORE_LOCKS: dict[str, threading.Lock] = {}
+_STORE_LOCKS_GUARD = threading.Lock()
 
 
 class KeyringError(RuntimeError):
+    """Raised when Linux Secret Service cannot be reached or an entry fails."""
+
+
+def store_lock(ref: str) -> threading.Lock:
+    with _STORE_LOCKS_GUARD:
+        lock = _STORE_LOCKS.get(ref)
+        if lock is None:
+            lock = threading.Lock()
+            _STORE_LOCKS[ref] = lock
+        return lock
     """Raised when Linux Secret Service cannot be reached or an entry fails."""
 
 
@@ -313,6 +329,8 @@ def resolve_entry(entry: dict, approved_refs: set[str] | None = None) -> dict:
         return entry
     if approved_refs is None:
         raise KeyringError("Keyring reference resolution requires explicit user authorization.")
+    if entry.get("transport") != "stdio" or entry_refs(entry)["headers"]:
+        raise KeyringError(f"Keyring references are unsupported for {entry.get('transport', 'remote')} servers.")
 
     def _resolve(v):
         if is_ref(v):
@@ -324,5 +342,4 @@ def resolve_entry(entry: dict, approved_refs: set[str] | None = None) -> dict:
         return v
 
     env = {k: _resolve(v) for k, v in (entry.get("env") or {}).items()}
-    headers = {k: _resolve(v) for k, v in (entry.get("headers") or {}).items()}
-    return {**entry, "env": env, "headers": headers}
+    return {**entry, "env": env}

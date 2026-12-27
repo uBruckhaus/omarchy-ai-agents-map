@@ -214,6 +214,9 @@ def ask(entry: dict, approved_refs: set[str] | None = None) -> dict:
     server (mcp_ctl.normal entry). Raises on any failure."""
     if entry["transport"] == "sse":
         raise RuntimeError("an SSE server: not asked")
+    bad_env = [k for k in (entry.get("env") or {}) if k.upper() in keyring_ctl.BLOCKED_ENV_VARS]
+    if bad_env:
+        raise ValueError(f"Refusing {', '.join(bad_env)} in MCP server environment")
     entry = keyring_ctl.resolve_entry(entry, approved_refs=approved_refs)
     link = _Stdio(entry) if entry["transport"] == "stdio" else _Http(entry)
     try:

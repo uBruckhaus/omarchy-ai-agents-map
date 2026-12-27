@@ -1523,9 +1523,9 @@ class McpPages:
     def fill_add_form(self, name, kind, command, url, pairs, needs, source):
         self.add_filling = True
         self.add_form_gen = getattr(self, "add_form_gen", 0) + 1
-        self.keyring_saving = 0
+        self.keyring_saving_fields = set()
         self.keyring_saving_refs = set()
-        self.keyring_blocked = False
+        self.keyring_blocked_fields = set()
         self.add_name.set_text(name)
         self.add_kind.set_selected(kind)
         self.add_command.set_text(command)
@@ -1554,8 +1554,8 @@ class McpPages:
                 self._bind_keyring_menu(pick_btn, entry)
                 row_box.append(save_btn)
                 row_box.append(pick_btn)
-                entry.connect("changed", lambda e, sb=save_btn: (
-                    setattr(self, "keyring_blocked", False),
+                entry.connect("changed", lambda e, sb=save_btn, fn=need.name: (
+                    getattr(self, "keyring_blocked_fields", set()).discard(fn),
                     setattr(sb, "_confirm_state", None),
                     e.set_visibility(keyring_ctl.is_ref(e.get_text().strip())),
                 ))
@@ -1597,10 +1597,12 @@ class McpPages:
         saving_refs = getattr(self, "keyring_saving_refs", set())
         if target_ref in saving_refs:
             return
-        confirm_overwrite = getattr(button, "_confirm_state", None) == (gen, target_ref, secret)
         gen = getattr(self, "add_form_gen", 0)
-        self.keyring_saving = getattr(self, "keyring_saving", 0) + 1
-        self.keyring_blocked = False
+        confirm_overwrite = getattr(button, "_confirm_state", None) == (gen, target_ref, secret)
+        saving_fields = getattr(self, "keyring_saving_fields", set())
+        saving_fields.add(need.name)
+        self.keyring_saving_fields = saving_fields
+        getattr(self, "keyring_blocked_fields", set()).discard(need.name)
         saving_refs.add(target_ref)
         self.keyring_saving_refs = saving_refs
         self.add_ok.set_sensitive(False)
@@ -1608,31 +1610,36 @@ class McpPages:
         self.add_status.set_label(_("Saving to keyring…"))
 
         def work():
-            try:
-                if not confirm_overwrite:
-                    existing = keyring_ctl.list_entries()
-                    if any(x["ref"] == target_ref for x in existing):
-                        return None, "exists"
-                ref = keyring_ctl.store(provider, item_name, secret, label=f"AI Agents Map: {provider}/{item_name}")
-                return ref, ""
-            except (keyring_ctl.KeyringError, ValueError) as error:
-                return None, str(error)
+            with keyring_ctl.store_lock(target_ref):
+                try:
+                    if not confirm_overwrite:
+                        existing = keyring_ctl.list_entries()
+                        if any(x["ref"] == target_ref for x in existing):
+                            return None, "exists"
+                    ref = keyring_ctl.store(provider, item_name, secret, label=f"AI Agents Map: {provider}/{item_name}")
+                    return ref, ""
+                except (keyring_ctl.KeyringError, ValueError) as error:
+                    return None, str(error)
 
         def done(ref, error):
             button.set_sensitive(True)
             if getattr(self, "add_form_gen", 0) != gen:
                 return False
-            self.keyring_saving = max(0, getattr(self, "keyring_saving", 1) - 1)
+            getattr(self, "keyring_saving_fields", set()).discard(need.name)
             getattr(self, "keyring_saving_refs", set()).discard(target_ref)
             if error == "exists":
                 button._confirm_state = (gen, target_ref, secret)
-                self.keyring_blocked = True
+                blocked = getattr(self, "keyring_blocked_fields", set())
+                blocked.add(need.name)
+                self.keyring_blocked_fields = blocked
                 self.add_ok.set_sensitive(False)
                 self.add_status.set_label("⚠ " + _("Keyring entry {0} already exists; click Save to keyring again to overwrite.").format(target_ref))
                 return False
             button._confirm_state = None
             if error:
-                self.keyring_blocked = True
+                blocked = getattr(self, "keyring_blocked_fields", set())
+                blocked.add(need.name)
+                self.keyring_blocked_fields = blocked
                 self.add_ok.set_sensitive(False)
                 self.add_status.set_label("⚠ " + error)
                 return False
@@ -1739,7 +1746,7 @@ class McpPages:
                     if not need.required and not values[name]]
         values = {k: v for k, v in values.items() if v}
         missing = [need.description if name.startswith("arg:") else name
-                   for name, (entry, need) in self.add_need_entries.items() if need.required and not values[name]]
+                   for name, (_entry, need) in self.add_need_entries.items() if need.required and not values.get(name)]
         if missing:
             raise ValueError(_("Fill in: {0}").format(", ".join(missing)))
         kind = self.add_kind.get_selected()
@@ -1823,11 +1830,11 @@ class McpPages:
             self.add_ok.set_sensitive(
                 not plan_now.empty()
                 and not has_unsupported
-                and getattr(self, "keyring_saving", 0) == 0
-                and not getattr(self, "keyring_blocked", False)
+                and not getattr(self, "keyring_saving_fields", set())
+                and not getattr(self, "keyring_blocked_fields", set())
             )
             self.add_ok.set_tooltip_text(None)
-            if self.add_status.get_label().startswith("⚠") and not getattr(self, "keyring_blocked", False):
+            if self.add_status.get_label().startswith("⚠") and not getattr(self, "keyring_blocked_fields", set()):
                 self.add_status.set_label("")
         except (OSError, ValueError) as error:
             text = (tier_note + "\n\n" if tier_note else "") + str(error)
@@ -1868,6 +1875,9 @@ class McpPages:
         self.add_testing = True
         self.add_test.set_sensitive(False)
 
+        gen = getattr(self, "add_form_gen", 0)
+        server_label = self.add_name.get_text()
+
         def work():
             temp = None
             try:
@@ -1878,7 +1888,7 @@ class McpPages:
                     run = {**entry, "command": str(folder / found["inner"])}
                 result = mcp_tools.ask(run, approved_refs=approved_refs)
                 text = ngettext("Works: {1} offers 1 tool.", "Works: {1} offers {0} tools.", len(result["tools"])) \
-                    .format(len(result["tools"]), result["server"] or self.add_name.get_text())
+                    .format(len(result["tools"]), result["server"] or server_label)
             except (OSError, ValueError, RuntimeError, TimeoutError, RecursionError) as error:
                 text = _("Does not answer: {0}").format(error)
             finally:
@@ -1887,6 +1897,8 @@ class McpPages:
             GLib.idle_add(done, text)
 
         def done(text):
+            if getattr(self, "add_form_gen", 0) != gen:
+                return False
             self.add_testing = False
             self.update_add_test()
             self.add_status.set_label(text)
@@ -1923,7 +1935,7 @@ class McpPages:
         self.write_new_mcp()
 
     def write_new_mcp(self):
-        if getattr(self, "keyring_saving", 0) > 0 or getattr(self, "keyring_blocked", False):
+        if getattr(self, "keyring_saving_fields", set()) or getattr(self, "keyring_blocked_fields", set()):
             return
         if not self.rule_allows("install", "mcp", self.add_name.get_text().strip()):
             self.add_ok.set_sensitive(True)
