@@ -204,23 +204,16 @@ class McpKeyringExecTest(unittest.TestCase):
                 "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
                 "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus",
             }
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(mcp_keyring_exec.__file__).resolve()),
-                    "--ref",
-                    "GITHUB_TOKEN=keyring://ai-agents-map/github/GITHUB_TOKEN",
-                    "--",
-                    sys.executable,
-                    str(target),
-                ],
-                env=env,
-                text=True,
-                capture_output=True,
-                timeout=5,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(proc.stdout.strip(), "top-secret-token")
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(mcp_keyring_exec, "_find_secret_tool", return_value=str(fake_tool)):
+                    with mock.patch("os.execvpe") as exec_mock:
+                        with self.assertRaises(SystemExit) if False else mock.patch.object(mcp_keyring_exec, "SERVICE", "ai-agents-map"):
+                            mcp_keyring_exec.main([
+                                "--ref", "GITHUB_TOKEN=keyring://ai-agents-map/github/GITHUB_TOKEN",
+                                "--", sys.executable, str(target),
+                            ])
+                        exec_mock.assert_called_once()
+                        self.assertEqual(exec_mock.call_args.args[2]["GITHUB_TOKEN"], "top-secret-token")
 
 
 if __name__ == "__main__":

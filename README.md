@@ -774,7 +774,8 @@ the backup and Undo), and the agent is told the same context. A context you set 
   at spawn time and injects env vars strictly into the child process) rather than plaintext secrets.
   Remote `http`/`sse` headers or unsupported transports warn clearly in the preview and block apply
   instead of writing plaintext. Replacing an existing plaintext server retains the prior file in
-  Undo's backup so Undo can restore it. Removing the plugin stops `mcp_keyring_exec.py` from running
+  Undo's backup (and any previously remembered entry in `~/.cache/ai-agents-map/mcp-servers.json`)
+  until removed or undone. Removing the plugin stops `mcp_keyring_exec.py` from running
   unless you switch those MCP entries back or remove them first.
 - **Used from outside the map** reads, every 2 s while the window is open and for 1.5 s of that
   (100 ms apart, since a request holds its connection for a moment only), while the GPU is busy

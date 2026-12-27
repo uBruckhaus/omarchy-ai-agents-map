@@ -1554,8 +1554,9 @@ class McpPages:
                 self._bind_keyring_menu(pick_btn, entry)
                 row_box.append(save_btn)
                 row_box.append(pick_btn)
-                entry.connect("changed", lambda e: (
+                entry.connect("changed", lambda e, sb=save_btn: (
                     setattr(self, "keyring_blocked", False),
+                    setattr(sb, "_confirm_state", None),
                     e.set_visibility(keyring_ctl.is_ref(e.get_text().strip())),
                 ))
                 control = row_box
@@ -1596,7 +1597,7 @@ class McpPages:
         saving_refs = getattr(self, "keyring_saving_refs", set())
         if target_ref in saving_refs:
             return
-        confirm_overwrite = getattr(button, "_confirm_ref", None) == target_ref
+        confirm_overwrite = getattr(button, "_confirm_state", None) == (gen, target_ref, secret)
         gen = getattr(self, "add_form_gen", 0)
         self.keyring_saving = getattr(self, "keyring_saving", 0) + 1
         self.keyring_blocked = False
@@ -1624,12 +1625,12 @@ class McpPages:
             self.keyring_saving = max(0, getattr(self, "keyring_saving", 1) - 1)
             getattr(self, "keyring_saving_refs", set()).discard(target_ref)
             if error == "exists":
-                button._confirm_ref = target_ref
+                button._confirm_state = (gen, target_ref, secret)
                 self.keyring_blocked = True
                 self.add_ok.set_sensitive(False)
                 self.add_status.set_label("⚠ " + _("Keyring entry {0} already exists; click Save to keyring again to overwrite.").format(target_ref))
                 return False
-            button._confirm_ref = None
+            button._confirm_state = None
             if error:
                 self.keyring_blocked = True
                 self.add_ok.set_sensitive(False)

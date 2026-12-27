@@ -476,6 +476,11 @@ def keyring_tier(agent: str, entry: dict) -> str:
     return "unsupported"
 
 
+_BLOCKED_WRAPPER_ENV = frozenset({
+    "PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "LD_PRELOAD", "LD_LIBRARY_PATH",
+})
+
+
 def wrap_keyring_entry(entry: dict, wrapper_path: str | None = None) -> dict:
     """Rewrite a stdio entry with keyring env refs to invoke mcp_keyring_exec.py."""
     if entry.get("transport") != "stdio":
@@ -484,14 +489,17 @@ def wrap_keyring_entry(entry: dict, wrapper_path: str | None = None) -> dict:
     if not refs:
         return entry
     plain_env = {k: v for k, v in entry["env"].items() if not keyring_ctl.is_ref(v)}
+    bad_env = [k for k in plain_env if k.upper() in _BLOCKED_WRAPPER_ENV]
+    if bad_env:
+        raise ValueError(f"Refusing {', '.join(bad_env)} alongside keyring wrapper")
     wrapper = wrapper_path or WRAPPER_PATH
     ref_args = []
     for key, uri in sorted(refs):
         ref_args.extend(["--ref", f"{key}={uri}"])
     return {
         **entry,
-        "command": sys.executable or "python3",
-        "args": [wrapper, *ref_args, "--", entry["command"], *entry["args"]],
+        "command": sys.executable or "/usr/bin/python3",
+        "args": ["-I", wrapper, *ref_args, "--", entry["command"], *entry["args"]],
         "env": plain_env,
     }
 

@@ -30,12 +30,19 @@ def _fail(message: str) -> "NoReturn":
     raise SystemExit(1)
 
 
+def _find_secret_tool() -> str | None:
+    for candidate in ("/usr/bin/secret-tool", "/bin/secret-tool", "/usr/local/bin/secret-tool"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which("secret-tool")
+
+
 def _lookup(var: str, ref: str) -> str:
     match = KEYRING_URI_RE.fullmatch(ref)
     if not match:
         _fail(f"invalid keyring reference for {var}")
     provider, entry = match.group(1), match.group(2)
-    tool = shutil.which("secret-tool")
+    tool = _find_secret_tool()
     if not tool:
         _fail("secret-tool is not installed (install libsecret)")
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
@@ -75,6 +82,11 @@ def _lookup(var: str, ref: str) -> str:
                         proc.wait()
                         _fail(f"lookup output too large for {var} ({provider}/{entry})")
             code = proc.wait(timeout=max(0.05, deadline - time.monotonic()))
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            raise
         finally:
             sel.close()
             proc.stdout.close()

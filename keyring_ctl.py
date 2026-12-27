@@ -17,6 +17,7 @@ import re
 import selectors
 import shutil
 import subprocess
+import sys
 import time
 
 SERVICE = "ai-agents-map"
@@ -84,7 +85,8 @@ def _require_secret_tool() -> str:
 def _run_bounded(cmd: list[str], *, input_text: str | None = None,
                  max_stdout: int = MAX_LOOKUP_BYTES,
                  max_stderr: int = MAX_STDERR_BYTES) -> tuple[int, str, str]:
-    """Run secret-tool with incremental bounded reads on stdout/stderr and a shared deadline."""
+    """Run secret-tool with incremental bounded I/O on stdin/stdout/stderr and a shared deadline."""
+    deadline = time.monotonic() + TIMEOUT_SECONDS
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
@@ -92,41 +94,57 @@ def _run_bounded(cmd: list[str], *, input_text: str | None = None,
         stderr=subprocess.PIPE,
     )
     assert proc.stdout is not None and proc.stderr is not None
-    if input_text is not None and proc.stdin is not None:
-        try:
-            proc.stdin.write(input_text.encode("utf-8"))
-        except BrokenPipeError:
-            pass
-        finally:
-            proc.stdin.close()
-
     sel = selectors.DefaultSelector()
     sel.register(proc.stdout, selectors.EVENT_READ, ("out", max_stdout))
     sel.register(proc.stderr, selectors.EVENT_READ, ("err", max_stderr))
+    in_buf = input_text.encode("utf-8") if input_text is not None else b""
+    in_off = 0
+    if proc.stdin is not None:
+        if in_buf:
+            os.set_blocking(proc.stdin.fileno(), False)
+            sel.register(proc.stdin, selectors.EVENT_WRITE, ("in", 0))
+        else:
+            proc.stdin.close()
+
     bufs = {"out": bytearray(), "err": bytearray()}
-    deadline = time.monotonic() + TIMEOUT_SECONDS
     try:
         while sel.get_map():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                proc.kill()
-                proc.wait()
                 raise subprocess.TimeoutExpired(cmd, TIMEOUT_SECONDS)
             for key, _ in sel.select(timeout=remaining):
                 name, limit = key.data
+                if name == "in":
+                    try:
+                        written = os.write(key.fileobj.fileno(), in_buf[in_off:in_off + 4096])
+                        in_off += written
+                    except (BrokenPipeError, BlockingIOError):
+                        if isinstance(sys.exc_info()[1], BrokenPipeError):
+                            sel.unregister(key.fileobj)
+                            key.fileobj.close()
+                        continue
+                    if in_off >= len(in_buf):
+                        sel.unregister(key.fileobj)
+                        key.fileobj.close()
+                    continue
                 chunk = os.read(key.fileobj.fileno(), 4096)
                 if not chunk:
                     sel.unregister(key.fileobj)
                     continue
                 bufs[name].extend(chunk)
                 if len(bufs[name]) > limit:
-                    proc.kill()
-                    proc.wait()
                     raise KeyringError(f"Keyring output exceeded {limit} bytes limit.")
         remaining = max(0.05, deadline - time.monotonic())
         code = proc.wait(timeout=remaining)
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
     finally:
         sel.close()
+        if proc.stdin is not None and not proc.stdin.closed:
+            proc.stdin.close()
         proc.stdout.close()
         proc.stderr.close()
 
@@ -209,7 +227,8 @@ def list_entries() -> list[dict]:
     except OSError as exc:
         raise KeyringError(f"Keyring search failed: {exc}") from exc
     # Upstream secret-tool writes item attributes to stderr (and secrets to stdout).
-    entries = _parse_search_output(err + "\n" + out)
+    # Parse only stderr so secret values on stdout are never parsed as metadata.
+    entries = _parse_search_output(err)
     if code not in (0, 1):
         detail = err.strip().splitlines()
         msg = detail[-1][:160] if detail else f"exit code {code}"
@@ -280,9 +299,17 @@ def has_refs(entry: dict) -> bool:
     return bool(refs["env"] or refs["headers"] or args_have)
 
 
+def is_wrapped_entry(entry: dict) -> bool:
+    """True when entry is already a persisted mcp_keyring_exec.py wrapper command."""
+    if entry.get("transport") != "stdio":
+        return False
+    args = entry.get("args") or []
+    return any(isinstance(a, str) and a.endswith("mcp_keyring_exec.py") for a in args[:2]) and "--" in args
+
+
 def resolve_entry(entry: dict, approved_refs: set[str] | None = None) -> dict:
     """Return a copy of entry with approved keyring references resolved in memory (for live Test only)."""
-    if not has_refs(entry):
+    if not has_refs(entry) or is_wrapped_entry(entry):
         return entry
     if approved_refs is None:
         raise KeyringError("Keyring reference resolution requires explicit user authorization.")
