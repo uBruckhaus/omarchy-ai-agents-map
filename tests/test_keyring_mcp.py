@@ -43,7 +43,7 @@ class KeyringCtlTest(unittest.TestCase):
     def test_timeout_gives_clear_error(self):
         with mock.patch.dict(os.environ, {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/bus"}):
             with mock.patch("shutil.which", return_value="/usr/bin/secret-tool"):
-                with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("secret-tool", 5)):
+                with mock.patch.object(keyring_ctl, "_run_bounded", side_effect=subprocess.TimeoutExpired("secret-tool", 5)):
                     with self.assertRaises(keyring_ctl.KeyringError) as ctx:
                         keyring_ctl.lookup("keyring://ai-agents-map/github/GITHUB_TOKEN")
                     self.assertIn("timed out", str(ctx.exception))
