@@ -63,19 +63,17 @@ Future<Map> check(String method, Map<String, dynamic> p) async {
       final before = await stamp();
       if (before == null && p['goal'] == 'session')
         return {'refused': 'unavailable'};
-      final relay = Directory('/tmp').createTempSync('maprisma-check-');
-      try {
-        final result = await benchmarkAgent(reads, p, relay.path, (_) {});
-        if (result.containsKey('refused')) return result;
-        if (before != null && await stamp() != before)
-          return {'refused': 'unavailable'};
-        return history.finish(p, {
-          ...result,
-          if (before != null) '_scenarioStamp': before,
-        });
-      } finally {
-        if (relay.existsSync()) relay.deleteSync(recursive: true);
-      }
+      // The Python parent removes the relay even after forced cancellation.
+      final relay = Platform.environment['AI_AGENTS_MAP_RELAY'];
+      if (relay == null) throw const FormatException();
+      final result = await benchmarkAgent(reads, p, relay, (_) {});
+      if (result.containsKey('refused')) return result;
+      if (before != null && await stamp() != before)
+        return {'refused': 'unavailable'};
+      return history.finish(p, {
+        ...result,
+        if (before != null) '_scenarioStamp': before,
+      });
     case 'models.measure':
     case 'models.tune':
       final rt = scans

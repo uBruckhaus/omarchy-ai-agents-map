@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import platform
+import secrets
+import shutil
 
 import ai_core
 import llama_tune
@@ -12,7 +14,7 @@ ROUTES = {"models.setup", "models.scenarios", "models.scenario_delete",
           "models.benchmark", "models.measure", "models.tune", "agents.ollama_models"}
 LIMIT = 2 * 1024 * 1024
 WORKER = Path(__file__).resolve().parent / "worker" / "maprisma-core"
-DIGEST = "3895c63b791c35ecd4796b8de594d50ac20a994614dc0c0f855a9888d2a201dc"
+DIGEST = "4b09ac31df38ab837a9893b3ac237488689cc0c16a29f6e269836c8ab9d90748"
 
 
 def executable():
@@ -46,8 +48,19 @@ def request(method, params, cancel=None):
     if len(payload) > 16384:
         raise ValueError("Setup request is too large")
     timeout = 900 if method in {"models.benchmark", "models.measure", "models.tune"} else 35
-    output, ok = ai_core.read_bounded_output([executable()], cwd=str(Path.home()), stdin=payload + b"\n",
-                                              env=environment(), max_bytes=LIMIT, timeout=timeout, cancel=cancel)
+    env = environment()
+    relay = None
+    if method == "models.benchmark":
+        path = Path("/tmp") / ("maprisma-check-" + secrets.token_hex(12))
+        path.mkdir(mode=0o700)
+        relay = path
+        env["AI_AGENTS_MAP_RELAY"] = str(path)
+    try:
+        output, ok = ai_core.read_bounded_output([executable()], cwd=str(Path.home()), stdin=payload + b"\n",
+                                                  env=env, max_bytes=LIMIT, timeout=timeout, cancel=cancel)
+    finally:
+        if relay is not None:
+            shutil.rmtree(relay, ignore_errors=True)
     if cancel and cancel.is_set():
         raise RuntimeError("Check stopped.")
     if ok:

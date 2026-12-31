@@ -40,9 +40,8 @@ def reviewed_step(kind, key, ways, action, source):
         command = step.run[0]
         if command[:2] == ["sudo", "pacman"]:
             import ai_core
-            import shutil
-            pacman = shutil.which("pacman")
-            if pacman and ai_core.read_bounded_output(
+            pacman = "/usr/bin/pacman"
+            if ai_core.read_bounded_output(
                     [pacman, "-Si", "--", command[-1]], max_bytes=65536, timeout=2)[1]:
                 return step
             h = harnesses.get(key)

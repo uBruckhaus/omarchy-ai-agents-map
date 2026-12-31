@@ -17,7 +17,7 @@ plugin installer. The plugin checks the path, ownership and pinned SHA-256 befor
 It never uses a worker supplied by PATH or the user's Maprisma installation.
 
 The Dart sources in lib are the compilation dependencies from maprisma/maprisma
-at 02b26dbe90f29116ec78986ca84fc581b186ce8b, under packages/maprisma_core. Transitive sources
+at 02b26dbe90f29116ec78986ca84fc581b186ce8b, under packages/maprisma_core. The plugin adapts llama_tune.dart to check program ownership and use direct loopback requests without redirects. In model_hub.dart, benchmark children stay in the process group owned by the plugin. Transitive sources
 include shared routines outside the seven operations. Dart removes unreachable code during
 ahead-of-time compilation. The pinned package lock records the shared kit revision and package
 checksums. See [license](LICENSE) and [dependency notices](THIRD_PARTY_NOTICES.md).
@@ -35,5 +35,5 @@ sha256sum maprisma-core
 
 The build pins the compilation path inside a network-isolated mount namespace. Compiler versions
 or architectures may affect the bytes. The release executable's SHA-256 is
-`3895c63b791c35ecd4796b8de594d50ac20a994614dc0c0f855a9888d2a201dc`.
+`4b09ac31df38ab837a9893b3ac237488689cc0c16a29f6e269836c8ab9d90748`.
 The plugin checks this value in setup_service.py. The build never replaces the shipped executable.

@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'llama_probe.dart';
-import 'provider_ops.dart' show withHttpDeadline;
+import 'provider_ops.dart' show httpJson;
+import 'posix_ffi.dart';
 import 'package:path/path.dart' as p;
 import 'context.dart';
 import 'desktop.dart' show whichIn;
@@ -61,11 +62,32 @@ typedef TuneRun =
       Duration timeout,
     );
 
+/// Refuse executable files or directories other accounts can replace.
+bool trustedTuneProgram(String path) {
+  if (!p.isAbsolute(path) || path != p.normalize(path)) return false;
+  final px = Posix();
+  for (var item = path; ; item = p.dirname(item)) {
+    final st = px.lstatOwn(item);
+    if (st == null || (st.uid != 0 && st.uid != px.uid)) return false;
+    if (item == path) {
+      if ((st.mode & 0xf000) != 0x8000 ||
+          (st.mode & 0x12) != 0 ||
+          (st.mode & (st.uid == px.uid ? 0x40 : 1)) == 0)
+        return false;
+    } else if ((st.mode & 0xf000) != 0x4000 ||
+        ((st.mode & 0x12) != 0 && (st.mode & 0x200) == 0)) {
+      return false;
+    }
+    if (item == '/') return true;
+  }
+}
+
 Future<(String, bool)> _run(
   List<String> argv,
   Map<String, String> env,
   Duration timeout,
 ) async {
+  if (!trustedTuneProgram(argv.first)) return ('', false);
   final (out, ok) = await boundedOutput(
     argv,
     maxBytes: 256 * 1024,
@@ -119,28 +141,27 @@ final class LlamaTuner {
   final Future<String?> Function(String url) fetch;
   final Duration sample;
 
+  // The service address is a hint only. Use the same direct, owner-checked
+  // loopback requests as setup diagnostics. Never forward a redirect.
   static Future<String?> _fetch(String url) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
-    try {
-      // One deadline for the whole exchange, not per step or chunk.
-      return await withHttpDeadline<String?>(
-        client,
-        const Duration(seconds: 3),
-        () async {
-          final request = await client.getUrl(Uri.parse(url));
-          final response = await request.close();
-          if (response.statusCode != 200) return null;
-          final bytes = <int>[];
-          await for (final chunk in response) {
-            bytes.addAll(chunk);
-            if (bytes.length > 1024 * 1024) return null;
-          }
-          return utf8.decode(bytes, allowMalformed: true);
-        },
-      );
-    } finally {
-      client.close(force: true);
-    }
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.scheme != 'http' ||
+        !const {
+          'localhost',
+          '127.0.0.1',
+          '0.0.0.0',
+          '::1',
+          '::',
+        }.contains(uri.host) ||
+        !uri.hasPort ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        !const {'/models', '/api/ps'}.contains(uri.path))
+      return null;
+    final value = await httpJson(uri.port, uri.path, Posix().uid);
+    return value == null ? null : jsonEncode(value);
   }
 
   /// The build the llama-server service runs: while it runs, the program
@@ -153,7 +174,7 @@ final class LlamaTuner {
     final env = {...environment};
     final (shown, _) = await run(
       [
-        whichIn('systemctl', environment['PATH']) ?? 'systemctl',
+        '/usr/bin/systemctl',
         '--user',
         'show',
         'llama-server',
@@ -202,6 +223,7 @@ final class LlamaTuner {
       }
       script = _isScript(binary);
     }
+    if (!trustedTuneProgram(binary)) return null;
     final (devices, _) = await run(
       [binary, '--list-devices'],
       env,
@@ -529,7 +551,7 @@ final class LlamaTuner {
             'reason': 'Could not verify the model with llama-server',
           };
     }
-    if (!File(bench).existsSync()) {
+    if (!trustedTuneProgram(bench)) {
       return {
         'name': name,
         'reason': 'llama-bench is not next to the llama.cpp the service runs',

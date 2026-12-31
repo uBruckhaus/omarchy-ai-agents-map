@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "ubruckhaus.ai-agents-map",
   "name": "AI Agents Map",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "author": "Uwe Bruckhaus",
   "license": "MIT",
   "description": "See which agents use each model, MCP server and skill folder on a 2D or 3D map. Draw connections and preview changes before applying them. Check an agent’s setup, review repairs and follow long-running work from the Omarchy bar. On Linux x86-64, test local models and start temporary Ollama sessions with the included checker.",

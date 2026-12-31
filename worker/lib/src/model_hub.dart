@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'process_group.dart' show ProcessGroup;
 import 'package:path/path.dart' as p;
 import 'py_time.dart';
 import 'windows_terminal.dart';
@@ -24,28 +23,20 @@ Future<(List<int>, bool)> boundedOutput(
       ...?environment,
     });
   }
-  // A session of its own (setsid, no fork: Dart's child is no group leader),
-  // so everything it starts is ended with it afterwards — on success too
-  // (a child with output streams of its own outlives the program's EOF).
+  // This plugin's Python parent owns one process group per check and
+  // reaps the entire group on success, cancellation, timeout or failure.
+  // Never start a second session that can escape this lifetime.
   final Process process;
   try {
     process = await Process.start(
-      'setsid',
-      ['--', ...argv],
+      argv.first,
+      argv.skip(1).toList(),
       environment: environment,
       includeParentEnvironment: inheritEnvironment,
     );
   } on ProcessException {
     return (<int>[], false);
   }
-  final group = ProcessGroup(process.pid)..watch(); // held while it runs
-  final cancel = stopOnWorkerExit && Platform.isLinux
-      ? ProcessSignal.sigterm.watch().listen((_) {
-          group.signal(9);
-          process.kill(ProcessSignal.sigkill);
-          exit(143);
-        })
-      : null;
   if (stdin != null) {
     process.stdin.add(stdin);
   }
@@ -83,35 +74,14 @@ Future<(List<int>, bool)> boundedOutput(
   } on TimeoutException {
     over = true;
   }
-  int code;
-  try {
-    if (over) {
-      group.signal(9); // the program and its group, at once
-    } else {
-      // Its output is closed: a moment to end on its own, then the rest of
-      // its group gets SIGTERM, a grace and SIGKILL.
-      await process.exitCode.timeout(
-        const Duration(seconds: 2),
-        onTimeout: () => -1,
-      );
-      group.signal(15);
-      final until = DateTime.now().add(const Duration(milliseconds: 500));
-      while (group.alive && DateTime.now().isBefore(until)) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-      }
-      group.signal(9);
-    }
-    code = await process.exitCode.timeout(
-      const Duration(seconds: 2),
-      onTimeout: () {
-        process.kill(ProcessSignal.sigkill);
-        return -1;
-      },
-    );
-  } finally {
-    await cancel?.cancel();
-    group.close();
-  }
+  if (over) process.kill(ProcessSignal.sigkill);
+  final code = await process.exitCode.timeout(
+    const Duration(seconds: 2),
+    onTimeout: () {
+      process.kill(ProcessSignal.sigkill);
+      return -1;
+    },
+  );
   return (
     out.length > maxBytes ? out.sublist(0, maxBytes) : out,
     code == 0 && !over,

@@ -155,6 +155,42 @@ class Checks(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 service.request("models.benchmark", {}, stop)
 
+    def test_cancel_stops_worker_children_and_cleans_relay(self):
+        import sys
+        marker = self.root / "child"
+        stub = self.root / "checker"
+        stub.write_text(f"""#!{sys.executable}
+import os,subprocess,time
+child = subprocess.Popen(['/usr/bin/sleep','30'])
+with open({str(marker)!r},'w') as f:
+    print(child.pid,os.environ['AI_AGENTS_MAP_RELAY'],file=f)
+time.sleep(30)
+""")
+        stub.chmod(0o700)
+        stop = threading.Event()
+        def cancel():
+            for _ in range(100):
+                if marker.exists() and marker.stat().st_size:
+                    break
+                time.sleep(.02)
+            stop.set()
+        watcher = threading.Thread(target=cancel)
+        watcher.start()
+        with mock.patch.object(service, 'executable', return_value=str(stub)), self.assertRaises(RuntimeError):
+            service.request("models.benchmark", {}, stop)
+        watcher.join()
+        pid, relay = marker.read_text().split()
+        self.assertFalse(Path(relay).exists())
+        status = Path('/proc') / pid / 'stat'
+        for _ in range(40):
+            try:
+                if status.read_text().split()[2] == 'Z':
+                    return
+            except FileNotFoundError:
+                return
+            time.sleep(.025)
+        self.fail('Benchmark child survived cancellation')
+
     def test_lower_context_and_batch_withheld(self):
         old = "[Qwen]\nctx-size = 98304\nubatch-size = 1024\n"
         for ctx, batch in ((90112, 512), (98304, 512), (90112, 1024)):
