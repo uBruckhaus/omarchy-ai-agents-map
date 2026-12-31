@@ -1106,6 +1106,10 @@ class SettingsPages:
         self.switch_row(group, _("3D map layout"),
                         _("Raised cards, layered boxes, shadowed lines and a depth grid. Off: flat map."),
                         map_3d.enabled(ai_core.setting("flutter_map_layout")), self.save_three_d)
+        self.switch_row(group, _("Pause map activity when unfocused"),
+                        _("By default, working agents stay visible while you use another window."),
+                        ai_core.setting("map_scan_pause_unfocused"),
+                        lambda on: (self.save_setting(map_scan_pause_unfocused=on), self.sync_activity_pause()))
         modes = ("all", "agents", "off")
         self.combo_row(group, _("Map animations"),
                        _("Light runs along the lines on the map: a working agent's line to its provider and "

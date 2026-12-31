@@ -392,6 +392,8 @@ class ConfigMath:
             context = 8192
         measured, (k, v) = self.measurement, self.caches(values)
         same = bool(measured) and parallel == 1 and measured.get('cache_k', 'q8_0') == k and measured.get('cache_v', 'q8_0') == v
+        if measured and measured.get('guidance_only'):
+            measured, same = None, False
         if same:
             context = measured['ctx']
         put('context', context, _('Measured with the current build') if same else _('Largest trained context that fits the memory estimate'),
@@ -1300,6 +1302,8 @@ def measure(rt, facts, model, *, cancel=None, run_measure=None, save=None, rules
     measured_kv = calc.kv(target, llama_tune.PROMPT + llama_tune.MEM_GEN, calc.effective(cache_values))
     overhead = max(0, result.get('used', 0) - target.get('size', 0) - measured_kv)
     record = {**result, 'mark': facts['build_mark'], 'reserve': overhead + llama_tune.MARGIN, 'cache_k': k, 'cache_v': v}
+    if llama_tune.lowers_preset(old, {**result, 'name': model}):
+        record['guidance_only'] = True
     updated = {**facts.get('measurements', {}), model: record}
     updated = dict(list(updated.items())[-MAX_MODELS:])
     # This is our numeric benchmark cache, not another program's configuration.

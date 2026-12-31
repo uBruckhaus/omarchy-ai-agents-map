@@ -1,0 +1,14 @@
+command = "claude-desktop"
+name = "Claude Desktop"
+package = "claude-desktop"
+label = "Claude Desktop"
+full_name = "Claude Desktop"
+offered = false
+icon = "U+F06C4"
+homepage = "https://claude.ai/"
+data = []
+chat_app = true
+
+[[install]]
+kind = "command"
+argv = ["omarchy-pkg-add-curated", "claude-desktop"]

@@ -36,7 +36,10 @@ except ImportError:
     addon_api = addons = None
 
 
-class DetailsPages:
+from setup_details import SetupDetails
+
+
+class DetailsPages(SetupDetails):
     # --- agent and local LLM details (the (i) on their cards) -----------------------------------
 
     def build_status_page(self) -> Gtk.Widget:
@@ -144,6 +147,7 @@ class DetailsPages:
             now = _("Not running")
         hero = self.status_hero(state, sentence, now)
         body.append(hero)
+        self.agent_setup_controls(body, agent, info)
         if agent.installed and hasattr(self, "open_agent_activity"):
             # What it is doing now (Maprisma's agent details, task 074): its live sessions.
             actions = Gtk.Box(spacing=ai_core.GAP_INLINE, halign=Gtk.Align.START)
@@ -598,6 +602,7 @@ class DetailsPages:
         else:
             now = _("Not running") if rt.installed else _("Not installed")
         body.append(self.status_hero(state, sentence, now))
+        self.runtime_setup_controls(body, rt)
         tiles = [(_("Models"), str(len(rt.models)), rt.models_dir),
                  (_("Agents"), str(len(rt.agents)), ", ".join(names.get(a, a) for a in rt.agents))]
         if rt.address:

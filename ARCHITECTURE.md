@@ -85,6 +85,9 @@ For a complete audit, these are all the `subprocess` / `exec` calls outside `tes
 
 | Where | What |
 | --- | --- |
+| `setup_service.py` | Optional trusted Maprisma worker via bounded protocol-2 stdio. One operation per process group, isolated XDG config, cache and state. No apply route. |
+| `setup_details.py` | Fixed GIO launcher or website after a click. Local terminals require a fresh worker model check and VTE with no inherited parent environment. |
+| `provider_trials.py` | One reviewed CLI request on stdin with a fresh working directory, executable identity and time and output limits. |
 | `ai_core.py` `read_bounded_output` | almost every short-lived child (see the table above) |
 | `plugin_ai.py` `run_bounded` | AI look-ups, capped, own session |
 | `plugin_ai.py` API 2/3 (`ask` → `_ask_agent` → `_run_helper`: the agent's one-shot argv; `helpers`, `choose_helper`, `ask` → `find_command` → `run_bounded([mise, "which", <command>])`; `ask` → `_ask_server` → `_prepare_local` → `_start_server` → `run_bounded([systemctl, "--user", "start", …])`; `helpers`, `ask`, `release_local` → `local_http`: loopback sockets) | vendored with the shared library (one copy for all plugins), **not called by this plugin, except `local_http`** (with `check_peer`, `own_only=True`), which `local_helper.ask` uses for the local helper's one request; no module, entry point or IPC uses any other API 2/3 name, and no API 1 function calls one (`tests/test_ai_helper.py` `test_the_plugin_calls_only_api_1`) |

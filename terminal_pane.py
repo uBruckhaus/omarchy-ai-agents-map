@@ -104,10 +104,11 @@ class TerminalPane(Gtk.Box):
     PROGRESS_SECONDS = 3        # how often a running agent's own progress report is read
 
     def __init__(self, agent, cwd: str, colors: dict, on_back, on_state, argv: list | None = None,
-                 on_activity=None):
+                 on_activity=None, isolated_env=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=GAP)
         Vte = vte()
         self.agent = agent
+        self.isolated_env = isolated_env
         self.argv = list(argv) if argv else None   # a fixed command (an install) instead of the agent
         self.cwd = cwd
         self.on_state = on_state          # called when it starts or ends
@@ -189,8 +190,11 @@ class TerminalPane(Gtk.Box):
         self.exit_code = None
         self.started = time.monotonic()
         self.set_state(True, _("starting…"))
-        self.terminal.spawn_async(Vte.PtyFlags.DEFAULT, self.cwd, self.argv or start_argv(self.agent.command, path), child_env(),
-                                  GLib.SpawnFlags.DEFAULT, None, None, -1, None, self.on_spawned)
+        env, flags = child_env(), GLib.SpawnFlags.DEFAULT
+        if self.isolated_env is not None:
+            env, flags = self.isolated_env, GLib.SpawnFlags(Vte.SPAWN_NO_PARENT_ENVV)
+        self.terminal.spawn_async(Vte.PtyFlags.DEFAULT, self.cwd, self.argv or start_argv(self.agent.command, path),
+                                  env, flags, None, None, -1, None, self.on_spawned)
 
     def on_spawned(self, _terminal, pid, error, *_rest):
         if error is not None or pid is None or pid <= 0:
@@ -349,7 +353,7 @@ class TerminalPane(Gtk.Box):
     def set_state(self, running: bool, text: str):
         self.running = running
         self.state_label.set_label(text)
-        self.again.set_visible(not running)
+        self.again.set_visible(not running and self.isolated_env is None)
         self.stop_button.set_visible(running)
         if self.on_state:
             self.on_state(self)

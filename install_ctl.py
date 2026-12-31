@@ -939,8 +939,23 @@ class Installer:
         except OSError:
             return ""
 
+    def maintenance_target(self):
+        """Bind a repair/update to the reviewed link, directory and recorded version."""
+        folder = self.installed_folder()
+        if folder is None or not folder.is_absolute():
+            raise ValueError("Use the original installer for this program.")
+        check_trusted(folder)
+        self.check_own_files()
+        current = self.current_version_in(folder)
+        link = BIN_DIR / self.command
+        if (current not in self.versions(folder) or
+                link.readlink() != folder / "current" / self.bin_rel):
+            raise ValueError("Cannot verify the active installation. Use the original installer.")
+        paths = (folder, link, folder / "current", folder / current)
+        return [str(folder), current, *[[st.st_dev, st.st_ino] for st in (f.lstat() for f in paths)]]
+
     def install(self, folder: Path, models: Path | None, start_at_login: bool, start_now: bool, gpu: Gpu,
-                release: Release, progress, cancelled):
+                release: Release, progress, cancelled, *, maintenance=None):
         if not self.can_install:
             raise RuntimeError(f"{self.name} is not installed from here; use its own installer")
         missing = [name for name, _url, _size in release.assets if name not in release.digests]
@@ -979,10 +994,37 @@ class Installer:
         if not (partial / self.bin_rel).exists():
             raise RuntimeError(f"the download has no {self.bin_rel}")
         version_dir = folder / release.version
-        self.make_room(folder, version_dir, models)
-        os.replace(partial, version_dir)
+        if maintenance is not None:
+            if cancelled():
+                raise Cancelled()
+            if maintenance != self.maintenance_target() or str(folder) != maintenance[0]:
+                raise RuntimeError("The reviewed installation changed. Review it again.")
+            if not (partial / self.bin_rel).is_file() or not (partial / self.bin_rel).resolve().is_relative_to(partial.resolve()):
+                raise RuntimeError("The replacement command is outside the verified release.")
+            if version_dir.exists():
+                if release.version not in self.versions(folder):
+                    raise RuntimeError("Cannot replace an unrecognized version.")
+                fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    if not _rename_exchange(fd, partial.name, version_dir.name):
+                        raise RuntimeError("Cannot safely exchange versions on this filesystem.")
+                    os.rename(partial.name, f".previous-{secrets.token_hex(12)}", src_dir_fd=fd, dst_dir_fd=fd)
+                finally:
+                    os.close(fd)
+            else:
+                os.rename(partial, version_dir)
+        else:
+            self.make_room(folder, version_dir, models)
+            os.replace(partial, version_dir)
         self.make_room(folder, downloads, models)
         self.switch(folder, release.version)
+        if maintenance is not None:
+            # Keep the existing service, login preference, model folder and preset verbatim.
+            if self.has_service and start_now:
+                ok, message = _systemctl("restart", f"{self.service}.service")
+                if not ok:
+                    raise RuntimeError(f"installed, but it did not start: {message}")
+            return
         if self.has_env_file():
             self.write_own(self.env_file, self.env_text(models, gpu), 0o600)
         self.configure(models)
@@ -1013,7 +1055,19 @@ class Installer:
         new.symlink_to(current / self.bin_rel)
         os.replace(new, link)
 
-    def update(self, release: Release, gpu: Gpu, progress, cancelled):
+    def update(self, release: Release, gpu: Gpu, progress, cancelled, *, reviewed=None):
+        if type(self).install is Installer.install:
+            target = self.maintenance_target()
+            if reviewed is not None and target != reviewed:
+                raise RuntimeError("The installation changed. Review it again.")
+            folder = Path(target[0])
+            running = self.has_service and _systemctl("is-active", "--quiet", f"{self.service}.service")[0]
+            models = Path(self.models_folder() or folder / "models") if self.uses_models else None
+            self.install(folder, models, False, running, gpu, release, progress, cancelled, maintenance=target)
+            return
+        self._vendor_update(release, gpu, progress, cancelled)
+
+    def _vendor_update(self, release: Release, gpu: Gpu, progress, cancelled):
         """New version folder, switch `current`, restart if it ran; the previous version stays as a fallback."""
         folder = self.installed_folder()
         if folder is None:

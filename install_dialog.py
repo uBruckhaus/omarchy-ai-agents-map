@@ -33,6 +33,24 @@ WATCH_EVERY = 3            # seconds
 WATCH_FOR = 20 * 60        # give up after this
 
 
+def reviewed_step(kind, key, ways, action, source):
+    """Only offer a Pacman install from the current local index. No sync."""
+    step = install_recipes.choose(ways, action, source)
+    if kind == "agent" and action == "install" and step and step.kind == "package" and step.run:
+        command = step.run[0]
+        if command[:2] == ["sudo", "pacman"]:
+            import ai_core
+            import shutil
+            pacman = shutil.which("pacman")
+            if pacman and ai_core.read_bounded_output(
+                    [pacman, "-Si", "--", command[-1]], max_bytes=65536, timeout=2)[1]:
+                return step
+            h = harnesses.get(key)
+            return install_recipes.Step("manual", url=h.homepage if h else "",
+                                        note="This package is missing from the local package index.")
+    return step
+
+
 class InstallDialog:
     def install_subject(self, kind: str, key: str):
         """(name, installed, source, ways, data) of an agent, a local LLM or a GPU package, or None."""
@@ -65,7 +83,7 @@ class InstallDialog:
         if subject is None:
             return
         name, installed, source, ways, data = subject
-        step = install_recipes.choose(ways, action, source)
+        step = reviewed_step(kind, key, ways, action, source)
         if step is None:
             self.toast(_("AI Agents Map knows no way to change {0} here.").format(name), 6)
             return
@@ -114,6 +132,15 @@ class InstallDialog:
             dialog.set_default_response("run")
 
         def answered(_d, response):
+            if response == "run":
+                if kind in ("agent", "runtime") and not self.rule_allows(
+                        "remove" if remove else action, "agents" if kind == "agent" else "providers", key):
+                    return
+                current = self.install_subject(kind, key)
+                if (not current or current[1:3] != (installed, source)
+                        or reviewed_step(kind, key, current[3], action, current[2]) != step):
+                    self.show_note("The installation plan changed. Review it again.")
+                    return
             if response == "copy":
                 Gdk.Display.get_default().get_clipboard().set(text)
                 self.toast(_("Copied."), 3)

@@ -151,7 +151,7 @@ SCHEMA: dict[str, Setting] = {
                                   "the System Map's column filters"),
     "map_scan_interval": Setting(6, lambda v: type(v) is int and v in MAP_SCAN_INTERVALS,
                                  "Automatic map scan interval in seconds; 0: manual only"),
-    "map_scan_pause_unfocused": Setting(True, _bool, "Pause automatic map scans while the window is unfocused"),
+    "map_scan_pause_unfocused": Setting(False, _bool, "Pause automatic map scans while the window is unfocused"),
     "map_scan_targets": Setting(list(MAP_SCAN_TARGETS), lambda v: _texts(v) and set(v) <= set(MAP_SCAN_TARGETS),
                                 "Background scan groups; startup/manual Refresh always refresh everything"),
     "map_animations": Setting("all", _one_of(*MAP_ANIMATIONS), "Settings › Map animations"),

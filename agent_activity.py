@@ -16,9 +16,12 @@ An agent counts as working when any of these says so (all read-only, cheap, ever
 
 import os
 import re
+import stat
+from itertools import islice
 import time
 
 import agent_details
+import harnesses
 
 CPU_BUSY = 0.02                  # share of one core over the last interval that counts as working
 RECENT = 8                       # seconds: session files written this recently
@@ -28,7 +31,80 @@ TURN_MARK = re.compile(rb'"type"\s*:\s*"(task_started|task_complete|turn_aborted
 TURN_STALE = 30 * 60             # a turn begun but not written to for this long: ended without a mark
 
 
-def in_turn(pid: int, proc: str = "/proc", wall: float | None = None) -> bool:
+class TurnReader:
+    """Bounded rollout reads. Cache identity and state, never message text."""
+    LIMIT = 4 * 1024 * 1024
+
+    def __init__(self):
+        self.cache = {}
+        self.remaining = 3 * self.LIMIT
+
+    def active(self, path, wall):
+        if self.remaining <= 0:
+            return False
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                st = os.fstat(fd)
+                if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+                        or wall - st.st_mtime > TURN_STALE):
+                    return False
+                key = st.st_dev, st.st_ino
+                size, stamp = st.st_size, st.st_mtime_ns
+                old = self.cache.get(key)
+                if old and old[:2] == (size, stamp):
+                    return old[2]
+                appended = old and old[0] < size and old[1] <= stamp
+                start = max(0, old[0] - 256) if appended else 0
+                needed = size - start
+                limit = min(needed, self.LIMIT)
+                active = False
+                for length in sorted({min(limit, TURN_TAIL), limit}):
+                    if length > self.remaining:
+                        return False
+                    self.remaining -= length
+                    data = os.pread(fd, length, size - length)
+                    if len(data) != length:
+                        return False
+                    marks = TURN_MARK.findall(data)
+                    if marks:
+                        active = marks[-1] == b"task_started"
+                        break
+                else:
+                    active = bool(appended and needed <= self.LIMIT and old[2])
+                if len(self.cache) >= 32 and key not in self.cache:
+                    self.cache.pop(next(iter(self.cache)))
+                self.cache[key] = size, stamp, active
+                return active
+            finally:
+                os.close(fd)
+        except OSError:
+            return False
+
+    def recent(self, root, wall):
+        # Codex stores rollouts under year/month/day. Never follow directory links.
+        stack, files, budget = [(root, 0)], [], 4096
+        while stack and budget:
+            folder, depth = stack.pop()
+            try:
+                if not stat.S_ISDIR(os.lstat(folder).st_mode):
+                    continue
+                with os.scandir(folder) as entries:
+                    for entry in islice(entries, budget):
+                        budget -= 1
+                        if depth < 3 and entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, depth + 1))
+                        elif entry.name.endswith(".jsonl") and entry.is_file(follow_symlinks=False):
+                            stamp = entry.stat(follow_symlinks=False).st_mtime
+                            if wall - stamp <= TURN_STALE:
+                                files.append((stamp, entry.path))
+                stack.sort()
+            except OSError:
+                continue
+        return any(self.active(path, wall) for _, path in sorted(files, reverse=True)[:3])
+
+
+def in_turn(pid: int, proc: str = "/proc", wall: float | None = None, reader=None) -> bool:
     """One of this user's processes has a session file (.jsonl) open whose last turn mark is a
     beginning: it works on that turn now."""
     wall = time.time() if wall is None else wall
@@ -38,6 +114,7 @@ def in_turn(pid: int, proc: str = "/proc", wall: float | None = None) -> bool:
         fds = os.listdir(f"{proc}/{pid}/fd")[:512]
     except OSError:
         return False
+    reader = reader or TurnReader()
     for fd in fds:
         try:
             target = os.readlink(f"{proc}/{pid}/fd/{fd}")
@@ -45,16 +122,7 @@ def in_turn(pid: int, proc: str = "/proc", wall: float | None = None) -> bool:
             continue
         if not target.endswith(".jsonl"):
             continue
-        try:
-            info = os.stat(target)
-            if info.st_uid != os.getuid() or wall - info.st_mtime > TURN_STALE:
-                continue
-            with open(target, "rb") as handle:
-                handle.seek(max(0, info.st_size - TURN_TAIL))
-                marks = TURN_MARK.findall(handle.read(TURN_TAIL))
-        except OSError:
-            continue
-        if marks and marks[-1] == b"task_started":
+        if reader.active(target, wall):
             return True
     return False
 
@@ -76,6 +144,7 @@ class Activity:
     """Remembers the last CPU reading per process, to tell how busy each agent was since."""
 
     def __init__(self):
+        self.turns = TurnReader()
         self.last = {}               # pid -> (ticks, monotonic seconds)
 
     def cpu(self, pids_by_agent: dict, proc: str = "/proc", now: float | None = None) -> dict:
@@ -104,15 +173,22 @@ class Activity:
         local LLM is generating now."""
         shares = self.cpu(pids_by_agent, proc, now)
         wall = time.time() if wall is None else wall
+        self.turns.remaining = 3 * self.turns.LIMIT
         busy = set()
         for agent in pids_by_agent:
             states = (herdr_states or {}).get(agent, set())
             if "working" in states or agent in generating_for or shares.get(agent, 0) >= CPU_BUSY:
                 busy.add(agent)
                 continue
-            newest = agent_details.newest_mtime(list(agent_details.activity(agent)))
+            paths = list(agent_details.activity(agent))
+            newest = agent_details.newest_mtime(paths)
             if newest is not None and wall - newest.timestamp() <= RECENT:
                 busy.add(agent)
-            elif any(in_turn(pid, proc, wall) for pid in pids_by_agent[agent][:8]):
+            elif any(in_turn(pid, proc, wall, self.turns) for pid in pids_by_agent[agent][:8]):
+                busy.add(agent)
+            elif (pids_by_agent[agent] and getattr(harnesses.get(agent), "session_files", "") == "codex-files"
+                  and any(
+                    self.turns.recent(agent_details._expand(path), wall)
+                    for path in paths if path.endswith("/sessions"))):
                 busy.add(agent)
         return busy

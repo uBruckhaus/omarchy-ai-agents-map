@@ -728,6 +728,12 @@ class ProviderConfigPage:
             fresh, records = found
             draft.facts, draft.created = fresh, time.monotonic()
             draft.facts['measurements'] = records
+            row = records.get(draft.model, {})
+            if row.get('guidance_only'):
+                self.render_provider_config()
+                self.toast(f"Measured context {row['ctx']:,}, physical batch {row['ubatch']}. "
+                           "Review any reduction in Advanced. Your draft is unchanged.", 10)
+                return
             draft.use_recommended()
             self.render_provider_config()
             self.toast(_('Measured settings are ready to review; no provider settings were written'), 6)

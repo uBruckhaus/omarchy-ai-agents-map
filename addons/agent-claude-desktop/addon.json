@@ -1,0 +1,29 @@
+{
+  "api": 1,
+  "privacy": "numbers",
+  "needs": "maprisma >= 2.5.0",
+  "id": "agent-claude-desktop",
+  "name": "Claude Desktop",
+  "version": "2.5.0",
+  "kind": "agent",
+  "icon": "system-users-symbolic",
+  "summary": "Find and install Claude Desktop on Omarchy",
+  "description": "Adds the Claude desktop app to the map. Sign in and manage conversations in Claude Desktop. Claude Code has its own add-on.",
+  "capabilities": [
+    "agent"
+  ],
+  "harnesses": [
+    "claude-desktop"
+  ],
+  "provides": [
+    "claude-desktop"
+  ],
+  "reads": [],
+  "detect": {
+    "commands": [
+      "claude-desktop"
+    ],
+    "paths": []
+  },
+  "homepage": "https://claude.ai/"
+}

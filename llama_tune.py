@@ -146,7 +146,17 @@ def measure(name: str, model_file: str, ini_text: str = "", cancel=None, run=_ru
         return [bench, "-m", model_file, "-ngl", "99", "-fa", "0" if flash == "off" else "1", "-ctk", cache_k,
                 "-ctv", cache_v, "-b", str(BATCH), "-ub", ",".join(map(str, ubatches)), "-p", str(PROMPT),
                 "-n", str(gen), "-r", str(repeats), "-o", "json"]
-    text, done = run(argv(UBATCHES, GEN, 2), SPEED_TIMEOUT, cancel)
+    def retry_safe():
+        if cancel is not None and cancel.is_set():
+            return False
+        used, capacity, busy = totals()
+        return capacity == total and used is not None and used <= used_now + MARGIN and (busy or 0) < 20
+
+    candidates = UBATCHES
+    text, done = run(argv(candidates, GEN, 2), SPEED_TIMEOUT, cancel)
+    if not done and retry_safe():
+        candidates = UBATCHES[:1]
+        text, done = run(argv(candidates, GEN, 2), SPEED_TIMEOUT, cancel)
     if not done:
         return {"name": name, "reason": "llama-bench did not finish"}
     rows = _rows(text)
@@ -155,35 +165,39 @@ def measure(name: str, model_file: str, ini_text: str = "", cancel=None, run=_ru
         return next((float(r.get("avg_ts", 0)) for r in rows if r.get("n_ubatch") == ub
                      and (r.get("n_prompt") if prompt else r.get("n_gen"))), 0.0)
     winner = 0
-    for ub in UBATCHES:
+    for ub in candidates:
         if rate(ub, True) > 0 and (winner == 0 or rate(ub, True) > rate(winner, True) * 1.03):
             winner = ub
     if not winner:
         return {"name": name, "reason": "llama-bench failed"}
-    # Memory: one short run with the winner, the card's use sampled from just before it.
-    before = totals()[0] or used_now
-    peak = [before]
-    stop = threading.Event()
+    # Do not reuse the failed attempt's peak or its throughput.
+    for trial in reversed(candidates):
+        if trial > winner or rate(trial, True) <= 0:
+            continue
+        if trial != winner and not retry_safe():
+            break
+        before = totals()[0] or used_now
+        peak = [before]
+        stop = threading.Event()
 
-    def sample():
-        while not stop.is_set():
-            now = totals()[0]
-            if now and now > peak[0]:
-                peak[0] = now
-            stop.wait(0.2)
-    sampler = threading.Thread(target=sample, daemon=True)
-    sampler.start()
-    try:
-        _text, done = run(argv([winner], MEM_GEN, 1), MEMORY_TIMEOUT, cancel)
-    finally:
-        stop.set()
-        sampler.join(timeout=1)
-    if not done:
-        return {"name": name, "reason": "llama-bench did not finish"}
-    after = totals()[0]                       # once more right after it (a run shorter than a sample)
-    if after and after > peak[0]:
-        peak[0] = after
-    used = peak[0] - before
+        def sample():
+            while not stop.is_set():
+                peak[0] = max(peak[0], totals()[0] or 0)
+                stop.wait(0.2)
+
+        sampler = threading.Thread(target=sample, daemon=True)
+        sampler.start()
+        try:
+            _text, done = run(argv([trial], MEM_GEN, 1), MEMORY_TIMEOUT, cancel)
+        finally:
+            stop.set()
+            sampler.join(timeout=1)
+        used = max(peak[0], totals()[0] or 0) - before
+        if done and used > 0 and total - before - MARGIN > used:
+            winner = trial
+            break
+    else:
+        return {"name": name, "reason": "it does not fit on the card" if done else "llama-bench did not finish"}
     room = total - before - MARGIN - used
     ctx = (room // per_token + PROMPT + MEM_GEN) if room > 0 else 0
     ctx = ctx // STEP * STEP
@@ -195,8 +209,16 @@ def measure(name: str, model_file: str, ini_text: str = "", cancel=None, run=_ru
             "tg": round(rate(winner, False)), "used": used, "cache": cache_k, "flash": flash}
 
 
+def lowers_preset(old: str, measured: dict) -> bool:
+    saved = context_ctl.llama_effective(old, measured["name"])
+    return any(str(saved.get(key, "")).isdigit() and int(saved[key]) > measured[field]
+               for key, field in (("ctx-size", "ctx"), ("ubatch-size", "ubatch")))
+
+
 def tuned_ini(old: str, measured: dict) -> str:
     """models.ini with a measured model's section: ctx-size, the batch sizes; the rest stays."""
+    if lowers_preset(old, measured):
+        raise ValueError("Confirm a smaller context or physical batch in Advanced settings.")
     name = measured["name"]
     text = context_ctl.llama_sized_text(old, name, measured["ctx"])
     text = context_ctl.ini_text(text, name, "ubatch-size", str(measured["ubatch"]))

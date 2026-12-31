@@ -1,0 +1,29 @@
+{
+  "api": 1,
+  "privacy": "numbers",
+  "needs": "maprisma >= 2.5.0",
+  "id": "agent-chatgpt",
+  "name": "ChatGPT with Codex",
+  "version": "2.5.0",
+  "kind": "agent",
+  "icon": "system-users-symbolic",
+  "summary": "Find and install the ChatGPT desktop app with Codex on Omarchy",
+  "description": "Adds the shared ChatGPT and Codex desktop app to the map. Sign in and manage conversations in ChatGPT. Codex CLI has its own add-on.",
+  "capabilities": [
+    "agent"
+  ],
+  "harnesses": [
+    "chatgpt"
+  ],
+  "provides": [
+    "chatgpt"
+  ],
+  "reads": [],
+  "detect": {
+    "commands": [
+      "chatgpt"
+    ],
+    "paths": []
+  },
+  "homepage": "https://chatgpt.com/"
+}

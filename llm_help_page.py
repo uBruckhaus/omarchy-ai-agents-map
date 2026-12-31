@@ -136,10 +136,17 @@ class LlmHelpPage(ProviderConfigPage):
             row.set_subtitle(_("Measured: {0} t/s prompt · {1} t/s generation · context {2} · batch {3}").format(
                 result["pp"], result["tg"], short_number(result["ctx"]), result["ubatch"]))
             row.remove(button)                       # its own Apply in its place (Measure's click stays Measure's)
+            if llama_tune.lowers_preset(before, result):
+                row.add_suffix(self.action_button(_("Advanced…"),
+                    on_click=lambda: self.open_provider_config(rt, model.name)))
+                self.toast(_("Smaller measured values are guidance only. Review them in Advanced."), 8)
+                return False
             apply_button = self.action_button(_("Apply"))
             row.add_suffix(apply_button)
 
             def apply(_b):
+                if not self.rule_allows("update", "models", model.name):
+                    return
                 apply_button.set_sensitive(False)
                 try:
                     changes = [connect.Change(context_ctl.MODELS_INI, before, llama_tune.tuned_ini(before, result))]

@@ -437,7 +437,15 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         window.connect("notify::is-active", lambda w, _p: self.on_active_changed(w.is_active()))
         self.window = window
 
+    def sync_activity_pause(self):
+        paused = (ai_core.setting("map_scan_interval") == 0 or
+                  (ai_core.setting("map_scan_pause_unfocused") and not self.window.is_active()))
+        if hasattr(self, "side_map") and self.side_map.activity_paused != paused:
+            self.side_map.activity_paused = paused
+            self.side_map.queue_draw()
+
     def on_active_changed(self, active: bool):
+        self.sync_activity_pause()
         if not active:
             self.left_front = time.monotonic()
         elif hasattr(self, "projects_refocused"):
@@ -1205,6 +1213,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.side_map = MapView()
         self.side_map.set_layers(ai_core.map_layers())
         self.side_map.set_animate(ai_core.map_animations())
+        self.sync_activity_pause()
         self.side_map.set_usage_box({}, ai_core.setting("usage_box_items"), ai_core.setting("usage_box_size"))
         self.map_view = self.side_map      # the one map (code below still says map_view in places)
         self.side_map.on_zoom = lambda _z: self.zoom_changed()
@@ -1640,6 +1649,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         # On the Projects tab only what does not belong to the map: which agents run and work (the
         # terminals, closing) and the opt-in activity log; GPU, usage box, subagents and the rest wait.
         light = getattr(self, "main_tab", "map") == "projects" or not getattr(self, "tab_decided", True)
+        light = light or getattr(self.side_map, "activity_paused", False)
         seed = light and not getattr(self, "limits_seeded", True)
         logging = ai_core.setting("ai_activity_log") is True
 
@@ -3953,7 +3963,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.setting_line(box, title, hint, column)
         return entry
 
-    def open_install(self, rt, mode: str):
+    def open_install(self, rt, mode: str, *, repair=False):
         """mode: "install", "update", "models" (change the model folder) or "uninstall"."""
         inst = install_ctl.installer(rt.key)
         if inst is None or (mode in ("install", "update") and not inst.can_install):
@@ -3962,12 +3972,22 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         if self.jobs.active(self.install_target(rt.key)):
             self.show_note(_("{0} is busy: see the top of the main page.").format(rt.name))
             return
+        target = None
+        if mode == "update" and type(inst).install is install_ctl.Installer.install:
+            try:
+                target = inst.maintenance_target()
+            except (OSError, RuntimeError, ValueError) as error:
+                self.show_note(str(error))
+                return
         self.installing = {"rt": rt, "inst": inst, "mode": mode, "release": None, "gpu": None,
+                           "target": target, "repair": repair,
                            "cancel": False, "busy": False, "from": self.view, "build": "",
                            "origin_page": guide_navigation.guide_origin(self)}
         self.install_build = None
         titles = {"install": _("Install {0}"), "update": _("Update {0}"), "models": _("Model folder of {0}"),
                   "uninstall": _("Uninstall {0}")}
+        if repair:
+            titles["update"] = _("Repair {0}")
         self.install_title.set_label(titles[mode].format(rt.name).upper())
         form = self.install_form
         while (child := form.get_first_child()) is not None:
@@ -4014,7 +4034,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         elif mode == "update":
             self.install_intro.set_label(_("Looking for the latest version…"))
             self.add_build_choice(form, inst)
-            self.install_ok.set_label(_("Update"))
+            self.install_ok.set_label(_("Repair") if repair else _("Update"))
             self.install_ok.set_sensitive(False)
             self.fetch_release()
         elif mode == "models":
@@ -4096,15 +4116,20 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             else:
                 card = short_gpu(gpu.name, gpu.vram)
             current = info["inst"].current_version()
-            if info["mode"] == "update" and current == release.version:
+            if info["mode"] == "update" and not info.get("repair") and current == release.version:
                 self.install_intro.set_label(_("{0} is up to date ({1}).").format(info["rt"].name, current))
+                self.install_ok.set_visible(False)
+                return False
+            if info.get("repair") and info["rt"].key in install_ctl.AGENT_INSTALLERS and current != release.version:
+                self.install_intro.set_label(_("This version is unavailable. Use Update or the original installer."))
                 self.install_ok.set_visible(False)
                 return False
             download = size_text(release.size) if release.size else _("several GB, through pip")
             self.install_intro.set_label(
                 (_("Version {0} ({1} download) for {2}. Installed in your own folder: no password needed.")
                  if info["mode"] == "install" else _("{3} → {0} ({1} download) for {2}. The settings and models stay."))
-                .format(release.version, download, card, current))
+                .format(release.version, download, card, current) +
+                ("\n" + info["target"][0] if info.get("target") else ""))
             self.update_install_check()
             return False
 
@@ -4152,6 +4177,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             self.install_status.set_label(str(error))
             return
         params = {"key": inst.key, "name": info["rt"].name, "mode": mode,
+                  "target": info.get("target"),
                   "folder": str(folder) if folder else "", "models": str(models) if models else "",
                   "login": self.install_login.get_active() if self.install_login else False,
                   "start_now": self.install_start.get_active() if self.install_start else False,
@@ -4186,13 +4212,19 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                 raise ValueError(_("this install cannot be continued"))
             folder = install_ctl.check_folder(params["folder"]) if params.get("folder") else None
             models = install_ctl.check_folder(params["models"]) if params.get("models") else None
+            if mode == "update" and type(inst).install is install_ctl.Installer.install:
+                if params.get("target") != inst.maintenance_target():
+                    raise ValueError("The installation changed. Review it again.")
             if mode == "install" and folder is None:
                 raise ValueError(_("this install cannot be continued"))
-        except (ValueError, TypeError, KeyError, IndexError) as error:
+        except (ValueError, TypeError, KeyError, IndexError, OSError, RuntimeError) as error:
             self.show_note(_("Not done: {0}").format(error))
             if replaces:
                 self.jobs.discard(replaces)
                 self.render_jobs()
+            return None
+        if mode == "update" and not self.rule_allows("update",
+                "agents" if inst.key in install_ctl.AGENT_INSTALLERS else "providers", inst.key):
             return None
         name = str(params.get("name") or inst.name)[:80]
         login, start_now = bool(params.get("login")), bool(params.get("start_now"))
@@ -4210,7 +4242,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             if mode == "install":
                 inst.install(folder, models, login, start_now, gpu, release, progress, cancelled)
             elif mode == "update":
-                inst.update(release, gpu, progress, cancelled)
+                inst.update(release, gpu, progress, cancelled, reviewed=params.get("target"))
             elif mode == "models":
                 inst.set_models_folder(models)
             else:

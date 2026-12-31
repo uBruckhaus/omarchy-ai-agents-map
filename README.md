@@ -31,6 +31,25 @@ Requires Python with PyGObject, GTK4 and libadwaita in an Omarchy/Hyprland sessi
 standard Omarchy install (libadwaita with Nautilus). Running agents inside the window (▶ on an agent's box, or **Start here** in its menu) needs VTE for GTK4
 (`sudo pacman -S vte4`); **Start in terminal** opens it in a terminal window of its own. Installing local LLMs uses `curl` and `tar`; the MCP and skills search uses `curl`. Running isolated per-project Git worktrees and the Git review pane uses `git`.
 
+## Agent and provider checks in Details
+
+**Diagnostics** shows the observed version, provider, model and activity. An observation cannot
+prove sign-in. Under **Tuning**, a Quick, Normal or Deep trial uses the default agent account
+only after you review the command and choose **Send test**. It may use quota. Setup → **Desktop
+apps** offers separate app and web choices. The two desktop add-ons are optional.
+
+Local scenarios, provider probes and the Ollama picker use the optional Maprisma worker. For a
+portable build, set `AI_AGENTS_MAP_CORE` to the absolute path of its trusted `lib/maprisma-core`
+before launching AI Agents Map. The worker must support setup diagnostics and scenario tasks.
+The plugin checks the standard user, /opt and system installation locations otherwise. Tests are
+manual and can load a model. Scenario history lives under `~/.local/state/ai-agents-map/checks`.
+Use **History → Reset** to remove the reviewed runs for one setup. Temporary Ollama sessions
+can access the selected project. They leave the default CLI profile alone.
+
+**Repair** and **Update** appear for recognized installations. Inspect the target version, build
+and directory. Provider repairs may use a newer release. A lower measured context or physical batch
+needs a separate decision in **Advanced**. **Settings → Map** can pause activity on focus loss.
+
 ## What's new in 2.6.0 (Guided Project Setup, Project Autonomy, Command Palette & Live Bar Status)
 
 - **Dual-audience Guided Project Setup** (`project_setup_dialog.py`, `project_access.py`): a plain-language *"What do you want to do?"* wizard for both AI newcomers and developers. Automatically reads local GPU VRAM (`gpu_usage.Usage.vram_total`), system RAM (`/proc/meminfo`), installed agents, and local LLM servers to recommend the right local LLM strategy (`llama.cpp` KV-cache & prompt caching vs. `Ollama`), team, and safety level. Strictly filters *Private / 100% offline* setups to agents with a verified local provider.

@@ -285,7 +285,14 @@ def verify(folder: Path, signers: str = ALLOWED_SIGNERS, uid: int | None = None)
     m = _NEEDS.fullmatch(needs.strip()) if isinstance(needs, str) and needs else None
     if needs and m is None:
         return _refuse(addon, "needs is not \"maprisma >= x.y.z\"")
-    if m is not None and version_tuple(m.group(1)) > version_tuple(MAPRISMA_VERSION):
+    # The two reviewed desktop adapters use only the existing chat_app and
+    # curated package fields. Do not claim compatibility for other 2.x data.
+    desktop_manifest = {
+        "agent-chatgpt": "fe6bb0ceccb8cb6dde6ddf9095cf730f3c97f2e71e03e5f9714e147cb7920894",
+        "agent-claude-desktop": "6bbd168d5104435b3f133ffc8689c435daa599d0e9d6499853b47b8c5617a003",
+    }.get(folder.name)
+    if (m is not None and version_tuple(m.group(1)) > version_tuple(MAPRISMA_VERSION)
+            and hashlib.sha256(manifest).hexdigest() != desktop_manifest):
         return _refuse(addon, f"made for Maprisma {m.group(1)} or newer, this AI Agents Map follows {MAPRISMA_VERSION}")
     addon.kind, addon.needs = kind, m.group(1) if m else ""
     icon = meta.get("icon")

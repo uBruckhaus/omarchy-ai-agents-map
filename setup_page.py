@@ -160,6 +160,7 @@ class SetupPage:
             box.append(self.setup_explainer())
             self.setup_uses(box)
             self.ai_help_row(box)
+            self.setup_buttons(box, [("Desktop apps", self.desktop_picker)])
         self.setup_problem_keys = set(self.setup_problems())
         if self.with_addons():
             self.fill_addon_sections(box, welcome)

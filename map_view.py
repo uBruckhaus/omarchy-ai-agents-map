@@ -244,6 +244,7 @@ class MapView(Gtk.DrawingArea):
         self.zoom = 1.0          # drawing scale (ZOOM_STEPS)
         self.on_zoom = None      # callback(zoom) after Ctrl+scroll
         self.usage = None        # gpu_usage.Usage: GPU memory per local LLM, loaded models, activity
+        self.activity_paused = False
         self.animate = "all"     # Settings › Map animations: "all" (agents and other apps), "agents", "off"
         self.flow_layer = None   # FlowLayer over the map (with_flow_layer)
         self.working = None      # agent commands working now (agent_activity); None: every running one flows
@@ -2020,7 +2021,7 @@ class MapView(Gtk.DrawingArea):
 
     def animations_allowed(self) -> bool:
         """The setting, and the desktop's own "animations" switch (reduced motion)."""
-        if self.animate == "off":
+        if self.animate == "off" or getattr(self, "activity_paused", False):
             return False
         settings = Gtk.Settings.get_default()
         return settings is None or bool(settings.get_property("gtk-enable-animations"))
@@ -2204,6 +2205,8 @@ class MapView(Gtk.DrawingArea):
             light = tuple(a + (f - a) * 0.6 for a, f in zip(accent[:3], fg[:3]))   # brighter than the line under it
             offset = (sum(map(ord, agent)) % 97) / 97          # agents do not pulse in step
             count = len(edges)
+            if not count:
+                continue
             for pulse in range(self.FLOW_PULSES):
                 head = ((now / self.FLOW_PERIOD + offset + pulse / self.FLOW_PULSES) % 1.0) * count
                 # Fade in at the agent and out at the model, so the comets do not pop.
@@ -2395,8 +2398,12 @@ class MapView(Gtk.DrawingArea):
             outside = self.outside_paths(drawn) if allowed and self.animate == "all" else []
             outside += self.mcp_paths(drawn) if allowed else []
             outside += self.helper_paths() if allowed else []
-            self.flow_layer.update(self.flow_paths(active_edges, drawn, running_only=False) + outside if allowed else [],
-                                   self.running_agents() | {key for key, _edges in outside} if allowed else set())
+            paths = dict(self.flow_paths(active_edges, drawn, running_only=False)) if allowed else {}
+            running = self.running_agents() if allowed else set()
+            if self.working is not None:
+                for agent in running.intersection(self.boxes):
+                    paths.setdefault(agent, [])  # the pulse also works without a visible edge
+            self.flow_layer.update(list(paths.items()) + outside, running | {key for key, _ in outside})
 
         self.pin_rects = {}
         self.start_rects = {}
@@ -3654,7 +3661,7 @@ class FlowLayer(Gtk.Widget):
 
     def do_snapshot(self, snapshot):
         view = self.view
-        if not self.levels or view.graph is None:
+        if not self.levels or view.graph is None or not view.animations_allowed():
             return
         try:
             marks = view.flow_marks(list(self.paths.items()), GLib.get_monotonic_time() / 1e6, self.levels)
@@ -3662,6 +3669,17 @@ class FlowLayer(Gtk.Widget):
                      if agent.startswith("agent:")]
         except KeyError:
             return                   # a box went away since the map was drawn: the next drawing fixes it
+        if view.working is not None and view.animations_allowed() and view.link is None:
+            now = GLib.get_monotonic_time() / 1e6
+            for agent in self.running.intersection(view.boxes):
+                if not agent.startswith("agent:"):
+                    continue
+                x, y, w, h = view.boxes[agent]
+                phase = (now % 1.6) / 1.6
+                center = x + w / 2, y + 1
+                accent = view.color("accent")[:3]
+                marks.append(("dot", *center, 4 + 8 * phase, (*accent, .55 * (1 - phase))))
+                marks.append(("dot", *center, 3, (*accent, 1.0)))
         for comet in comets(marks):
             cr = small_cairo(snapshot, comet_bounds(comet), view.zoom)
             draw_marks(cr, comet)

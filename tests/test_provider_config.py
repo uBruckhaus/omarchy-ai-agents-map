@@ -852,7 +852,7 @@ class EditorTest(unittest.TestCase):
             if kwargs.get('label') == 'Use the default':
                 checks.append(item)
             return item
-        fake_gtk = SimpleNamespace(Box=Box, Label=Box, Switch=Box, CheckButton=checkbox, DropDown=Selector,
+        fake_gtk = SimpleNamespace(Box=Box, Label=Box, Switch=Box, ToggleButton=Box, CheckButton=checkbox, DropDown=Selector,
                                   Entry=ChangedEntry, Expander=Box, LevelBar=Box,
                                   Orientation=module.Gtk.Orientation, Align=module.Gtk.Align)
         for key in config.PROVIDERS:

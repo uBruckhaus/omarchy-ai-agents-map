@@ -56,6 +56,28 @@ class InstallTest(unittest.TestCase):
             self.ollama.install(folder, models, True, False, ic.Gpu("amd", index=0, count=2), release,
                                 lambda *a: None, lambda: False)
 
+    def test_reviewed_repair_keeps_previous_binary_and_preferences(self):
+        folder, models = self.home / "ai/ollama", self.home / "ai/Models"
+        self.install(folder, models)
+        version = self.ollama.current_version()
+        (folder / version / "bin/ollama").write_text("previous")
+        self.ollama.env_file.write_text(self.ollama.env_file.read_text() + "USER_CHOICE=keep\n")
+        before = self.ollama.env_file.read_bytes()
+        target = self.ollama.maintenance_target()
+        release, archive = self.fake_release()
+        def download(url, destination, *args, **kwargs):
+            destination.parent.mkdir(exist_ok=True)
+            destination.write_bytes(archive.read_bytes())
+        with mock.patch.object(ic, "download", download):
+            self.ollama.update(release, ic.Gpu("amd"), lambda *a: None, lambda: False, reviewed=target)
+        self.assertEqual(self.ollama.env_file.read_bytes(), before)
+        self.assertEqual(next(folder.glob(".previous-*/bin/ollama")).read_text(), "previous")
+        with self.assertRaises(RuntimeError):
+            self.ollama.update(release, ic.Gpu("amd"), lambda *a: None, lambda: False, reviewed=target)
+        (folder / ic.MARKER).write_text('{"runtime":"unrelated"}')
+        with self.assertRaises(ValueError):
+            self.ollama.maintenance_target()
+
     def test_install_layout_env_and_service(self):
         folder, models = self.home / "ai/ollama", self.home / "ai/Models"
         self.install(folder, models)

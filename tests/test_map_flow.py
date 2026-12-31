@@ -385,11 +385,33 @@ class FrameCostTest(unittest.TestCase):
         view.do_snapshot(map_view.Gtk.Snapshot())
         self.assertEqual(view.drawn, 3)
 
+    def test_pulse_without_edges_stops_on_completion_or_reduced_motion(self):
+        view = UsageBoxTest.View()
+        view.colors, view.zoom = {}, 1.0
+        view.animations_allowed = lambda: True
+        view.working, view.link = {"claude"}, None
+        view.boxes = {"agent:claude": (10, 20, 120, 50)}
+        view.flow_marks = lambda *a: []
+        layer = UsageTextureTest.Layer(view)
+        layer.paths = {"agent:claude": []}
+        layer.running = {"agent:claude"}
+        with mock.patch.object(map_view, "draw_marks") as draw:
+            map_view.FlowLayer.do_snapshot(layer, map_view.Gtk.Snapshot())
+            self.assertEqual(draw.call_count, 2)
+            layer.running.clear()
+            map_view.FlowLayer.do_snapshot(layer, map_view.Gtk.Snapshot())
+            layer.running.add("agent:claude")
+            view.animations_allowed = lambda: False
+            map_view.FlowLayer.do_snapshot(layer, map_view.Gtk.Snapshot())
+            self.assertEqual(draw.call_count, 2)
+
     def test_no_image_of_a_frame_is_near_the_size_of_the_map(self):
         map_view.gi.require_version("Gsk", "4.0")
         from gi.repository import Gsk
         view = UsageBoxTest.View()
         view.colors, view.zoom = {}, 1.0
+        view.animations_allowed = lambda: True
+        view.working = None
         view.edge_points = lambda edge: (20, 60, 320, 90)
         view.FLOW_PERIOD, view.FLOW_PULSES = map_view.MapView.FLOW_PERIOD, map_view.MapView.FLOW_PULSES
         view.called_agents = set

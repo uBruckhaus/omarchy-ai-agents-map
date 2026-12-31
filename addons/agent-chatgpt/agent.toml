@@ -1,0 +1,15 @@
+command = "chatgpt"
+name = "ChatGPT with Codex"
+package = "openai-codex-desktop"
+label = "ChatGPT with Codex"
+full_name = "ChatGPT with Codex"
+offered = false
+icon = "U+E905"
+icon_font = "omarchy"
+homepage = "https://chatgpt.com/"
+data = []
+chat_app = true
+
+[[install]]
+kind = "command"
+argv = ["omarchy-pkg-add-curated", "openai-codex-desktop"]
