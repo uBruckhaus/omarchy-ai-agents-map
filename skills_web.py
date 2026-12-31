@@ -69,7 +69,7 @@ def parse_search(data: dict) -> list[Skill]:
         # fullmatch: match's $ would let a trailing newline through; a bool is not a count.
         if _REPO.fullmatch(repo) and _ID.fullmatch(skill_id):
             installs = v if isinstance(v := item.get("installs"), int) and not isinstance(v, bool) else 0
-            found.append(Skill(str(item.get("name") or skill_id)[:100], skill_id, repo, installs))
+            found.append(Skill(clean_text(item.get("name"), 100) or skill_id, skill_id, repo, installs))
     return found
 
 
@@ -122,12 +122,14 @@ def files_of(tree: dict, skill_id: str) -> tuple[str, list]:
         folders = [""]                       # a repository that is one skill
     if not folders:
         raise ValueError(f"no folder {skill_id} with a SKILL.md")
-    folder = min(folders, key=len)
+    if len(folders) != 1:
+        raise ValueError("Ambiguous skill folder")
+    folder = folders[0]
     prefix = folder + "/" if folder else ""
     files, total = [], 0
     for entry in entries:
         path = entry.get("path", "") if isinstance(entry, dict) else ""
-        if not path.startswith(prefix) or entry.get("type") != "blob":
+        if not isinstance(path, str) or not path.startswith(prefix) or entry.get("type") != "blob":
             continue
         if entry.get("mode") not in ("100644", "100755"):
             continue                         # links and submodules stay out
@@ -136,7 +138,7 @@ def files_of(tree: dict, skill_id: str) -> tuple[str, list]:
         if any(p in ("", ".", "..") or not _PART.fullmatch(p) for p in parts) or len(parts) > 8:
             continue
         size = v if isinstance(v := entry.get("size"), int) and not isinstance(v, bool) else MAX_FILE + 1
-        if size > MAX_FILE:
+        if size < 0 or size > MAX_FILE:
             raise ValueError(f"{inner} is too large")
         blob = entry.get("sha")
         if not isinstance(blob, str) or not _SHA.fullmatch(blob):
@@ -166,6 +168,8 @@ def resolve(repo: str) -> str:
 def fetch(skill: Skill) -> list:
     """[(path inside the skill, bytes, executable)] of the skill's files, all from one commit (set as
     skill.commit), each checked against its Git blob id before anything is returned."""
+    if not _REPO.fullmatch(skill.repo) or not _ID.fullmatch(skill.skill_id):
+        raise ValueError("Invalid skill")
     commit = resolve(skill.repo)
     tree = json.loads(_get(TREE.format(repo=skill.repo, ref=commit), 8 * 1024 * 1024, "application/vnd.github+json"))
     if isinstance(tree, dict) and tree.get("truncated") is True:
@@ -175,7 +179,7 @@ def fetch(skill: Skill) -> list:
     for inner, path, size, executable, blob in files:
         url = RAW.format(repo=skill.repo, ref=commit, path=urllib.parse.quote(path))
         data = _get(url, max(size, 1) + 1024, "*/*")
-        if blob_id(data) != blob:
+        if len(data) != size or blob_id(data) != blob:
             raise ValueError(f"{inner} is not the file of commit {commit[:12]}; nothing was added")
         result.append((inner, data, executable))
     skill.commit = commit
@@ -191,3 +195,50 @@ def description(files: list) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "SKILL.md").write_bytes(text[:16384])
         return skills_ctl.description(Path(tmp))
+
+
+def clean_text(value, limit, multiline=False):
+    """Plain GTK text, with no hidden direction changes or NUL truncation."""
+    if not isinstance(value, str):
+        return ""
+    controls = r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069]"
+    text = re.sub(controls, " ", value[:limit])
+    if not multiline:
+        text = " ".join(text.split())
+    return text + ("…" if len(value) > limit else "")
+
+
+def audits(skill):
+    """A separate lookup by repository and slug, never an attestation of the fetched commit."""
+    from datetime import datetime, timezone
+    if not _REPO.fullmatch(skill.repo) or not _ID.fullmatch(skill.skill_id):
+        raise ValueError("Invalid skill")
+    key = f"{skill.repo}/{skill.skill_id}"
+    data = json.loads(_get(f"https://skills.sh/api/v1/skills/audit/{key}", 128 * 1024))
+    if (not isinstance(data, dict) or data.get("id") != key or data.get("source") != skill.repo
+            or data.get("slug") != skill.skill_id or not isinstance(data.get("audits"), list)
+            or len(data["audits"]) > 16):
+        raise ValueError("Invalid audit response")
+    reports = []
+    for row in data["audits"]:
+        if not isinstance(row, dict) or not (provider := clean_text(row.get("provider"), 80)):
+            raise ValueError("Invalid audit provider")
+        status = row.get("status")
+        date = ""
+        try:
+            when = datetime.fromisoformat(clean_text(row.get("auditedAt"), 40))
+            if when.tzinfo:
+                date = when.astimezone(timezone.utc).date().isoformat()
+        except (ValueError, OverflowError):
+            pass
+        reports.append((provider, status if status in ("pass", "warn", "fail") else "unknown",
+                        date, clean_text(row.get("summary"), 600)))
+    return reports
+
+
+def inspection(files):
+    listing = "\n".join(f"{name} · {len(data):,} B" + (" · +x" if executable else "")
+                        for name, data, executable in files)
+    raw = next(data for name, data, _ in files if name == "SKILL.md")
+    text = raw[:16384].decode("utf-8", "replace")
+    return listing, clean_text(text, 16384, multiline=True), len(raw) > 16384 or "\ufffd" in text or "\x00" in text

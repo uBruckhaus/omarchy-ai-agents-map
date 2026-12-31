@@ -112,6 +112,7 @@ from setup_page import SetupPage
 from page_parts import PageParts
 from models_page import ModelsPage
 from connect_page import ConnectPage
+from discover_page import DiscoverPage
 from configure_menu import ConfigureMenu
 from subagents_page import SubagentsPage
 from traffic_page import TrafficPage
@@ -509,6 +510,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         stack.set_hhomogeneous(False)
         stack.set_vhomogeneous(True)
         stack.add_named(self.build_main_page(), "main")
+        self.discover = DiscoverPage(self)
+        stack.add_named(self.discover.widget, "discover")
         stack.add_named(self.build_settings_page(), "settings")
         stack.add_named(self.build_help_page(), "help")
         stack.add_named(self.build_info_page(), "info")     # the author's other Omarchy plugins
@@ -653,6 +656,15 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         return clip
     MORE_ITEMS = ("reports", "help", "settings", "refresh")
 
+    def discover_button(self):
+        button = Gtk.Button(label="Discover", tooltip_text="Find tools and skills")
+        button.add_css_class("am-small-btn")
+        button.connect("clicked", lambda *_: self.open_discover())
+        return button
+
+    def open_discover(self):
+        self.after_leaving(self.discover.open)
+
     def build_header_more(self) -> Gtk.MenuButton:
         more = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER, tooltip_text=_("More"))
         for css in ("flat", "am-header-btn", "am-plain-btn"):
@@ -661,6 +673,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.header_more_items = {}
         for key, label, action in (
+                ("discover", "Discover", lambda: self.open_discover()),
                 ("reports", _("Reports"), lambda: None if self.page_name() == "reports"
                  else self.after_leaving(self.open_reports)),
                 ("help", _("Help (F1)"), lambda: self.after_leaving(self.open_help)),
@@ -1150,7 +1163,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         # What is selected and the columns' switches scroll sideways in a narrow window (Maprisma's
         # map_editor: the chips in a horizontal scroll view, the zoom fixed at the right), so the row never
         # makes the page wider than the window and every control stays reachable.
-        lead = Gtk.Box(spacing=8, hexpand=True)
+        lead = Gtk.Box(spacing=5, hexpand=True)
         lead_scroll = Gtk.ScrolledWindow(hexpand=True, propagate_natural_width=True, propagate_natural_height=True)
         lead_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
         # The row at its natural width: what is selected and the narrow-window note scroll, never "…".
@@ -1162,6 +1175,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.side_filter = Gtk.Label(xalign=0, hexpand=True)
         self.side_filter.add_css_class("am-agent-detail")
         self.side_filter.set_ellipsize(Pango.EllipsizeMode.END)   # a very long selection in a wide window
+        lead.append(self.discover_button())
         lead.append(self.side_filter)
         self.map_show_all = Gtk.Button(label=_("Clear selection"))
         self.map_show_all.add_css_class("flat")
@@ -4930,6 +4944,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.auto_layers()
         self.queue_header_layout()           # narrow: Reports, Help, Settings and Refresh in More
         self.narrow_map_page()
+        if getattr(self, "discover", None):
+            self.discover.layout()
         compact = 0 < self.window.get_width() < main_tabs.COMPACT_WIDTH
         if compact != getattr(self, "tabs_compact", None):
             self.tabs_compact = compact
@@ -5106,6 +5122,10 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                 self.projects_ctrl.refresh(profiles=True, force=True)
             else:
                 self.reload_setup()
+            return True
+        if page == "discover" and (keyval == Gdk.KEY_Escape or
+                                   keyval == Gdk.KEY_BackSpace and not self.editing()):
+            self.discover.back()
             return True
         if keyval in (Gdk.KEY_Escape, Gdk.KEY_BackSpace):
             # A page with a Back button: Esc and Backspace go back, unless a field on it is being

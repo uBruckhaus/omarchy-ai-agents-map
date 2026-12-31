@@ -46,6 +46,7 @@ class ConnectPage:
         self.connect_about = self.info_card(_("What happens"), "info")
         self.connect_intro = self.card_text(self.connect_about.body, "")
         column.append(self.connect_about)
+        column.append(self.discover_button())
         self.connect_notes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP_TIGHT * 2)
         column.append(self.connect_notes)
         self.connect_settings = self.info_card(_("Settings"))
@@ -767,16 +768,17 @@ class ConnectPage:
                 self.connect_run_check()
         self.show_page("connect")
 
-    def open_mcp_connect(self, agent_id: str, name: str, remove_only: bool = False):
+    def open_mcp_connect(self, agent_id: str, name: str, remove_only: bool = False, server_id=None):
         """A line drawn from an agent to an MCP server: copy the server's settings
         from an agent that has it; or (line dragged off) remove it."""
         agent = next((a for a in self.agent_list if f"agent:{a.command}" == agent_id), None)
-        server = next((m for m in self.inventory.mcp if m.name == name), None)
+        server = next((m for m in self.inventory.mcp if m.name == name and (not server_id or m.id == server_id)), None)
         found = next((c for c in self.available_mcp() if c.name == name), None) if server is None else None
         if agent is None or (server is None and found is None):
             return
         already = mcp_ctl.is_connected(agent.command, name)
         self.connecting = {"agent": agent, "mcp": name, "sources": list(server.agents) if server else [],
+                           "library": server.library if server else "",
                            "from": self.view, "remove_only": remove_only,
                            "entry": self.found_entry(found) if found else None}
         self.connect_title.set_label((_("Remove {0} from {1}") if remove_only else _("Connect {0} to {1}"))
@@ -811,7 +813,7 @@ class ConnectPage:
             assert server is not None
             source, entry = mcp_ctl.entry_from([a for a in server.agents if a != agent.command], name)
             if entry is None:
-                entry = mcp_library.load().get(name)
+                entry = mcp_library.load().get(server.library or name)
                 self.connect_intro.set_label(
                     _("{0} gets the MCP server {1} ({2}) again, with the settings it had. "
                       "Nothing else in its settings changes.").format(agent.name, name, mcp_ctl.describe(entry)))
@@ -1023,7 +1025,8 @@ class ConnectPage:
             return skills_ctl.plan(info["agent"].command, info["skills"], remove=remove or info["remove_only"])
         if "mcp" in info:
             return mcp_ctl.plan(info["agent"].command, info["mcp"], info["sources"],
-                                remove=remove or info["remove_only"], entry=info.get("entry"))
+                                remove=remove or info["remove_only"], entry=info.get("entry"),
+                                library_key=info.get("library"))
         models = self.connect_models
         model = models[self.connect_model.get_selected()] if models else ""
         return connect.plan(info["agent"].command, info["runtime"], model, self.connect_use_now.get_active(),

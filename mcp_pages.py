@@ -56,8 +56,8 @@ class McpPages:
         page.append(self.page_scroller(self.mcp_body))
         return page
 
-    def open_mcp_details(self, name: str):
-        server = next((m for m in self.inventory.mcp if m.name == name), None)
+    def open_mcp_details(self, name: str, server_id=None):
+        server = next((m for m in self.inventory.mcp if m.name == name and (not server_id or m.id == server_id)), None)
         if server is None:
             return
         if self.page_name() != "mcp":
@@ -394,7 +394,7 @@ class McpPages:
             _("Pick a server, fill in what it needs (a folder, a key), tick the agents, then Test and Add. "
               "To give it to more agents later, draw a line on the map from the agent to the server.")]))
         page.append(self.page_header(Gtk.Label(label=_("MCP servers").upper()), self.close_add_mcp,
-                                     _("Back without changing anything (Backspace, Esc)"), end=(about,)))
+                                     _("Back without changing anything (Backspace, Esc)"), end=(about, self.discover_button())))
 
         switch = Gtk.Box(spacing=0, halign=Gtk.Align.START)
         switch.add_css_class("am-segmented")
@@ -824,6 +824,10 @@ class McpPages:
     # A server's page ------------------------------------------------------------------------------
 
     def show_pick(self, pick):
+        if pick.key == "filesystem":
+            self.add_picks.unselect_all()
+            self.discover.open(pick)
+            return
         key = "picks"
         _scroller, box = self.add_details[key]
         if self.add_setup.get_parent() is box:
@@ -835,7 +839,7 @@ class McpPages:
         loading = Gtk.Label(label=_("Asking for the newest version…"), xalign=0)
         loading.add_css_class("am-agent-detail")
         box.append(loading)
-        self.add_showing = pick.key
+        self.add_showing = request = object()
 
         def work():
             try:
@@ -845,7 +849,7 @@ class McpPages:
             GLib.idle_add(done, server)
 
         def done(server):
-            if getattr(self, "add_showing", None) != pick.key or server is None:
+            if getattr(self, "add_showing", None) is not request or server is None:
                 if server is None:
                     loading.set_label(_("This server cannot be shown."))
                 return False
@@ -1681,6 +1685,8 @@ class McpPages:
         found = (self.add_from or {})
         self.add_status.set_label(_("Asking the server…"))
         self.add_testing = True
+        self.mcp_test_request = request = object()
+        name = self.add_name.get_text()
         self.add_test.set_sensitive(False)
 
         def work():
@@ -1693,7 +1699,7 @@ class McpPages:
                     run = {**entry, "command": str(folder / found["inner"])}
                 result = mcp_tools.ask(run)
                 text = ngettext("Works: {1} offers 1 tool.", "Works: {1} offers {0} tools.", len(result["tools"])) \
-                    .format(len(result["tools"]), result["server"] or self.add_name.get_text())
+                    .format(len(result["tools"]), result["server"] or name)
             except (OSError, ValueError, RuntimeError, TimeoutError) as error:
                 text = _("Does not answer: {0}").format(error)
             finally:
@@ -1702,9 +1708,15 @@ class McpPages:
             GLib.idle_add(done, text)
 
         def done(text):
+            if self.mcp_test_request is not request:
+                return
             self.add_testing = False
             self.update_add_test()
-            self.add_status.set_label(text)
+            try:
+                if entry == self.new_mcp_entry() and name == self.add_name.get_text():
+                    self.add_status.set_label(text)
+            except (OSError, ValueError):
+                pass
             return False
 
         threading.Thread(target=work, daemon=True).start()

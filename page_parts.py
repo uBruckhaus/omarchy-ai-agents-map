@@ -78,14 +78,14 @@ class PageParts:
                    "ok": ("✓", "am-hint-ok"), "info": ("i", "am-hint-info")}
 
     @staticmethod
-    def back_button(on_back, tip: str, shortcut: str = "· ⌫") -> Gtk.Button:
+    def back_button(on_back, tip: str, shortcut: str = "· ⌫", caption=None) -> Gtk.Button:
         """The pages' Back button (and the terminal's, without the shortcut)."""
         back = Gtk.Button()
         for css in ("flat", "am-header-btn", "am-back-bordered"):
             back.add_css_class(css)
         back_box = Gtk.Box(spacing=6)
         back_box.append(Gtk.Image.new_from_icon_name("go-previous-symbolic"))
-        back_box.append(Gtk.Label(label=_("Back")))
+        back_box.append(Gtk.Label(label=caption or _("Back")))
         if shortcut:
             back_box.append(Gtk.Label(label=shortcut))
         back.set_child(back_box)
@@ -94,12 +94,12 @@ class PageParts:
         return back
 
     @staticmethod
-    def page_header(title: Gtk.Label, on_back, tip: str, end=()) -> Gtk.Box:
+    def page_header(title: Gtk.Label, on_back, tip: str, end=(), back_caption=None) -> Gtk.Box:
         """Back · ⌫ and the page title (a label the page sets), over a rule; end: widgets after the
         title (a folder, a one-line explanation), the one that should take the room hexpands."""
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP)
         header = Gtk.Box(spacing=ai_core.GAP_INLINE)
-        header.append(PageParts.back_button(on_back, tip))
+        header.append(PageParts.back_button(on_back, tip, caption=back_caption))
         title.set_xalign(0)
         title.set_hexpand(not end)
         title.add_css_class("am-section-title")
@@ -541,6 +541,8 @@ class PageParts:
         self.collect()
         self.refresh_overview()
         self.refresh_map()
+        if self.page_name() == "discover":
+            self.discover.filter()
         showing = getattr(self, "status_showing", None)
         if showing and showing[0] == "agent" and self.page_name() == "status":
             agent = next((a for a in self.agent_list if a.command == showing[1]), None)

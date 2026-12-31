@@ -1,0 +1,1582 @@
+{
+  "Discover": [
+    "Discover",
+    "Entdecken",
+    "Descubrir",
+    "Découvrir",
+    "Scopri",
+    "Ontdekken",
+    "Odkryj",
+    "Descobrir"
+  ],
+  "Results": [
+    "Results",
+    "Ergebnisse",
+    "Resultados",
+    "Résultats",
+    "Risultati",
+    "Resultaten",
+    "Wyniki",
+    "Resultados"
+  ],
+  "Connected": [
+    "Connected",
+    "Verbunden",
+    "Conectado",
+    "Connecté",
+    "Connesso",
+    "Verbonden",
+    "Połączone",
+    "Ligado"
+  ],
+  "On this PC": [
+    "On this PC",
+    "Auf diesem PC",
+    "En este PC",
+    "Sur ce PC",
+    "Su questo PC",
+    "Op deze pc",
+    "Na tym komputerze",
+    "Neste PC"
+  ],
+  "Source": [
+    "Source",
+    "Quelle",
+    "Fuente",
+    "Source",
+    "Fonte",
+    "Bron",
+    "Źródło",
+    "Origem"
+  ],
+  "Editor links · ACP": [
+    "Editor links · ACP",
+    "Editorverbindungen · ACP",
+    "Conexiones con editores · ACP",
+    "Connexions aux éditeurs · ACP",
+    "Collegamenti agli editor · ACP",
+    "Editorkoppelingen · ACP",
+    "Połączenia z edytorami · ACP",
+    "Ligações a editores · ACP"
+  ],
+  "Check editor support in agent details.": [
+    "Check editor support in agent details.",
+    "Prüfe die Editorunterstützung in den Agentendetails.",
+    "Comprueba la compatibilidad con editores en los detalles del agente.",
+    "Vérifie les éditeurs pris en charge dans les détails de l’agent.",
+    "Controlla il supporto per gli editor nei dettagli dell’agente.",
+    "Bekijk de ondersteunde editors in de agentdetails.",
+    "Sprawdź obsługę edytorów w szczegółach agenta.",
+    "Verifica o suporte a editores nos detalhes do agente."
+  ],
+  "invoices receipts bills documents folders PDFs": [
+    "invoices receipts bills documents folders PDFs",
+    "Rechnungen Rechnung Belege Quittungen Dokumente Ordner PDFs",
+    "facturas factura recibos cuentas documentos carpetas PDF",
+    "factures facture reçus notes documents dossiers PDF",
+    "fatture fattura ricevute bollette documenti cartelle PDF",
+    "facturen factuur bonnetjes rekeningen documenten mappen pdf",
+    "faktury faktura paragony rachunki dokumenty foldery PDF",
+    "faturas fatura recibos contas documentos pastas PDF"
+  ],
+  "invoices": [
+    "invoices",
+    "Rechnungen",
+    "facturas",
+    "factures",
+    "fatture",
+    "facturen",
+    "faktury",
+    "faturas"
+  ],
+  "Tools let your agent work with files, apps or services.": [
+    "Tools let your agent work with files, apps or services.",
+    "Mit Werkzeugen kann dein Agent Dateien, Apps oder Dienste nutzen.",
+    "Las herramientas permiten a tu agente trabajar con archivos, aplicaciones o servicios.",
+    "Les outils permettent à ton agent d’utiliser des fichiers, des applications ou des services.",
+    "Con gli strumenti, il tuo agente può usare file, app o servizi.",
+    "Met hulpmiddelen kan je agent werken met bestanden, apps of diensten.",
+    "Narzędzia pozwalają agentowi korzystać z plików, aplikacji lub usług.",
+    "As ferramentas permitem ao teu agente trabalhar com ficheiros, aplicações ou serviços."
+  ],
+  "For one invoice, attach it directly. To find many invoices, try Filesystem. For a monthly summary, look for a skill.": [
+    "For one invoice, attach it directly. To find many invoices, try Filesystem. For a monthly summary, look for a skill.",
+    "Eine Rechnung kannst du direkt anhängen. Für viele Rechnungen probiere Filesystem. Für eine Monatsübersicht suche nach einem Skill.",
+    "Adjunta directamente una sola factura. Para encontrar muchas, prueba Filesystem. Para un resumen mensual, busca un skill.",
+    "Pour une facture, joins-la directement. Pour en trouver plusieurs, essaie Filesystem. Pour un bilan mensuel, cherche un skill.",
+    "Per una fattura, allegala direttamente. Per trovarne molte, prova Filesystem. Per un riepilogo mensile, cerca una skill.",
+    "Voeg één factuur rechtstreeks toe. Probeer Filesystem om er veel te vinden. Zoek voor een maandoverzicht een skill.",
+    "Pojedynczą fakturę załącz bezpośrednio. Aby znaleźć wiele faktur, wypróbuj Filesystem. Do miesięcznego podsumowania poszukaj skilla.",
+    "Anexa diretamente uma só fatura. Para encontrar várias, experimenta o Filesystem. Para um resumo mensal, procura uma skill."
+  ],
+  "Search online sends your words to the MCP registry and skills.sh.": [
+    "Search online sends your words to the MCP registry and skills.sh.",
+    "Die Online-Suche sendet deine Suchwörter an die MCP Registry und skills.sh.",
+    "La búsqueda en línea envía tus palabras al registro MCP y a skills.sh.",
+    "La recherche en ligne envoie tes mots au registre MCP et à skills.sh.",
+    "La ricerca online invia le tue parole al registro MCP e a skills.sh.",
+    "Online zoeken stuurt je zoekwoorden naar het MCP-register en skills.sh.",
+    "Wyszukiwanie online wysyła zapytanie do rejestru MCP i skills.sh.",
+    "A pesquisa online envia os teus termos ao registo MCP e a skills.sh."
+  ],
+  "Search online": [
+    "Search online",
+    "Online suchen",
+    "Buscar en línea",
+    "Rechercher en ligne",
+    "Cerca online",
+    "Online zoeken",
+    "Szukaj online",
+    "Pesquisar online"
+  ],
+  "Use up to 100 characters.": [
+    "Use up to 100 characters.",
+    "Verwende höchstens 100 Zeichen.",
+    "Usa un máximo de 100 caracteres.",
+    "Utilise 100 caractères au maximum.",
+    "Usa al massimo 100 caratteri.",
+    "Gebruik maximaal 100 tekens.",
+    "Użyj maksymalnie 100 znaków.",
+    "Usa até 100 carateres."
+  ],
+  "Could not read all local items.": [
+    "Could not read all local items.",
+    "Einige lokale Einträge konnten nicht gelesen werden.",
+    "No se pudieron leer todos los elementos locales.",
+    "Impossible de lire tous les éléments locaux.",
+    "Impossibile leggere tutti gli elementi locali.",
+    "Niet alle lokale items konden worden gelezen.",
+    "Nie udało się odczytać wszystkich lokalnych elementów.",
+    "Não foi possível ler todos os itens locais."
+  ],
+  "Enter a search and choose Search online.": [
+    "Enter a search and choose Search online.",
+    "Gib einen Suchbegriff ein und wähle „Online suchen“.",
+    "Escribe una consulta y elige Buscar en línea.",
+    "Saisis une requête et choisis Rechercher en ligne.",
+    "Scrivi una ricerca e scegli Cerca online.",
+    "Typ een zoekopdracht en kies Online zoeken.",
+    "Wpisz zapytanie i wybierz Szukaj online.",
+    "Escreve um termo e escolhe Pesquisar online."
+  ],
+  "No matches. Try fewer words or change the filters.": [
+    "No matches. Try fewer words or change the filters.",
+    "Keine Treffer. Versuche es mit weniger Wörtern oder ändere die Filter.",
+    "Sin resultados. Prueba con menos palabras o cambia los filtros.",
+    "Aucun résultat. Essaie moins de mots ou change les filtres.",
+    "Nessun risultato. Usa meno parole o cambia i filtri.",
+    "Geen resultaten. Gebruik minder woorden of wijzig de filters.",
+    "Brak wyników. Użyj mniej słów lub zmień filtry.",
+    "Sem resultados. Usa menos palavras ou altera os filtros."
+  ],
+  "Check setup online": [
+    "Check setup online",
+    "Einrichtung online prüfen",
+    "Comprobar configuración en línea",
+    "Vérifier la configuration en ligne",
+    "Verifica configurazione online",
+    "Instellingen online controleren",
+    "Sprawdź konfigurację online",
+    "Verificar configuração online"
+  ],
+  "Checks versions with npm and PyPI and may refresh the MCP registry. No server starts.": [
+    "Checks versions with npm and PyPI and may refresh the MCP registry. No server starts.",
+    "Prüft Versionen bei npm und PyPI und aktualisiert ggf. die MCP-Registry-Liste. Es startet kein Server.",
+    "Comprueba versiones en npm y PyPI y puede actualizar la lista del registro MCP. No inicia ningún servidor.",
+    "Vérifie les versions auprès de npm et PyPI et peut actualiser le registre MCP. Aucun serveur ne démarre.",
+    "Controlla le versioni su npm e PyPI e può aggiornare il registro MCP. Nessun server viene avviato.",
+    "Controleert versies bij npm en PyPI en kan het MCP-register vernieuwen. Er start geen server.",
+    "Sprawdza wersje w npm i PyPI, może odświeżyć rejestr MCP. Nie uruchamia serwera.",
+    "Verifica versões no npm e no PyPI e pode atualizar o registo MCP. Não inicia nenhum servidor."
+  ],
+  "Could not load this item. Try again.": [
+    "Could not load this item. Try again.",
+    "Eintrag konnte nicht geladen werden. Versuche es erneut.",
+    "No se pudo cargar este elemento. Inténtalo de nuevo.",
+    "Impossible de charger cet élément. Réessaie.",
+    "Impossibile caricare questo elemento. Riprova.",
+    "Kan dit item niet laden. Probeer het opnieuw.",
+    "Nie udało się wczytać elementu. Spróbuj ponownie.",
+    "Não foi possível carregar este item. Tenta novamente."
+  ],
+  "Undo restores local changes. It cannot recall shared data or reverse actions in another service.": [
+    "Undo restores local changes. It cannot recall shared data or reverse actions in another service.",
+    "Rückgängig stellt den lokalen Stand wieder her. Geteilte Daten und Aktionen in anderen Diensten bleiben bestehen.",
+    "Deshacer revierte los cambios locales. No puede retirar datos compartidos ni deshacer acciones en otro servicio.",
+    "Annuler rétablit l’état local. Les données partagées et les actions dans un autre service restent inchangées.",
+    "Annulla ripristina lo stato locale. Non può ritirare i dati condivisi né annullare azioni in altri servizi.",
+    "Ongedaan maken herstelt de lokale situatie. Gedeelde gegevens en acties in andere diensten blijven bestaan.",
+    "Cofnięcie zmian przywraca stan lokalny. Nie wycofa wysłanych danych ani działań w innej usłudze.",
+    "Desfazer repõe o estado local. Não retira dados partilhados nem anula ações noutro serviço."
+  ],
+  "Manage access": [
+    "Manage access",
+    "Zugriff verwalten",
+    "Gestionar acceso",
+    "Gérer l’accès",
+    "Gestisci accesso",
+    "Toegang beheren",
+    "Zarządzaj dostępem",
+    "Gerir acesso"
+  ],
+  "Review the program and its arguments before connecting it. Its permissions are unknown.": [
+    "Review the program and its arguments before connecting it. Its permissions are unknown.",
+    "Prüfe vor dem Verbinden das Programm und seine Argumente. Die Berechtigungen sind unbekannt.",
+    "Revisa el programa y sus argumentos antes de conectarlo. Se desconocen sus permisos.",
+    "Vérifie le programme et ses arguments avant de le connecter. Ses droits sont inconnus.",
+    "Controlla il programma e i suoi argomenti prima di collegarlo. I permessi sono sconosciuti.",
+    "Controleer het programma en de argumenten voordat je het koppelt. De rechten zijn onbekend.",
+    "Sprawdź program i jego argumenty przed połączeniem. Uprawnienia są nieznane.",
+    "Verifica o programa e os argumentos antes de o ligares. As permissões são desconhecidas."
+  ],
+  "Review the skill folder before sharing it with an agent.": [
+    "Review the skill folder before sharing it with an agent.",
+    "Prüfe den Skill-Ordner, bevor du ihn für einen Agenten freigibst.",
+    "Revisa la carpeta de skills antes de compartirla con un agente.",
+    "Vérifie le dossier de skills avant de le partager avec un agent.",
+    "Controlla la cartella delle skill prima di condividerla con un agente.",
+    "Controleer de skillmap voordat je die met een agent deelt.",
+    "Sprawdź folder skilli przed udostępnieniem go agentowi.",
+    "Verifica a pasta de skills antes de a partilhares com um agente."
+  ],
+  "Example": [
+    "Example",
+    "Beispiel",
+    "Ejemplo",
+    "Exemple",
+    "Esempio",
+    "Voorbeeld",
+    "Przykład",
+    "Exemplo"
+  ],
+  "For one file, attach it directly. For a repeatable summary, search for a skill.": [
+    "For one file, attach it directly. For a repeatable summary, search for a skill.",
+    "Eine Datei kannst du direkt anhängen. Für regelmäßige Zusammenfassungen suche nach einem Skill.",
+    "Adjunta directamente un archivo. Para resúmenes periódicos, busca un skill.",
+    "Joins directement un fichier. Pour des résumés réguliers, cherche un skill.",
+    "Allega direttamente un file. Per riepiloghi periodici, cerca una skill.",
+    "Voeg één bestand rechtstreeks toe. Zoek voor regelmatig terugkerende samenvattingen een skill.",
+    "Jeden plik załącz bezpośrednio. Do regularnych podsumowań poszukaj skilla.",
+    "Anexa diretamente um ficheiro. Para resumos regulares, procura uma skill."
+  ],
+  "No matching agents are installed.": [
+    "No matching agents are installed.",
+    "Kein passender Agent installiert.",
+    "No hay agentes compatibles instalados.",
+    "Aucun agent compatible installé.",
+    "Nessun agente compatibile installato.",
+    "Er zijn geen geschikte agents geïnstalleerd.",
+    "Nie zainstalowano odpowiednich agentów.",
+    "Não há agentes compatíveis instalados."
+  ],
+  "This program needs unpacking first. Open Found on this PC to review it.": [
+    "This program needs unpacking first. Open Found on this PC to review it.",
+    "Dieses Programm muss zuerst entpackt werden. Öffne zur Prüfung „Auf diesem PC gefunden“.",
+    "Primero debes descomprimir este programa. Abre Encontrado en este PC para revisarlo.",
+    "Il faut d’abord décompresser ce programme. Ouvre Trouvé sur ce PC pour le vérifier.",
+    "Prima devi estrarre il programma. Apri Trovati su questo PC per verificarlo.",
+    "Dit programma moet eerst worden uitgepakt. Open Gevonden op deze pc om het te controleren.",
+    "Najpierw rozpakuj program. Otwórz Znalezione na tym komputerze, aby go sprawdzić.",
+    "Primeiro é preciso descompactar o programa. Abre Encontrado neste PC para o verificares."
+  ],
+  "Use a tool to access an app or folder. Choose a skill for reusable instructions.": [
+    "Use a tool to access an app or folder. Choose a skill for reusable instructions.",
+    "Nutze ein Werkzeug für den Zugriff auf eine App oder einen Ordner. Wähle einen Skill für wiederverwendbare Anleitungen.",
+    "Usa una herramienta para acceder a una aplicación o carpeta. Elige un skill para reutilizar instrucciones.",
+    "Utilise un outil pour accéder à une application ou à un dossier. Choisis un skill pour des instructions réutilisables.",
+    "Usa uno strumento per accedere a un’app o a una cartella. Scegli una skill per istruzioni riutilizzabili.",
+    "Gebruik een hulpmiddel voor toegang tot een app of map. Kies een skill voor herbruikbare instructies.",
+    "Użyj narzędzia, aby uzyskać dostęp do aplikacji lub folderu. Wybierz skilla, aby wielokrotnie korzystać z tych samych instrukcji.",
+    "Usa uma ferramenta para aceder a uma aplicação ou pasta. Escolhe uma skill para reutilizar instruções."
+  ],
+  "Find and read files in a folder. You can also allow changes.": [
+    "Find and read files in a folder. You can also allow changes.",
+    "Finde und lies Dateien in einem Ordner. Du kannst auch Änderungen erlauben.",
+    "Busca y lee archivos en una carpeta. También puedes permitir cambios.",
+    "Cherchez et lisez des fichiers dans un dossier. Vous pouvez aussi autoriser les modifications.",
+    "Cerca e leggi i file in una cartella. Puoi anche consentire modifiche.",
+    "Zoek en lees bestanden in een map. Je kunt ook wijzigingen toestaan.",
+    "Wyszukuj i czytaj pliki w folderze. Możesz też zezwolić na zmiany.",
+    "Procure e leia arquivos em uma pasta. Você também pode permitir alterações."
+  ],
+  "Review write access first.": [
+    "Review write access first.",
+    "Prüfe zuerst den Schreibzugriff.",
+    "Revisa primero el acceso de escritura.",
+    "Vérifiez d’abord l’accès en écriture.",
+    "Verifica prima l’accesso in scrittura.",
+    "Controleer eerst de schrijftoegang.",
+    "Najpierw sprawdź dostęp do zapisu.",
+    "Revise primeiro o acesso de gravação."
+  ],
+  "Contact service": [
+    "Contact service",
+    "Dienst kontaktieren",
+    "Contactar con el servicio",
+    "Contacter le service",
+    "Contatta il servizio",
+    "Contact maken met dienst",
+    "Połącz z usługą",
+    "Contatar serviço"
+  ],
+  "Start and list tools": [
+    "Start and list tools",
+    "Starten und Werkzeuge auflisten",
+    "Iniciar y listar herramientas",
+    "Démarrer et lister les outils",
+    "Avvia ed elenca gli strumenti",
+    "Starten en hulpmiddelen tonen",
+    "Uruchom i wyświetl narzędzia",
+    "Iniciar e listar ferramentas"
+  ],
+  "This asks the service for its tools and sends any credentials you provided.": [
+    "This asks the service for its tools and sends any credentials you provided.",
+    "Der Dienst erhält die Anfrage nach seinen Werkzeugen und alle von dir angegebenen Zugangsdaten.",
+    "Se solicitará la lista de herramientas al servicio y se enviarán las credenciales que hayas indicado.",
+    "Le service recevra une demande de liste des outils et les identifiants que vous avez saisis.",
+    "Il servizio riceverà una richiesta di elenco degli strumenti e le credenziali che hai inserito.",
+    "De dienst krijgt een verzoek om een lijst met hulpmiddelen en de inloggegevens die je hebt ingevuld.",
+    "Usługa otrzyma prośbę o listę narzędzi oraz podane dane logowania.",
+    "O serviço receberá a solicitação da lista de ferramentas e as credenciais que você informou."
+  ],
+  "This may download and run the program with your permissions and any credentials you provided.": [
+    "This may download and run the program with your permissions and any credentials you provided.",
+    "Das Programm kann heruntergeladen und mit deinen Rechten und den angegebenen Zugangsdaten gestartet werden.",
+    "El programa puede descargarse y ejecutarse con tus permisos y las credenciales que hayas indicado.",
+    "Le programme peut être téléchargé et exécuté avec vos droits et les identifiants saisis.",
+    "Il programma potrebbe essere scaricato ed eseguito con i tuoi permessi e le credenziali inserite.",
+    "Het programma kan worden gedownload en gestart met je rechten en de inloggegevens die je hebt ingevuld.",
+    "Program może zostać pobrany i uruchomiony z Twoimi uprawnieniami i podanymi danymi logowania.",
+    "O programa pode ser baixado e executado com suas permissões e as credenciais que você informou."
+  ],
+  "Searching may send your words to the MCP registry.": [
+    "Searching may send your words to the MCP registry.",
+    "Deine Suchbegriffe können an die MCP-Registry gesendet werden.",
+    "La búsqueda puede enviar tus palabras al registro MCP.",
+    "La recherche peut transmettre vos mots au registre MCP.",
+    "La ricerca può inviare le tue parole al registro MCP.",
+    "Je zoekwoorden kunnen naar het MCP-register worden verzonden.",
+    "Wyszukiwane słowa mogą zostać wysłane do rejestru MCP.",
+    "A pesquisa pode enviar seus termos ao registro MCP."
+  ],
+  "You often search a folder.": [
+    "You often search a folder.",
+    "Du durchsuchst oft einen Ordner.",
+    "Sueles buscar en una carpeta.",
+    "Vous cherchez souvent dans un dossier.",
+    "Fai spesso ricerche in una cartella.",
+    "Je zoekt vaak in een map.",
+    "Często przeszukujesz folder.",
+    "Você pesquisa com frequência em uma pasta."
+  ],
+  "For one invoice, attach the file instead.": [
+    "For one invoice, attach the file instead.",
+    "Bei einer einzelnen Rechnung reicht es, die Datei anzuhängen.",
+    "Para una sola factura, basta con adjuntar el archivo.",
+    "Pour une seule facture, joignez simplement le fichier.",
+    "Per una sola fattura, basta allegare il file.",
+    "Voor één factuur kun je gewoon het bestand bijvoegen.",
+    "W przypadku jednej faktury wystarczy załączyć plik.",
+    "Para uma única fatura, basta anexar o arquivo."
+  ],
+  "You work with repositories.": [
+    "You work with repositories.",
+    "Du arbeitest mit Repositories.",
+    "Trabajas con repositorios.",
+    "Vous travaillez avec des dépôts.",
+    "Lavori con i repository.",
+    "Je werkt met opslagplaatsen voor code.",
+    "Pracujesz z repozytoriami.",
+    "Você trabalha com repositórios."
+  ],
+  "Skip if the agent already has the access it needs.": [
+    "Skip if the agent already has the access it needs.",
+    "Überspringe dies, wenn der Agent schon den nötigen Zugriff hat.",
+    "Omítelo si el agente ya tiene el acceso necesario.",
+    "Ignorez cet outil si l’agent dispose déjà de l’accès nécessaire.",
+    "Salta se l’agente ha già l’accesso necessario.",
+    "Sla over als de agent al de nodige toegang heeft.",
+    "Pomiń, jeśli agent ma już potrzebny dostęp.",
+    "Pule se o agente já tem o acesso necessário."
+  ],
+  "You need a browser for testing.": [
+    "You need a browser for testing.",
+    "Du brauchst einen Browser zum Testen.",
+    "Necesitas un navegador para hacer pruebas.",
+    "Vous avez besoin d’un navigateur pour vos tests.",
+    "Ti serve un browser per i test.",
+    "Je hebt een browser nodig om te testen.",
+    "Potrzebujesz przeglądarki do testów.",
+    "Você precisa de um navegador para testes."
+  ],
+  "Skip if the page contains private information.": [
+    "Skip if the page contains private information.",
+    "Überspringe dies, wenn die Seite private Daten enthält.",
+    "Omítelo si la página contiene información privada.",
+    "Évitez cet outil si la page contient des données privées.",
+    "Salta se la pagina contiene dati privati.",
+    "Sla over als de pagina privégegevens bevat.",
+    "Pomiń, jeśli strona zawiera prywatne dane.",
+    "Pule se a página contiver informações privadas."
+  ],
+  "You need up-to-date web content.": [
+    "You need up-to-date web content.",
+    "Du brauchst aktuelle Inhalte aus dem Web.",
+    "Necesitas contenido web actualizado.",
+    "Vous cherchez du contenu web à jour.",
+    "Ti servono contenuti web aggiornati.",
+    "Je hebt actuele informatie van internet nodig.",
+    "Potrzebujesz aktualnych treści z internetu.",
+    "Você precisa de conteúdo atualizado da internet."
+  ],
+  "Skip if the query contains private information.": [
+    "Skip if the query contains private information.",
+    "Überspringe dies, wenn die Anfrage private Daten enthält.",
+    "Omítelo si la consulta contiene información privada.",
+    "Évitez cet outil si la requête contient des données privées.",
+    "Salta se la richiesta contiene dati privati.",
+    "Sla over als de zoekopdracht privégegevens bevat.",
+    "Pomiń, jeśli zapytanie zawiera prywatne dane.",
+    "Pule se a consulta contiver informações privadas."
+  ],
+  "You want to reuse facts across chats.": [
+    "You want to reuse facts across chats.",
+    "Du möchtest Informationen in mehreren Chats verwenden.",
+    "Quieres reutilizar datos en varios chats.",
+    "Vous souhaitez réutiliser des informations dans plusieurs discussions.",
+    "Vuoi riutilizzare informazioni in più chat.",
+    "Je wilt gegevens in meerdere chats gebruiken.",
+    "Chcesz używać informacji w różnych rozmowach.",
+    "Você quer reutilizar informações em várias conversas."
+  ],
+  "Skip if the facts should stay in one chat.": [
+    "Skip if the facts should stay in one chat.",
+    "Überspringe dies, wenn die Informationen in einem Chat bleiben sollen.",
+    "Omítelo si los datos deben quedarse en un solo chat.",
+    "Évitez cet outil si les informations doivent rester dans une seule discussion.",
+    "Salta se le informazioni devono restare in una sola chat.",
+    "Sla over als de gegevens in één chat moeten blijven.",
+    "Pomiń, jeśli informacje mają pozostać w jednej rozmowie.",
+    "Pule se as informações devem ficar em uma única conversa."
+  ],
+  "You need these tools regularly.": [
+    "You need these tools regularly.",
+    "Du brauchst diese Werkzeuge regelmäßig.",
+    "Necesitas estas herramientas a menudo.",
+    "Vous utilisez souvent ces outils.",
+    "Ti servono spesso questi strumenti.",
+    "Je hebt deze hulpmiddelen regelmatig nodig.",
+    "Regularnie potrzebujesz tych narzędzi.",
+    "Você precisa dessas ferramentas com frequência."
+  ],
+  "Good fit": [
+    "Good fit",
+    "Sinnvoll",
+    "Te sirve",
+    "Utile",
+    "Utile",
+    "Geschikt",
+    "Przydatne",
+    "Útil"
+  ],
+  "Alternative": [
+    "Alternative",
+    "Alternative",
+    "Alternativa",
+    "Alternative",
+    "Alternativa",
+    "Alternatief",
+    "Alternatywa",
+    "Alternativa"
+  ],
+  "Check the provider’s sign-in requirements and prices.": [
+    "Check the provider’s sign-in requirements and prices.",
+    "Prüfe die Anmeldebedingungen und Preise beim Anbieter.",
+    "Comprueba los requisitos de inicio de sesión y los precios del proveedor.",
+    "Vérifiez les conditions de connexion et les tarifs du fournisseur.",
+    "Verifica i requisiti di accesso e le tariffe del fornitore.",
+    "Controleer de aanmeldvereisten en prijzen van de aanbieder.",
+    "Sprawdź wymagania dotyczące logowania i ceny dostawcy.",
+    "Confira os requisitos de login e os preços do provedor."
+  ],
+  "The publisher name alone cannot tell you whether the code is safe.": [
+    "The publisher name alone cannot tell you whether the code is safe.",
+    "Der Name des Herausgebers allein sagt nichts über die Sicherheit des Codes aus.",
+    "El nombre del editor por sí solo no garantiza que el código sea seguro.",
+    "Le nom de l’éditeur ne suffit pas à garantir la sécurité du code.",
+    "Il nome dell’autore da solo non garantisce la sicurezza del codice.",
+    "De naam van de uitgever alleen zegt niets over de veiligheid van de code.",
+    "Sama nazwa wydawcy nie świadczy o bezpieczeństwie kodu.",
+    "O nome do publicador por si só não garante a segurança do código."
+  ],
+  "Listing updated {0}": [
+    "Listing updated {0}",
+    "Eintrag aktualisiert am {0}",
+    "Ficha actualizada el {0}",
+    "Fiche mise à jour le {0}",
+    "Scheda aggiornata il {0}",
+    "Vermelding bijgewerkt op {0}",
+    "Data aktualizacji wpisu {0}",
+    "Listagem atualizada em {0}"
+  ],
+  "Read and write": [
+    "Read and write",
+    "Lesen und schreiben",
+    "Lectura y escritura",
+    "Lecture et écriture",
+    "Lettura e scrittura",
+    "Lezen en schrijven",
+    "Odczyt i zapis",
+    "Leitura e gravação"
+  ],
+  "An online agent may send local results to its provider.": [
+    "An online agent may send local results to its provider.",
+    "Ein Online-Agent kann lokale Ergebnisse an seinen Anbieter senden.",
+    "Un agente en línea puede enviar resultados locales a su proveedor.",
+    "Un agent en ligne peut envoyer les résultats locaux à son fournisseur.",
+    "Un agente online può inviare risultati locali al suo fornitore.",
+    "Een online agent kan lokale resultaten naar zijn aanbieder sturen.",
+    "Agent online może wysłać lokalne wyniki do swojego dostawcy.",
+    "Um agente online pode enviar resultados locais ao seu provedor."
+  ],
+  "Read-only access is unverified for this version.": [
+    "Read-only access is unverified for this version.",
+    "Für diese Version ist der reine Lesezugriff nicht bestätigt.",
+    "No se ha verificado el acceso de solo lectura para esta versión.",
+    "L’accès en lecture seule n’a pas été vérifié pour cette version.",
+    "L’accesso in sola lettura non è stato verificato per questa versione.",
+    "Toegang met alleen leesrechten is niet geverifieerd voor deze versie.",
+    "W tej wersji nie potwierdzono dostępu tylko do odczytu.",
+    "O acesso somente leitura não foi verificado nesta versão."
+  ],
+  "I understand that this server can change files.": [
+    "I understand that this server can change files.",
+    "Ich verstehe, dass dieser Server Dateien ändern kann.",
+    "Entiendo que este servidor puede modificar archivos.",
+    "Je comprends que ce serveur peut modifier des fichiers.",
+    "Capisco che questo server può modificare i file.",
+    "Ik begrijp dat deze server bestanden kan wijzigen.",
+    "Rozumiem, że ten serwer może zmieniać pliki.",
+    "Entendo que este servidor pode alterar arquivos."
+  ],
+  "This may start a program or contact a service using the saved credentials.": [
+    "This may start a program or contact a service using the saved credentials.",
+    "Dabei wird möglicherweise ein Programm gestartet oder ein Dienst mit den gespeicherten Zugangsdaten kontaktiert.",
+    "Se puede iniciar un programa o contactar con un servicio usando las credenciales guardadas.",
+    "Cette action peut démarrer un programme ou contacter un service avec les identifiants enregistrés.",
+    "Questa operazione può avviare un programma o contattare un servizio con le credenziali salvate.",
+    "Dit kan een programma starten of contact maken met een dienst met de opgeslagen inloggegevens.",
+    "Może to uruchomić program lub połączyć się z usługą z użyciem zapisanych danych logowania.",
+    "Isso pode iniciar um programa ou contatar um serviço usando as credenciais salvas."
+  ],
+  "The registry checked that the publisher owns this GitHub account.": [
+    "The registry checked that the publisher owns this GitHub account.",
+    "Die Registry hat geprüft, dass dem Herausgeber dieses GitHub-Konto gehört.",
+    "El registro comprobó que el editor es dueño de esta cuenta de GitHub.",
+    "Le registre a vérifié que l'éditeur possède ce compte GitHub.",
+    "Il registro ha verificato che l'editore possiede questo account GitHub.",
+    "Het register heeft gecontroleerd dat de uitgever dit GitHub-account bezit.",
+    "Rejestr sprawdził, że wydawca jest właścicielem tego konta GitHub.",
+    "O registo verificou que o editor é dono desta conta GitHub."
+  ],
+  "The registry checked that the publisher owns this domain.": [
+    "The registry checked that the publisher owns this domain.",
+    "Die Registry hat geprüft, dass dem Herausgeber diese Domain gehört.",
+    "El registro comprobó que el editor es dueño de este dominio.",
+    "Le registre a vérifié que l'éditeur possède ce domaine.",
+    "Il registro ha verificato che l'editore possiede questo dominio.",
+    "Het register heeft gecontroleerd dat de uitgever dit domein bezit.",
+    "Rejestr sprawdził, że wydawca jest właścicielem tej domeny.",
+    "O registo verificou que o editor é dono deste domínio."
+  ],
+  "Command and settings": [
+    "Command and settings",
+    "Befehl und Einstellungen",
+    "Comando y ajustes",
+    "Commande et réglages",
+    "Comando e impostazioni",
+    "Opdracht en instellingen",
+    "Polecenie i ustawienia",
+    "Comando e definições"
+  ],
+  "Read only": [
+    "Read only",
+    "Nur lesen",
+    "Solo lectura",
+    "Lecture seule",
+    "Sola lettura",
+    "Alleen lezen",
+    "Tylko odczyt",
+    "Só leitura"
+  ],
+  "Use a tool for repeated access to an app or folder. For one invoice, try attaching just that file.": [
+    "Use a tool for repeated access to an app or folder. For one invoice, try attaching just that file.",
+    "Verwende ein Werkzeug, wenn du öfter auf eine App oder einen Ordner zugreifen musst. Für eine einzelne Rechnung reicht es oft, die Datei anzuhängen.",
+    "Usa una herramienta si necesitas acceder a menudo a una aplicación o carpeta. Para una sola factura, prueba a adjuntar solo ese archivo.",
+    "Utilise un outil pour accéder régulièrement à une application ou à un dossier. Pour une seule facture, essaie de joindre le fichier.",
+    "Usa uno strumento per accedere spesso a un’app o a una cartella. Per una singola fattura, prova ad allegare solo quel file.",
+    "Gebruik een hulpmiddel als je vaker toegang tot een app of map nodig hebt. Probeer voor één factuur alleen dat bestand bij te voegen.",
+    "Użyj narzędzia, jeśli często potrzebujesz dostępu do aplikacji lub folderu. W przypadku jednej faktury spróbuj załączyć tylko ten plik.",
+    "Usa uma ferramenta para aceder regularmente a uma aplicação ou pasta. Para uma só fatura, experimenta anexar apenas o ficheiro."
+  ],
+  "Use a skill for repeated steps, like making the same monthly report. For a single task, try a prompt first.": [
+    "Use a skill for repeated steps, like making the same monthly report. For a single task, try a prompt first.",
+    "Nutze einen Skill für wiederkehrende Abläufe wie einen Monatsbericht. Bei einer einmaligen Aufgabe versuche es zuerst mit einer einfachen Anfrage.",
+    "Usa un skill para pasos que repites, como preparar el mismo informe cada mes. Si es algo puntual, prueba primero a pedírselo al agente.",
+    "Utilise un skill pour des tâches répétitives comme la création d’un rapport mensuel. Pour une tâche unique, essaie d’abord une simple demande.",
+    "Usa una skill per i passaggi che ripeti, come preparare lo stesso rapporto ogni mese. Per un’attività occasionale, prova prima una semplice richiesta.",
+    "Gebruik een skill voor terugkerende stappen, zoals een maandelijks verslag. Probeer bij een eenmalige taak eerst een gewone vraag.",
+    "Użyj skilla do powtarzalnych czynności, np. tworzenia raportu co miesiąc. Przy jednorazowym zadaniu najpierw spróbuj poprosić o nie agenta.",
+    "Usa uma skill para passos repetidos, como preparar o mesmo relatório todos os meses. Para uma tarefa pontual, experimenta primeiro um pedido simples."
+  ],
+  "Check the command or address for each agent. Even local tools can send results to an online assistant.": [
+    "Check the command or address for each agent. Even local tools can send results to an online assistant.",
+    "Prüfe für jeden Agenten den Befehl oder die Adresse. Auch lokale Werkzeuge können Ergebnisse an einen Online-Assistenten senden.",
+    "Comprueba el comando o la dirección de cada agente. Incluso las herramientas locales pueden enviar resultados a un asistente en línea.",
+    "Vérifie la commande ou l’adresse de chaque agent. Même un outil local peut envoyer des résultats à un assistant en ligne.",
+    "Controlla il comando o l’indirizzo per ogni agente. Anche gli strumenti locali possono inviare risultati a un assistente online.",
+    "Controleer voor elke agent de opdracht of het adres. Ook lokale hulpmiddelen kunnen resultaten naar een online assistent sturen.",
+    "Sprawdź polecenie lub adres dla każdego agenta. Nawet narzędzia lokalne mogą wysyłać wyniki do asystenta online.",
+    "Verifica o comando ou o endereço de cada agente. Mesmo as ferramentas locais podem enviar resultados a um assistente online."
+  ],
+  "Every agent reading this folder can use its skills. Check SKILL.md for commands and review any scripts before use.": [
+    "Every agent reading this folder can use its skills. Check SKILL.md for commands and review any scripts before use.",
+    "Jeder Agent, der diesen Ordner liest, kann seine Skills nutzen. Prüfe vorab die Befehle in SKILL.md und alle Skripte.",
+    "Todos los agentes que leen esta carpeta pueden usar sus skills. Antes de usarlos, revisa los comandos de SKILL.md y los scripts.",
+    "Tous les agents qui lisent ce dossier peuvent utiliser ses skills. Vérifie d’abord les commandes dans SKILL.md et les éventuels scripts.",
+    "Ogni agente che legge questa cartella può usarne le skill. Prima dell’uso controlla i comandi in SKILL.md e gli eventuali script.",
+    "Elke agent die deze map leest, kan de skills erin gebruiken. Controleer eerst de opdrachten in SKILL.md en eventuele scripts.",
+    "Każdy agent czytający ten folder może korzystać z jego skilli. Przed użyciem sprawdź polecenia w SKILL.md oraz skrypty.",
+    "Qualquer agente que leia esta pasta pode usar as suas skills. Antes de as usares, verifica os comandos em SKILL.md e os scripts."
+  ],
+  "No saved tools. Open Connections to request a list. This can start a program or contact a service.": [
+    "No saved tools. Open Connections to request a list. This can start a program or contact a service.",
+    "Keine Werkzeuge gespeichert. Fordere unter „Verbindungen“ eine Liste an. Dabei kann ein Programm starten oder ein Dienst kontaktiert werden.",
+    "No hay herramientas guardadas. Abre Conexiones para pedir una lista. Esto puede iniciar un programa o contactar con un servicio.",
+    "Aucun outil enregistré. Ouvre Connexions pour demander une liste. Cela peut lancer un programme ou contacter un service.",
+    "Nessuno strumento salvato. Apri Connessioni per richiedere un elenco. Questo può avviare un programma o contattare un servizio.",
+    "Geen hulpmiddelen opgeslagen. Open Verbindingen om een lijst op te vragen. Dit kan een programma starten of contact maken met een dienst.",
+    "Brak zapisanych narzędzi. Otwórz Połączenia, aby pobrać listę. Może to uruchomić program lub nawiązać połączenie z usługą.",
+    "Não há ferramentas guardadas. Abre Ligações para pedir uma lista. Isto pode iniciar um programa ou contactar um serviço."
+  ],
+  "These descriptions came from the server at the last check. Access may have changed.": [
+    "These descriptions came from the server at the last check. Access may have changed.",
+    "Diese Beschreibungen stammen vom Server bei der letzten Prüfung. Die Zugriffsrechte können sich geändert haben.",
+    "El servidor envió estas descripciones en la última comprobación. Los permisos pueden haber cambiado.",
+    "Le serveur a fourni ces descriptions lors de la dernière vérification. Les accès ont pu changer.",
+    "Il server ha fornito queste descrizioni all’ultimo controllo. Le autorizzazioni potrebbero essere cambiate.",
+    "De server gaf deze beschrijvingen bij de laatste controle. De toegangsrechten kunnen zijn gewijzigd.",
+    "Serwer podał te opisy podczas ostatniego sprawdzania. Uprawnienia mogły się zmienić.",
+    "O servidor enviou estas descrições na última verificação. As permissões podem ter mudado."
+  ],
+  "Agent software found": [
+    "Agent software found",
+    "Agentensoftware gefunden",
+    "Software del agente encontrado",
+    "Logiciel de l’agent détecté",
+    "Software dell’agente trovato",
+    "Agentsoftware gevonden",
+    "Wykryto oprogramowanie agenta",
+    "Software do agente encontrado"
+  ],
+  "Helper needed": [
+    "Helper needed",
+    "Hilfsprogramm erforderlich",
+    "Hace falta un programa auxiliar",
+    "Programme auxiliaire requis",
+    "Serve un programma ausiliario",
+    "Hulpprogramma nodig",
+    "Potrzebny program pomocniczy",
+    "É necessário um programa auxiliar"
+  ],
+  "Editor links (ACP)": [
+    "Editor links (ACP)",
+    "Editorverbindungen (ACP)",
+    "Conexiones con editores (ACP)",
+    "Connexions aux éditeurs (ACP)",
+    "Collegamenti agli editor (ACP)",
+    "Editorkoppelingen (ACP)",
+    "Połączenia z edytorami (ACP)",
+    "Ligações a editores (ACP)"
+  ],
+  "ACP lets a code editor talk to this agent. Check the link in your editor. Maprisma only looked for local files.": [
+    "ACP lets a code editor talk to this agent. Check the link in your editor. AI Agents Map only looked for local files.",
+    "Über ACP kann ein Code-Editor mit diesem Agenten kommunizieren. Prüfe die Verbindung in deinem Editor. AI Agents Map hat nur nach lokalen Dateien gesucht.",
+    "ACP permite que un editor de código se comunique con este agente. Comprueba la conexión en el editor. AI Agents Map solo ha buscado archivos locales.",
+    "ACP permet à un éditeur de code de communiquer avec cet agent. Vérifie la connexion dans ton éditeur. AI Agents Map a seulement cherché des fichiers locaux.",
+    "ACP permette a un editor di codice di comunicare con questo agente. Verifica il collegamento nell’editor. AI Agents Map ha cercato solo file locali.",
+    "Met ACP kan een code-editor met deze agent communiceren. Controleer de koppeling in je editor. AI Agents Map heeft alleen naar lokale bestanden gezocht.",
+    "ACP pozwala edytorowi kodu komunikować się z tym agentem. Sprawdź połączenie w edytorze. AI Agents Map szukała tylko plików lokalnych.",
+    "O ACP permite que um editor de código comunique com este agente. Verifica a ligação no editor. O AI Agents Map apenas procurou ficheiros locais."
+  ],
+  "No editor detected.": [
+    "No editor detected.",
+    "Kein Editor erkannt.",
+    "No se detectó ningún editor.",
+    "Aucun éditeur détecté.",
+    "Nessun editor rilevato.",
+    "Geen editor gevonden.",
+    "Nie wykryto edytora.",
+    "Não foi detetado nenhum editor."
+  ],
+  "settings found": [
+    "settings found",
+    "Einstellungen gefunden",
+    "ajustes encontrados",
+    "paramètres détectés",
+    "impostazioni trovate",
+    "instellingen gevonden",
+    "wykryto ustawienia",
+    "definições encontradas"
+  ],
+  "This agent supports ACP in managed projects.": [
+    "This agent supports ACP in managed projects.",
+    "Dieser Agent unterstützt ACP in verwalteten Projekten.",
+    "Este agente admite ACP en proyectos gestionados.",
+    "Cet agent prend en charge ACP dans les projets gérés.",
+    "Questo agente supporta ACP nei progetti gestiti.",
+    "Deze agent ondersteunt ACP in beheerde projecten.",
+    "Ten agent obsługuje ACP w zarządzanych projektach.",
+    "Este agente suporta ACP em projetos geridos."
+  ],
+  "ACP is unavailable for managed projects with this setup.": [
+    "ACP is unavailable for managed projects with this setup.",
+    "Bei dieser Einrichtung ist ACP für verwaltete Projekte nicht verfügbar.",
+    "Con esta configuración, ACP no está disponible en proyectos gestionados.",
+    "Avec cette configuration, ACP est indisponible pour les projets gérés.",
+    "Con questa configurazione ACP non è disponibile per i progetti gestiti.",
+    "Met deze instellingen is ACP niet beschikbaar voor beheerde projecten.",
+    "Przy tych ustawieniach ACP jest niedostępny w zarządzanych projektach.",
+    "Com esta configuração, o ACP não está disponível para projetos geridos."
+  ],
+  "Check your connection and try again.": [
+    "Check your connection and try again.",
+    "Prüfe deine Verbindung und versuche es erneut.",
+    "Comprueba tu conexión e inténtalo de nuevo.",
+    "Vérifiez votre connexion et réessayez.",
+    "Controlla la connessione e riprova.",
+    "Controleer je verbinding en probeer het opnieuw.",
+    "Sprawdź połączenie i spróbuj ponownie.",
+    "Verifique a sua ligação e tente novamente."
+  ],
+  "Download failed. Try again or choose another source.": [
+    "Download failed. Try again or choose another source.",
+    "Download fehlgeschlagen. Versuche es erneut oder wähle eine andere Quelle.",
+    "Error de descarga. Inténtalo de nuevo o elige otra fuente.",
+    "Échec du téléchargement. Réessayez ou choisissez une autre source.",
+    "Download non riuscito. Riprova o scegli un’altra fonte.",
+    "Download mislukt. Probeer het opnieuw of kies een andere bron.",
+    "Nie udało się pobrać plików. Spróbuj ponownie lub wybierz inne źródło.",
+    "A transferência falhou. Tente novamente ou escolha outra fonte."
+  ],
+  "Search sends your words to skills.sh.": [
+    "Search sends your words to skills.sh.",
+    "Die Suche sendet deine Suchbegriffe an skills.sh.",
+    "La búsqueda envía tus términos a skills.sh.",
+    "La recherche envoie vos mots-clés à skills.sh.",
+    "La ricerca invia i termini a skills.sh.",
+    "Je zoektermen worden naar skills.sh gestuurd.",
+    "Wyszukiwane hasła są wysyłane do skills.sh.",
+    "A pesquisa envia os seus termos para skills.sh."
+  ],
+  "Useful for repeated tasks. For a single request, try giving the instructions directly.": [
+    "Useful for repeated tasks. For a single request, try giving the instructions directly.",
+    "Nützlich für wiederkehrende Aufgaben. Bei einer einmaligen Anfrage kannst du die Anweisungen direkt geben.",
+    "Útil para tareas repetitivas. Para una petición puntual, prueba a dar las instrucciones directamente.",
+    "Utile pour les tâches répétitives. Pour une demande ponctuelle, essayez de donner vos instructions directement.",
+    "Utile per attività ripetitive. Per una singola richiesta, prova a dare le istruzioni direttamente.",
+    "Handig voor terugkerende taken. Geef voor een eenmalige vraag de instructies eens rechtstreeks.",
+    "Przydaje się przy powtarzalnych zadaniach. Przy jednorazowej prośbie spróbuj podać instrukcje bezpośrednio.",
+    "Útil para tarefas repetidas. Para um pedido pontual, experimente dar as instruções diretamente."
+  ],
+  "Installs on skills.sh: {0}": [
+    "Installs on skills.sh: {0}",
+    "Installationen laut skills.sh: {0}",
+    "Instalaciones en skills.sh: {0}",
+    "Installations sur skills.sh : {0}",
+    "Installazioni su skills.sh: {0}",
+    "Installaties op skills.sh: {0}",
+    "Instalacje według skills.sh: {0}",
+    "Instalações em skills.sh: {0}"
+  ],
+  "Download a temporary copy from GitHub to see what this skill does. Nothing runs or gets installed.": [
+    "Download a temporary copy from GitHub to see what this skill does. Nothing runs or gets installed.",
+    "Lade eine temporäre Kopie von GitHub herunter, um zu sehen, was dieser Skill tut. Dabei wird nichts ausgeführt oder installiert.",
+    "Descarga una copia temporal de GitHub para ver qué hace esta skill. No se ejecuta ni instala nada.",
+    "Téléchargez une copie temporaire depuis GitHub pour découvrir cette skill. Rien ne sera exécuté ni installé.",
+    "Scarica una copia temporanea da GitHub per vedere cosa fa questa skill. Non viene eseguito né installato nulla.",
+    "Download een tijdelijke kopie van GitHub om te zien wat deze skill doet. Er wordt niets uitgevoerd of geïnstalleerd.",
+    "Pobierz tymczasową kopię z GitHuba, aby sprawdzić, co robi ten skill. Nic nie zostanie uruchomione ani zainstalowane.",
+    "Transfira uma cópia temporária do GitHub para ver o que faz esta skill. Nada será executado ou instalado."
+  ],
+  "Download for review": [
+    "Download for review",
+    "Zur Prüfung herunterladen",
+    "Descargar para revisar",
+    "Télécharger pour examiner",
+    "Scarica per esaminare",
+    "Downloaden om te bekijken",
+    "Pobierz do sprawdzenia",
+    "Transferir para análise"
+  ],
+  "Check the tools, commands and data the instructions ask your agent to use, even if there are no scripts.": [
+    "Check the tools, commands and data the instructions ask your agent to use, even if there are no scripts.",
+    "Prüfe, welche Werkzeuge, Befehle und Daten der Agent laut Anleitung verwenden soll, auch wenn keine Skripte enthalten sind.",
+    "Revisa las herramientas, los comandos y los datos que las instrucciones piden usar al agente, aunque no haya scripts.",
+    "Vérifiez les outils, commandes et données que les instructions demandent à l’agent d’utiliser, même en l’absence de scripts.",
+    "Controlla gli strumenti, i comandi e i dati che le istruzioni chiedono all’agente di usare, anche se non ci sono script.",
+    "Controleer welke hulpmiddelen, opdrachten en gegevens je agent volgens de instructies moet gebruiken, ook als er geen scripts zijn.",
+    "Sprawdź, jakich narzędzi, poleceń i danych ma używać agent według instrukcji, nawet gdy nie ma skryptów.",
+    "Verifique as ferramentas, comandos e dados que as instruções pedem ao agente para usar, mesmo que não haja scripts."
+  ],
+  "The instructions are incomplete. Check the original SKILL.md on GitHub before installing.": [
+    "The instructions are incomplete. Check the original SKILL.md on GitHub before installing.",
+    "Die Anweisungen sind unvollständig. Prüfe vor der Installation die Originaldatei SKILL.md auf GitHub.",
+    "Las instrucciones están incompletas. Revisa el archivo SKILL.md original en GitHub antes de instalar.",
+    "Les instructions sont incomplètes. Consultez le fichier SKILL.md d’origine sur GitHub avant l’installation.",
+    "Le istruzioni sono incomplete. Controlla il file SKILL.md originale su GitHub prima di installare.",
+    "De instructies zijn onvolledig. Controleer vóór de installatie het oorspronkelijke bestand SKILL.md op GitHub.",
+    "Instrukcje są niepełne. Przed instalacją sprawdź oryginalny plik SKILL.md w serwisie GitHub.",
+    "As instruções estão incompletas. Consulte o ficheiro SKILL.md original no GitHub antes de instalar."
+  ],
+  "No agents detected for this folder.": [
+    "No agents detected for this folder.",
+    "Keine Agenten für diesen Ordner erkannt.",
+    "No se han detectado agentes para esta carpeta.",
+    "Aucun agent détecté pour ce dossier.",
+    "Nessun agente rilevato per questa cartella.",
+    "Geen agenten gevonden voor deze map.",
+    "Nie wykryto agentów dla tego folderu.",
+    "Não foram detetados agentes para esta pasta."
+  ],
+  "Selected agents will have access to all current and future skills in this folder.": [
+    "Selected agents will have access to all current and future skills in this folder.",
+    "Die ausgewählten Agenten erhalten Zugriff auf alle jetzigen und künftigen Skills in diesem Ordner.",
+    "Los agentes seleccionados tendrán acceso a todas las skills actuales y futuras de esta carpeta.",
+    "Les agents sélectionnés auront accès à toutes les skills actuelles et futures de ce dossier.",
+    "Gli agenti selezionati avranno accesso a tutte le skill presenti e future di questa cartella.",
+    "De geselecteerde agenten krijgen toegang tot alle huidige en toekomstige skills in deze map.",
+    "Wybrani agenci uzyskają dostęp do wszystkich obecnych i przyszłych skilli w tym folderze.",
+    "Os agentes selecionados terão acesso a todas as skills atuais e futuras desta pasta."
+  ],
+  "For other agents, use Connections after installing.": [
+    "For other agents, use Connections after installing.",
+    "Nutze für weitere Agenten nach der Installation die Verbindungen.",
+    "Para otros agentes, usa Conexiones después de instalar.",
+    "Pour les autres agents, utilisez Connexions après l’installation.",
+    "Per gli altri agenti, usa Connessioni dopo l’installazione.",
+    "Gebruik na de installatie Verbindingen voor andere agenten.",
+    "W przypadku innych agentów po instalacji użyj sekcji Połączenia.",
+    "Para outros agentes, use Ligações após a instalação."
+  ],
+  "Review installation": [
+    "Review installation",
+    "Installation prüfen",
+    "Revisar instalación",
+    "Vérifier l’installation",
+    "Controlla installazione",
+    "Installatie controleren",
+    "Sprawdź instalację",
+    "Rever instalação"
+  ],
+  "Check audits sends the repository and skill name to skills.sh. Results may cover a different version.": [
+    "Check audits sends the repository and skill name to skills.sh. Results may cover a different version.",
+    "„Prüfberichte abrufen“ sendet das Repository und den Namen des Skills an skills.sh. Die Ergebnisse können eine andere Version betreffen.",
+    "«Consultar auditorías» envía el repositorio y el nombre de la skill a skills.sh. Los resultados pueden corresponder a otra versión.",
+    "« Consulter les audits » envoie le dépôt et le nom de la skill à skills.sh. Les résultats peuvent concerner une autre version.",
+    "«Consulta verifiche» invia il repository e il nome della skill a skills.sh. I risultati potrebbero riferirsi a un’altra versione.",
+    "Met ‘Audits opvragen’ stuur je de repository en de naam van de skill naar skills.sh. De resultaten kunnen over een andere versie gaan.",
+    "„Sprawdź audyty” wysyła nazwę repozytorium i skilla do skills.sh. Wyniki mogą dotyczyć innej wersji.",
+    "«Consultar auditorias» envia o repositório e o nome da skill para skills.sh. Os resultados podem referir-se a outra versão."
+  ],
+  "Check audits": [
+    "Check audits",
+    "Prüfberichte abrufen",
+    "Consultar auditorías",
+    "Consulter les audits",
+    "Consulta verifiche",
+    "Audits opvragen",
+    "Sprawdź audyty",
+    "Consultar auditorias"
+  ],
+  "No audit results available. Check the source and instructions.": [
+    "No audit results available. Check the source and instructions.",
+    "Keine Prüfergebnisse verfügbar. Prüfe die Quelle und die Anweisungen.",
+    "No hay resultados de auditoría disponibles. Revisa la fuente y las instrucciones.",
+    "Aucun résultat d’audit disponible. Vérifiez la source et les instructions.",
+    "Nessun risultato di verifica disponibile. Controlla la fonte e le istruzioni.",
+    "Geen auditresultaten beschikbaar. Controleer de bron en de instructies.",
+    "Brak dostępnych wyników audytu. Sprawdź źródło i instrukcje.",
+    "Não há resultados de auditoria disponíveis. Verifique a fonte e as instruções."
+  ],
+  "Review recommended": [
+    "Review recommended",
+    "Prüfung empfohlen",
+    "Revisión recomendada",
+    "Vérification recommandée",
+    "Controllo consigliato",
+    "Controle aanbevolen",
+    "Zalecane sprawdzenie",
+    "Revisão recomendada"
+  ],
+  "A folder the agents may use.": [
+    "A folder the agents may use.",
+    "Ein Ordner, den die Agenten nutzen dürfen.",
+    "Una carpeta que los agentes pueden usar.",
+    "Un dossier que les agents peuvent utiliser.",
+    "Una cartella che gli agenti possono usare.",
+    "Een map die de agents mogen gebruiken.",
+    "Folder, którego agenci mogą używać.",
+    "Uma pasta que os agentes podem usar."
+  ],
+  "Sort the PDFs in my folder into subfolders by year": [
+    "Sort the PDFs in my folder into subfolders by year",
+    "Sortiere die PDFs in meinem Ordner nach Jahr in Unterordner",
+    "Ordena los PDF de mi carpeta en subcarpetas por año",
+    "Range les PDF de mon dossier dans des sous-dossiers par année",
+    "Ordina i PDF della mia cartella in sottocartelle per anno",
+    "Sorteer de pdf's in mijn map per jaar in submappen",
+    "Posortuj pliki PDF z mojego folderu do podfolderów według roku",
+    "Ordena os PDF da minha pasta em subpastas por ano"
+  ],
+  "Which files mention the invoice 2041?": [
+    "Which files mention the invoice 2041?",
+    "Welche Dateien erwähnen die Rechnung 2041?",
+    "¿Qué archivos mencionan la factura 2041?",
+    "Quels fichiers mentionnent la facture 2041 ?",
+    "Quali file citano la fattura 2041?",
+    "Welke bestanden noemen factuur 2041?",
+    "Które pliki wspominają fakturę 2041?",
+    "Que ficheiros mencionam a fatura 2041?"
+  ],
+  "Reads and changes Git repositories: status, history, diffs, branches and commits.": [
+    "Reads and changes Git repositories: status, history, diffs, branches and commits.",
+    "Liest und ändert Git-Repositorys: Status, Verlauf, Diffs, Branches und Commits.",
+    "Lee y cambia repositorios Git: estado, historial, diffs, ramas y commits.",
+    "Lit et modifie des dépôts Git : état, historique, diffs, branches et commits.",
+    "Legge e modifica repository Git: stato, cronologia, diff, branch e commit.",
+    "Leest en wijzigt Git-repository's: status, geschiedenis, diffs, branches en commits.",
+    "Czyta i zmienia repozytoria Git: stan, historię, różnice, gałęzie i commity.",
+    "Lê e altera repositórios Git: estado, histórico, diffs, branches e commits."
+  ],
+  "Nothing: it works on the repository the agent names.": [
+    "Nothing: it works on the repository the agent names.",
+    "Nichts: Er arbeitet mit dem Repository, das der Agent nennt.",
+    "Nada: trabaja con el repositorio que nombra el agente.",
+    "Rien : il travaille sur le dépôt que l'agent indique.",
+    "Niente: lavora sul repository che l'agente indica.",
+    "Niets: hij werkt op de repository die de agent noemt.",
+    "Nic: działa na repozytorium, które wskaże agent.",
+    "Nada: trabalha no repositório que o agente indica."
+  ],
+  "What changed in this repository last week?": [
+    "What changed in this repository last week?",
+    "Was hat sich in diesem Repository letzte Woche geändert?",
+    "¿Qué cambió en este repositorio la semana pasada?",
+    "Qu'est-ce qui a changé dans ce dépôt la semaine dernière ?",
+    "Cosa è cambiato in questo repository la settimana scorsa?",
+    "Wat is er vorige week in deze repository veranderd?",
+    "Co zmieniło się w tym repozytorium w zeszłym tygodniu?",
+    "O que mudou neste repositório na semana passada?"
+  ],
+  "Commit my staged changes with a good message": [
+    "Commit my staged changes with a good message",
+    "Committe meine vorgemerkten Änderungen mit einer guten Nachricht",
+    "Haz commit de mis cambios preparados con un buen mensaje",
+    "Commite mes modifications indexées avec un bon message",
+    "Fai il commit delle mie modifiche in stage con un buon messaggio",
+    "Commit mijn gestagede wijzigingen met een goed bericht",
+    "Zrób commit moich zmian w poczekalni z dobrym opisem",
+    "Faz commit das minhas alterações preparadas com uma boa mensagem"
+  ],
+  "Opens a web address and hands the page to the agent as plain text.": [
+    "Opens a web address and hands the page to the agent as plain text.",
+    "Öffnet eine Webadresse und gibt die Seite dem Agenten als reinen Text.",
+    "Abre una dirección web y pasa la página al agente como texto plano.",
+    "Ouvre une adresse web et donne la page à l'agent en texte brut.",
+    "Apre un indirizzo web e passa la pagina all'agente come testo semplice.",
+    "Opent een webadres en geeft de pagina als platte tekst aan de agent.",
+    "Otwiera adres strony i przekazuje ją agentowi jako zwykły tekst.",
+    "Abre um endereço web e passa a página ao agente como texto simples."
+  ],
+  "Nothing.": [
+    "Nothing.",
+    "Nichts.",
+    "Nada.",
+    "Rien.",
+    "Niente.",
+    "Niets.",
+    "Nic.",
+    "Nada."
+  ],
+  "Read this article and give me the three main points: https://…": [
+    "Read this article and give me the three main points: https://…",
+    "Lies diesen Artikel und nenne mir die drei Hauptpunkte: https://…",
+    "Lee este artículo y dame los tres puntos principales: https://…",
+    "Lis cet article et donne-moi les trois points principaux : https://…",
+    "Leggi questo articolo e dammi i tre punti principali: https://…",
+    "Lees dit artikel en geef me de drie hoofdpunten: https://…",
+    "Przeczytaj ten artykuł i podaj mi trzy główne punkty: https://…",
+    "Lê este artigo e dá-me os três pontos principais: https://…"
+  ],
+  "A real browser the agent can drive: open pages, click, fill in forms, take screenshots.": [
+    "A real browser the agent can drive: open pages, click, fill in forms, take screenshots.",
+    "Ein echter Browser, den der Agent steuern kann: Seiten öffnen, klicken, Formulare ausfüllen, Bildschirmfotos.",
+    "Un navegador real que el agente puede manejar: abrir páginas, hacer clic, rellenar formularios, hacer capturas.",
+    "Un vrai navigateur que l'agent peut piloter : ouvrir des pages, cliquer, remplir des formulaires, faire des captures.",
+    "Un vero browser che l'agente può guidare: aprire pagine, cliccare, compilare moduli, fare screenshot.",
+    "Een echte browser die de agent kan besturen: pagina's openen, klikken, formulieren invullen, schermafbeeldingen maken.",
+    "Prawdziwa przeglądarka, którą agent może sterować: otwierać strony, klikać, wypełniać formularze, robić zrzuty.",
+    "Um navegador real que o agente pode conduzir: abrir páginas, clicar, preencher formulários, tirar capturas."
+  ],
+  "Nothing: it downloads its own browser on first use.": [
+    "Nothing: it downloads its own browser on first use.",
+    "Nichts: Er lädt beim ersten Gebrauch seinen eigenen Browser herunter.",
+    "Nada: descarga su propio navegador en el primer uso.",
+    "Rien : il télécharge son propre navigateur à la première utilisation.",
+    "Niente: scarica il proprio browser al primo uso.",
+    "Niets: hij downloadt bij het eerste gebruik zijn eigen browser.",
+    "Nic: przy pierwszym użyciu pobiera własną przeglądarkę.",
+    "Nada: descarrega o seu próprio navegador na primeira utilização."
+  ],
+  "Open my web app on localhost:3000 and check that the login works": [
+    "Open my web app on localhost:3000 and check that the login works",
+    "Öffne meine Web-App auf localhost:3000 und prüfe, ob die Anmeldung funktioniert",
+    "Abre mi app web en localhost:3000 y comprueba que el inicio de sesión funciona",
+    "Ouvre mon application web sur localhost:3000 et vérifie que la connexion fonctionne",
+    "Apri la mia web app su localhost:3000 e controlla che l'accesso funzioni",
+    "Open mijn webapp op localhost:3000 en controleer of inloggen werkt",
+    "Otwórz moją aplikację na localhost:3000 i sprawdź, czy logowanie działa",
+    "Abre a minha app web em localhost:3000 e verifica se o início de sessão funciona"
+  ],
+  "Inspects a page in Chrome: console messages, network requests, performance.": [
+    "Inspects a page in Chrome: console messages, network requests, performance.",
+    "Untersucht eine Seite in Chrome: Konsolenmeldungen, Netzwerkanfragen, Leistung.",
+    "Inspecciona una página en Chrome: mensajes de consola, peticiones de red, rendimiento.",
+    "Examine une page dans Chrome : messages de la console, requêtes réseau, performances.",
+    "Esamina una pagina in Chrome: messaggi della console, richieste di rete, prestazioni.",
+    "Onderzoekt een pagina in Chrome: consoleberichten, netwerkverzoeken, prestaties.",
+    "Bada stronę w Chrome: komunikaty konsoli, żądania sieciowe, wydajność.",
+    "Examina uma página no Chrome: mensagens da consola, pedidos de rede, desempenho."
+  ],
+  "Google Chrome.": [
+    "Google Chrome.",
+    "Google Chrome.",
+    "Google Chrome.",
+    "Google Chrome.",
+    "Google Chrome.",
+    "Google Chrome.",
+    "Google Chrome.",
+    "Google Chrome."
+  ],
+  "Why does this page load so slowly?": [
+    "Why does this page load so slowly?",
+    "Warum lädt diese Seite so langsam?",
+    "¿Por qué esta página carga tan despacio?",
+    "Pourquoi cette page se charge-t-elle si lentement ?",
+    "Perché questa pagina si carica così lentamente?",
+    "Waarom laadt deze pagina zo traag?",
+    "Dlaczego ta strona ładuje się tak wolno?",
+    "Porque é que esta página carrega tão devagar?"
+  ],
+  "Web, news and image search for the agents through Brave's search service.": [
+    "Web, news and image search for the agents through Brave's search service.",
+    "Web-, Nachrichten- und Bildersuche für die Agenten über den Suchdienst von Brave.",
+    "Búsqueda web, de noticias e imágenes para los agentes a través del servicio de búsqueda de Brave.",
+    "Recherche web, actualités et images pour les agents via le service de recherche de Brave.",
+    "Ricerca web, notizie e immagini per gli agenti tramite il servizio di ricerca di Brave.",
+    "Zoeken op het web, in nieuws en afbeeldingen voor de agents via de zoekdienst van Brave.",
+    "Wyszukiwanie w sieci, wiadomościach i obrazach dla agentów przez wyszukiwarkę Brave.",
+    "Pesquisa na web, notícias e imagens para os agentes através do serviço de pesquisa do Brave."
+  ],
+  "A Brave Search API key (there is a free plan).": [
+    "A Brave Search API key (there is a free plan).",
+    "Ein Brave-Search-API-Schlüssel (es gibt einen kostenlosen Tarif).",
+    "Una clave de API de Brave Search (hay un plan gratuito).",
+    "Une clé d'API Brave Search (il existe une offre gratuite).",
+    "Una chiave API di Brave Search (c'è un piano gratuito).",
+    "Een Brave Search-API-sleutel (er is een gratis abonnement).",
+    "Klucz API Brave Search (jest darmowy plan).",
+    "Uma chave de API do Brave Search (há um plano gratuito)."
+  ],
+  "Search for reviews of the Framework 13 from this year": [
+    "Search for reviews of the Framework 13 from this year",
+    "Suche nach Testberichten zum Framework 13 aus diesem Jahr",
+    "Busca reseñas del Framework 13 de este año",
+    "Cherche des tests du Framework 13 de cette année",
+    "Cerca recensioni del Framework 13 di quest'anno",
+    "Zoek reviews van de Framework 13 van dit jaar",
+    "Szukaj tegorocznych recenzji Framework 13",
+    "Procura análises do Framework 13 deste ano"
+  ],
+  "Works with GitHub for the agents: repositories, issues, pull requests, Actions.": [
+    "Works with GitHub for the agents: repositories, issues, pull requests, Actions.",
+    "Arbeitet für die Agenten mit GitHub: Repositorys, Issues, Pull-Requests, Actions.",
+    "Trabaja con GitHub para los agentes: repositorios, issues, pull requests, Actions.",
+    "Travaille avec GitHub pour les agents : dépôts, issues, pull requests, Actions.",
+    "Lavora con GitHub per gli agenti: repository, issue, pull request, Actions.",
+    "Werkt voor de agents met GitHub: repository's, issues, pull requests, Actions.",
+    "Pracuje dla agentów z GitHubem: repozytoria, zgłoszenia, pull requesty, Actions.",
+    "Trabalha com o GitHub para os agentes: repositórios, issues, pull requests, Actions."
+  ],
+  "A GitHub personal access token. The server runs at GitHub; nothing is installed.": [
+    "A GitHub personal access token. The server runs at GitHub; nothing is installed.",
+    "Ein persönliches GitHub-Zugriffstoken. Der Server läuft bei GitHub; nichts wird installiert.",
+    "Un token de acceso personal de GitHub. El servidor funciona en GitHub; no se instala nada.",
+    "Un jeton d'accès personnel GitHub. Le serveur tourne chez GitHub ; rien n'est installé.",
+    "Un token di accesso personale GitHub. Il server gira su GitHub; non si installa nulla.",
+    "Een persoonlijk GitHub-toegangstoken. De server draait bij GitHub; er wordt niets geïnstalleerd.",
+    "Osobisty token dostępu GitHub. Serwer działa w GitHubie; nic nie jest instalowane.",
+    "Um token de acesso pessoal do GitHub. O servidor corre no GitHub; nada é instalado."
+  ],
+  "List the open issues of my repository labelled bug": [
+    "List the open issues of my repository labelled bug",
+    "Liste die offenen Issues meines Repositorys mit dem Label bug",
+    "Lista las issues abiertas de mi repositorio con la etiqueta bug",
+    "Liste les issues ouvertes de mon dépôt avec le label bug",
+    "Elenca le issue aperte del mio repository con l'etichetta bug",
+    "Toon de open issues van mijn repository met het label bug",
+    "Wypisz otwarte zgłoszenia mojego repozytorium z etykietą bug",
+    "Lista as issues abertas do meu repositório com a etiqueta bug"
+  ],
+  "Summarise pull request 42": [
+    "Summarise pull request 42",
+    "Fasse Pull-Request 42 zusammen",
+    "Resume la pull request 42",
+    "Résume la pull request 42",
+    "Riassumi la pull request 42",
+    "Vat pull request 42 samen",
+    "Podsumuj pull request 42",
+    "Resume o pull request 42"
+  ],
+  "Current documentation and code examples of libraries, so the agent does not guess old APIs.": [
+    "Current documentation and code examples of libraries, so the agent does not guess old APIs.",
+    "Aktuelle Dokumentation und Codebeispiele von Bibliotheken, damit der Agent keine alten APIs rät.",
+    "Documentación y ejemplos de código actuales de bibliotecas, para que el agente no adivine API antiguas.",
+    "La documentation et les exemples de code à jour des bibliothèques, pour que l'agent ne devine pas d'anciennes API.",
+    "Documentazione ed esempi di codice aggiornati delle librerie, così l'agente non indovina API vecchie.",
+    "Actuele documentatie en codevoorbeelden van bibliotheken, zodat de agent geen oude API's gokt.",
+    "Aktualna dokumentacja i przykłady kodu bibliotek, aby agent nie zgadywał starych API.",
+    "Documentação e exemplos de código atuais de bibliotecas, para o agente não adivinhar APIs antigas."
+  ],
+  "Nothing; a free API key gives higher limits.": [
+    "Nothing; a free API key gives higher limits.",
+    "Nichts; ein kostenloser API-Schlüssel gibt höhere Limits.",
+    "Nada; una clave de API gratuita da límites más altos.",
+    "Rien ; une clé d'API gratuite donne des limites plus élevées.",
+    "Niente; una chiave API gratuita dà limiti più alti.",
+    "Niets; een gratis API-sleutel geeft hogere limieten.",
+    "Nic; darmowy klucz API daje wyższe limity.",
+    "Nada; uma chave de API gratuita dá limites mais altos."
+  ],
+  "How do I stream a response with the newest FastAPI? use context7": [
+    "How do I stream a response with the newest FastAPI? use context7",
+    "Wie streame ich eine Antwort mit dem neuesten FastAPI? use context7",
+    "¿Cómo envío una respuesta en streaming con el FastAPI más reciente? use context7",
+    "Comment diffuser une réponse en streaming avec le dernier FastAPI ? use context7",
+    "Come invio una risposta in streaming con il FastAPI più recente? use context7",
+    "Hoe stream ik een antwoord met de nieuwste FastAPI? use context7",
+    "Jak strumieniować odpowiedź w najnowszym FastAPI? use context7",
+    "Como faço streaming de uma resposta com o FastAPI mais recente? use context7"
+  ],
+  "The current time and conversions between time zones.": [
+    "The current time and conversions between time zones.",
+    "Die aktuelle Uhrzeit und Umrechnungen zwischen Zeitzonen.",
+    "La hora actual y conversiones entre zonas horarias.",
+    "L'heure actuelle et les conversions entre fuseaux horaires.",
+    "L'ora attuale e le conversioni tra fusi orari.",
+    "De huidige tijd en omrekeningen tussen tijdzones.",
+    "Aktualna godzina i przeliczanie między strefami czasowymi.",
+    "A hora atual e conversões entre fusos horários."
+  ],
+  "What time is it in Tokyo when it is 9:00 here?": [
+    "What time is it in Tokyo when it is 9:00 here?",
+    "Wie spät ist es in Tokio, wenn es hier 9:00 ist?",
+    "¿Qué hora es en Tokio cuando aquí son las 9:00?",
+    "Quelle heure est-il à Tokyo quand il est 9:00 ici ?",
+    "Che ora è a Tokyo quando qui sono le 9:00?",
+    "Hoe laat is het in Tokio als het hier 9:00 is?",
+    "Która godzina jest w Tokio, gdy tu jest 9:00?",
+    "Que horas são em Tóquio quando aqui são 9:00?"
+  ],
+  "A memory that lasts between chats: the agent stores facts as a small graph in a local file.": [
+    "A memory that lasts between chats: the agent stores facts as a small graph in a local file.",
+    "Ein Gedächtnis über Chats hinweg: Der Agent speichert Fakten als kleinen Graphen in einer lokalen Datei.",
+    "Una memoria que dura entre chats: el agente guarda datos como un pequeño grafo en un archivo local.",
+    "Une mémoire qui dure d'une conversation à l'autre : l'agent stocke des faits dans un petit graphe, dans un fichier local.",
+    "Una memoria che dura tra le chat: l'agente salva fatti come un piccolo grafo in un file locale.",
+    "Een geheugen dat blijft tussen chats: de agent bewaart feiten als een kleine graaf in een lokaal bestand.",
+    "Pamięć, która trwa między czatami: agent zapisuje fakty jako mały graf w lokalnym pliku.",
+    "Uma memória que dura entre conversas: o agente guarda factos como um pequeno grafo num ficheiro local."
+  ],
+  "Remember that my server is called atlas and runs Debian": [
+    "Remember that my server is called atlas and runs Debian",
+    "Merke dir, dass mein Server atlas heißt und Debian läuft",
+    "Recuerda que mi servidor se llama atlas y usa Debian",
+    "Retiens que mon serveur s'appelle atlas et tourne sous Debian",
+    "Ricorda che il mio server si chiama atlas e usa Debian",
+    "Onthoud dat mijn server atlas heet en Debian draait",
+    "Zapamiętaj, że mój serwer nazywa się atlas i działa na Debianie",
+    "Lembra-te de que o meu servidor se chama atlas e usa Debian"
+  ],
+  "Gives the agent a way to think through a hard problem step by step and revise its steps.": [
+    "Gives the agent a way to think through a hard problem step by step and revise its steps.",
+    "Gibt dem Agenten einen Weg, ein schweres Problem Schritt für Schritt zu durchdenken und seine Schritte zu überarbeiten.",
+    "Da al agente una forma de pensar un problema difícil paso a paso y revisar sus pasos.",
+    "Donne à l'agent un moyen de réfléchir pas à pas à un problème difficile et de revoir ses étapes.",
+    "Dà all'agente un modo per ragionare su un problema difficile passo dopo passo e rivedere i suoi passi.",
+    "Geeft de agent een manier om een moeilijk probleem stap voor stap te doordenken en zijn stappen te herzien.",
+    "Daje agentowi sposób, by krok po kroku przemyśleć trudny problem i poprawiać swoje kroki.",
+    "Dá ao agente uma forma de pensar num problema difícil passo a passo e rever os seus passos."
+  ],
+  "Plan the move of my photos to the new disk, step by step": [
+    "Plan the move of my photos to the new disk, step by step",
+    "Plane den Umzug meiner Fotos auf die neue Festplatte, Schritt für Schritt",
+    "Planifica el traslado de mis fotos al disco nuevo, paso a paso",
+    "Planifie le déplacement de mes photos vers le nouveau disque, étape par étape",
+    "Pianifica lo spostamento delle mie foto sul nuovo disco, passo dopo passo",
+    "Plan de verhuizing van mijn foto's naar de nieuwe schijf, stap voor stap",
+    "Zaplanuj przeniesienie moich zdjęć na nowy dysk, krok po kroku",
+    "Planeia a mudança das minhas fotos para o disco novo, passo a passo"
+  ],
+  "A test server with every MCP feature. Useful to see whether an agent handles MCP at all.": [
+    "A test server with every MCP feature. Useful to see whether an agent handles MCP at all.",
+    "Ein Testserver mit allen MCP-Funktionen. Nützlich, um zu sehen, ob ein Agent MCP überhaupt beherrscht.",
+    "Un servidor de prueba con todas las funciones de MCP. Útil para ver si un agente maneja MCP.",
+    "Un serveur de test avec toutes les fonctions MCP. Utile pour voir si un agent gère MCP.",
+    "Un server di prova con tutte le funzioni MCP. Utile per vedere se un agente gestisce MCP.",
+    "Een testserver met elke MCP-functie. Handig om te zien of een agent MCP aankan.",
+    "Serwer testowy ze wszystkimi funkcjami MCP. Przydatny, by sprawdzić, czy agent w ogóle obsługuje MCP.",
+    "Um servidor de teste com todas as funções MCP. Útil para ver se um agente lida com MCP."
+  ],
+  "Which tools does the everything server offer?": [
+    "Which tools does the everything server offer?",
+    "Welche Werkzeuge bietet der Server everything?",
+    "¿Qué herramientas ofrece el servidor everything?",
+    "Quels outils propose le serveur everything ?",
+    "Quali strumenti offre il server everything?",
+    "Welk gereedschap biedt de server everything?",
+    "Jakie narzędzia oferuje serwer everything?",
+    "Que ferramentas oferece o servidor everything?"
+  ],
+  "All": [
+    "All",
+    "Alle",
+    "Todos",
+    "Tous",
+    "Tutti",
+    "Alle",
+    "Wszystkie",
+    "Todos"
+  ],
+  "MCP servers": [
+    "MCP servers",
+    "MCP-Server",
+    "Servidores MCP",
+    "Serveurs MCP",
+    "Server MCP",
+    "MCP-servers",
+    "Serwery MCP",
+    "Servidores MCP"
+  ],
+  "Skills": [
+    "Skills",
+    "Skills",
+    "Skills",
+    "Skills",
+    "Skill",
+    "Skills",
+    "Skille",
+    "Skills"
+  ],
+  "Online": [
+    "Online",
+    "Online",
+    "En línea",
+    "En ligne",
+    "Online",
+    "Online",
+    "Online",
+    "Online"
+  ],
+  "Recommended": [
+    "Recommended",
+    "Empfohlen",
+    "Recomendados",
+    "Recommandés",
+    "Consigliati",
+    "Aanbevolen",
+    "Polecane",
+    "Recomendados"
+  ],
+  "MCP registry": [
+    "MCP registry",
+    "MCP-Registry",
+    "Registro MCP",
+    "Registre MCP",
+    "Registro MCP",
+    "MCP-register",
+    "Rejestr MCP",
+    "Registo MCP"
+  ],
+  "Details": [
+    "Details",
+    "Details",
+    "Detalles",
+    "Détails",
+    "Dettagli",
+    "Details",
+    "Szczegóły",
+    "Detalhes"
+  ],
+  "Search": [
+    "Search",
+    "Suchen",
+    "Buscar",
+    "Rechercher",
+    "Cerca",
+    "Zoeken",
+    "Szukaj",
+    "Pesquisar"
+  ],
+  "Searching…": [
+    "Searching…",
+    "Suche…",
+    "Buscando…",
+    "Recherche…",
+    "Ricerca…",
+    "Zoeken…",
+    "Szukam…",
+    "A pesquisar…"
+  ],
+  "Choose folder": [
+    "Choose folder",
+    "Ordner wählen",
+    "Elegir carpeta",
+    "Choisir un dossier",
+    "Scegli cartella",
+    "Map kiezen",
+    "Wybierz folder",
+    "Escolher pasta"
+  ],
+  "Folder": [
+    "Folder",
+    "Ordner",
+    "Carpeta",
+    "Dossier",
+    "Cartella",
+    "Map",
+    "Folder",
+    "Pasta"
+  ],
+  "Next": [
+    "Next",
+    "Weiter",
+    "Siguiente",
+    "Suivant",
+    "Avanti",
+    "Volgende",
+    "Dalej",
+    "Seguinte"
+  ],
+  "Cancel": [
+    "Cancel",
+    "Abbrechen",
+    "Cancelar",
+    "Annuler",
+    "Annulla",
+    "Annuleren",
+    "Anuluj",
+    "Cancelar"
+  ],
+  "Preview": [
+    "Preview",
+    "Vorschau",
+    "Vista previa",
+    "Aperçu",
+    "Anteprima",
+    "Voorbeeld",
+    "Podgląd",
+    "Pré-visualização"
+  ],
+  "Apply": [
+    "Apply",
+    "Übernehmen",
+    "Aplicar",
+    "Appliquer",
+    "Applica",
+    "Toepassen",
+    "Zastosuj",
+    "Aplicar"
+  ],
+  "Undo": [
+    "Undo",
+    "Rückgängig",
+    "Deshacer",
+    "Annuler",
+    "Annulla",
+    "Ongedaan maken",
+    "Cofnij",
+    "Desfazer"
+  ],
+  "Add": [
+    "Add",
+    "Hinzufügen",
+    "Añadir",
+    "Ajouter",
+    "Aggiungi",
+    "Toevoegen",
+    "Dodaj",
+    "Adicionar"
+  ],
+  "Name": [
+    "Name",
+    "Name",
+    "Nombre",
+    "Nom",
+    "Nome",
+    "Naam",
+    "Nazwa",
+    "Nome"
+  ],
+  "Agents": [
+    "Agents",
+    "Agenten",
+    "Agentes",
+    "Agents",
+    "Agenti",
+    "Agents",
+    "Agenci",
+    "Agentes"
+  ],
+  "Needs": [
+    "Needs",
+    "Braucht",
+    "Necesita",
+    "Il faut",
+    "Serve",
+    "Nodig",
+    "Potrzebuje",
+    "Precisa de"
+  ],
+  "More": [
+    "More",
+    "Mehr",
+    "Más",
+    "Plus",
+    "Altro",
+    "Meer",
+    "Więcej",
+    "Mais"
+  ],
+  "Back": [
+    "Back",
+    "Zurück",
+    "Atrás",
+    "Retour",
+    "Indietro",
+    "Terug",
+    "Wstecz",
+    "Voltar"
+  ],
+  "Files": [
+    "Files",
+    "Dateien",
+    "Archivos",
+    "Fichiers",
+    "File",
+    "Bestanden",
+    "Pliki",
+    "Ficheiros"
+  ],
+  "Review": [
+    "Review",
+    "Prüfen",
+    "Revisar",
+    "Vérifier",
+    "Rivedi",
+    "Controleren",
+    "Sprawdź",
+    "Rever"
+  ],
+  "Version": [
+    "Version",
+    "Version",
+    "Versión",
+    "Version",
+    "Versione",
+    "Versie",
+    "Wersja",
+    "Versão"
+  ],
+  "Tools": [
+    "Tools",
+    "Werkzeuge",
+    "Herramientas",
+    "Outils",
+    "Strumenti",
+    "Tools",
+    "Narzędzia",
+    "Ferramentas"
+  ],
+  "Settings": [
+    "Settings",
+    "Einstellungen",
+    "Ajustes",
+    "Réglages",
+    "Impostazioni",
+    "Instellingen",
+    "Ustawienia",
+    "Configurações"
+  ],
+  "Try again": [
+    "Try again",
+    "Erneut versuchen",
+    "Reintentar",
+    "Réessayer",
+    "Riprova",
+    "Opnieuw proberen",
+    "Spróbuj ponownie",
+    "Tentar de novo"
+  ],
+  "Download": [
+    "Download",
+    "Herunterladen",
+    "Descargar",
+    "Télécharger",
+    "Scarica",
+    "Downloaden",
+    "Pobierz",
+    "Descarregar"
+  ],
+  "Retry": [
+    "Retry",
+    "Erneut versuchen",
+    "Reintentar",
+    "Réessayer",
+    "Riprova",
+    "Opnieuw proberen",
+    "Spróbuj ponownie",
+    "Tentar novamente"
+  ],
+  "Ready": [
+    "Ready",
+    "Bereit",
+    "Listo",
+    "Prêt",
+    "Pronto",
+    "Klaar",
+    "Gotowe",
+    "Pronto"
+  ],
+  "Show more": [
+    "Show more",
+    "Mehr anzeigen",
+    "Mostrar más",
+    "Afficher plus",
+    "Mostra altro",
+    "Meer tonen",
+    "Pokaż więcej",
+    "Mostrar mais"
+  ]
+}

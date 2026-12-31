@@ -104,7 +104,8 @@ class SkillsPage:
     def open_add_skills(self):
         if self.page_name() != "addskills":
             self.skills_return = self.view if self.page_name() in ai_core.VIEWS else "main"
-        self.skills_choice = None
+        self.skill_request = None
+        self.skills_choice = self.skills_review = None
         self.skills_selected.set_label(_("Nothing selected yet."))
         self.skills_status.set_label("")
         # Target folders: the shared one first, then the user's own skill folders.
@@ -115,7 +116,7 @@ class SkillsPage:
         for agent in self.agent_list:
             if agent.installed:
                 for target in self.skills_targets:
-                    if skills_ctl.is_connected(agent.command, skills_ctl.expand(target)):
+                    if skills_ctl.reads_folder(agent.command, target):
                         readers.setdefault(target, []).append(agent.name)
         labels = [f"{t} · " + _("read by {0}").format(", ".join(readers[t])) if readers.get(t) else t
                   for t in self.skills_targets]
@@ -158,7 +159,10 @@ class SkillsPage:
             self.check_new_apps()
 
     def use_skill_set(self, skill_set):
+        self.skill_request = None
         self.skills_choice = {"set": skill_set}
+        for check in self.skills_checks.values():
+            check.set_visible(True)
         self.skills_selected.set_label(_("The skill folder {0} ({1}): agents ticked below get it.").format(
             skill_set.path, ", ".join(skill_set.skills[:8])))
         self.skills_into_row.set_visible(False)
@@ -171,6 +175,7 @@ class SkillsPage:
         base = web_sources.chosen("skills")
         if not query and not web_sources.github_repo(base):
             return                    # a repository lists all its skills without a search word
+        self.skills_search_request = request = object()
         self.skills_web_status.set_label(_("Searching…"))
 
         def work():
@@ -181,6 +186,8 @@ class SkillsPage:
             GLib.idle_add(done, result, error)
 
         def done(result, error):
+            if self.skills_search_request is not request or self.skills_query.get_text().strip() != query:
+                return
             box = self.skills_web_list
             while (child := box.get_first_child()) is not None:
                 box.remove(child)
@@ -188,7 +195,7 @@ class SkillsPage:
                                              ngettext("1 skill found.", "{0} skills found.", len(result))
                                              .format(len(result)))
             for skill in result[:25]:
-                detail = f"github.com/{skill.repo}" + (" · " + ngettext("1 install", "{0} installs", skill.installs)
+                detail = f"github.com/{skill.repo} · {skill.skill_id}" + (" · " + ngettext("1 install", "{0} installs", skill.installs)
                                                        .format(f"{skill.installs:,}") if skill.installs else "")
                 box.append(self.choice_row(skill.name, detail, lambda *_, k=skill: self.use_web_skill(k),
                                            icon="skill"))
@@ -197,36 +204,50 @@ class SkillsPage:
         threading.Thread(target=work, daemon=True).start()
 
     def use_web_skill(self, skill):
+        from dataclasses import replace
+        skill = replace(skill)
+        self.skill_request = request = object()
+        self.skills_choice = None
         self.skills_selected.set_label(_("Fetching the file list of {0}…").format(skill.name))
         GLib.idle_add(self.scroll_to, self.skills_scroller, self.skills_body, self.skills_selected_heading)
-        self.skills_ok.set_sensitive(False)
+        self.update_skills_preview()
 
         def work():
             try:
                 files, error = skills_web.fetch(skill), ""
-            except (OSError, ValueError) as failure:
+            except (OSError, ValueError, RecursionError, TypeError) as failure:
                 files, error = [], str(failure)
             GLib.idle_add(done, files, error)
 
         def done(files, error):
+            if self.skill_request is not request:
+                return
             if error:
                 self.skills_selected.set_label(_("Could not fetch {0}: {1}").format(skill.name, error))
-                return False
-            self.skills_choice = {"web": skill, "files": files}
-            scripts = [f for f, _d, _x in files if f.endswith((".py", ".sh", ".js", ".ts", ".rb", ".pl"))]
-            source = f"github.com/{skill.repo}" + (f" @ {skill.commit[:12]}" if skill.commit else "")
-            text = f"{skill.name} · {source}\n{skills_web.description(files)}"
-            if scripts:
-                text += "\n" + ngettext("Holds 1 script an agent may run: {1}", "Holds {0} scripts an agent may run: {1}",
-                                        len(scripts)).format(len(scripts), ", ".join(scripts[:6]))
-            self.skills_selected.set_label(text)
-            self.skills_into_row.set_visible(True)
-            self.update_skills_preview()
-            GLib.idle_add(self.scroll_to, self.skills_scroller, self.skills_body, self.skills_selected_heading,
-                          self.skills_ok)
-            return False
+                return
+            self.review_skill(skill, files)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def review_skill(self, skill, files):
+        """Show the same immutable bytes the plan will write. No second HEAD resolution."""
+        if self.page_name() != "addskills":
+            self.open_add_skills()
+        self.skill_request = None
+        self.skills_choice = {"web": skill, "files": files}
+        listing, instructions, truncated = skills_web.inspection(files)
+        text = (f"{skill.name} · github.com/{skill.repo} · {skill.skill_id}\n{skill.commit}\n"
+                "Review all instructions and scripts before adding this skill. +x marks executable files.\n"
+                f"{listing}\n\nSKILL.md\n{instructions}")
+        if truncated:
+            text += "\nIncomplete preview. Check the original SKILL.md before adding."
+        self.skills_selected.set_label(text)
+        self.skills_into_row.set_visible(True)
+        for command, check in self.skills_checks.items():
+            check.set_active(False)
+            check.set_visible(command in skills_ctl.SETTINGS_LIST)
+        self.update_skills_preview()
+        GLib.idle_add(self.scroll_to, self.skills_scroller, self.skills_body, self.skills_selected_heading)
 
     def skills_plan(self):
         choice = self.skills_choice
@@ -239,16 +260,22 @@ class SkillsPage:
             if not agents:
                 raise ValueError(_("Tick the agents that should get it."))
         else:
+            if self.skills_into.get_selected() >= len(self.skills_targets):
+                raise ValueError("Choose a destination first.")
+            if any(a not in skills_ctl.SETTINGS_LIST for a in agents):
+                raise ValueError("Only settings-list additions are supported before installation.")
             folder = self.skills_targets[self.skills_into.get_selected()]
             skill = choice["web"]
             target = skills_ctl.expand(folder) / skill.skill_id
-            if target.exists():
+            if target.exists() or target.is_symlink():
                 raise ValueError(_("{0} is there already.").format(skills_ctl.tilde(target)))
             install = connect.Plan("", "", skill.skill_id)
             install.files_add = [(target / inner, data, executable) for inner, data, executable in choice["files"]]
             plans.append(install)
         for agent in agents:
             plan_now = skills_ctl.plan(agent, folder)
+            if "web" in choice and not plan_now.changes and not skills_ctl.reads_folder(agent, folder):
+                raise ValueError("Cannot confirm access for " + agent)
             if not plan_now.empty():
                 plans.append(plan_now)
         if not plans:
@@ -257,8 +284,13 @@ class SkillsPage:
 
     def update_skills_preview(self):
         try:
-            plan_now, _folder, _agents = self.skills_plan()
+            self.skills_review = None
+            self.skills_review = self.reviewed_skills()
+            plan_now, folder, agents, readers = self.skills_review
             text = plan_now.diff()
+            if "web" in self.skills_choice:
+                text = (f"{folder} · Agents with access to current and future skills here: "
+                        + (", ".join(readers) or "none detected") + "\n" + text)
             self.skills_ok.set_sensitive(True)
             self.skills_ok.set_tooltip_text(None)
             if self.skills_status.get_label().startswith("⚠"):
@@ -270,9 +302,20 @@ class SkillsPage:
             self.skills_status.set_label("⚠ " + text)
         self.skills_preview.get_buffer().set_text(text)
 
+    def reviewed_skills(self):
+        plan, folder, agents = self.skills_plan()
+        readers = [a.name for a in self.agent_list if a.installed and
+                   (a.command in agents or skills_ctl.reads_folder(a.command, folder))]
+        return plan, folder, agents, readers
+
     def apply_skills(self):
         try:
-            plan_now, folder, agents = self.skills_plan()
+            current = self.reviewed_skills()
+            if current != self.skills_review:
+                self.update_skills_preview()
+                self.skills_status.set_label("Access changed. Review the new preview.")
+                return
+            plan_now, folder, agents, readers = current
             backup = connect.apply(plan_now)
         except (OSError, ValueError, RuntimeError) as error:
             self.skills_status.set_label(_("Not changed: {0}").format(error))

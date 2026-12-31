@@ -868,6 +868,16 @@
   <p class="lead">MCP servers give agents extra tools. <b>+ MCP server</b> on the map or under the
   cards opens the page for adding one: a list on the left, the chosen server's page on the right.</p>
 
+  <h2 id="mcp-discover">Discover tools and skills</h2>
+  <p>Open <b>Discover</b> on the map (under <b>More</b> in a narrow window) or in <b>Connections</b>. Start with a task, such as invoices. A tool can find files in a folder. A skill can explain how to turn them into a monthly report. For one invoice, try attaching just the file.</p>
+  <p>Typing filters local results. Check what is already connected. An online search sends your words to the MCP Registry and skills.sh, so leave out private names. Loading recommendations can contact package registries.</p>
+  <p>Before testing a tool, check which program will run or which service will receive your data. A verified publisher can still request more access than you need. Preview the affected agents. Undo can restore settings but cannot recall shared data.</p>
+  <p>For a code editor, open <b>Editor links (ACP)</b> in a supported agent’s details. Check for a missing helper and whether managed projects are available. Confirm the connection in your editor.</p>
+
+  <p>Press Escape to return to the same search, then again to return to the map or connection preview. Choose a language in Discover. Other pages stay in English.</p>
+  <p>Filesystem uses version 2.6.0. Choose an existing folder. The server confines roots and starts in read-only mode by default. To allow edits, select Read and write and confirm separately. Preview shows which agents change. Cancel writes nothing. Starting the server can download and run code with your permissions.</p>
+  <p>For skills, Check audits and Download for review are separate requests. An audit can cover another revision. Check the GitHub commit, file list, scripts and SKILL.md before adding anything. The preview includes up to 16 KiB of instructions. Review the destination and all agents that read it, including future skills. Use Undo within 30 seconds to reverse a local change.</p>
+
   <h2 id="mcp-sources">Where servers come from</h2>
   <table>
     <thead><tr><th>Tab</th><th>Contents</th></tr></thead>
@@ -957,7 +967,7 @@
   <table>
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
-      <tr><td><b>Language and manual</b></td><td>English only. For other languages and translated manuals, install Maprisma.</td></tr>
+      <tr><td><b>Language and manual</b></td><td>English. Discover offers a separate language selector.</td></tr>
       <tr><td><b>Look</b> </td><td>The Omarchy theme colours, or GNOME's Adwaita look with the system's light/dark mode and accent colour.</td></tr>
       <tr><td><b>3D map layout</b></td><td>On by default: the map stands on a faint floor grid, the cards are raised plinths with a tray for their boxes, the boxes are solid blocks (the agents' column stands out most; a box lifts while you hover, select or run it and lies flat while it is faded), the lines are floating cables with a shadow and a socket where they meet a box, and the light on a working agent's line is a shaded sphere. Only the look changes: clicks, drags and tooltips stay where they are. Off: the flat map.</td></tr>
       <tr><td><b>Map animations</b></td><td>Light runs along the lines on the map: <b>Agents and other programs</b> (a working agent's line, and a local LLM's line to a model another program uses), <b>Only my agents</b>, or <b>Off</b>. A small animated map under the setting shows what each choice moves.</td></tr>

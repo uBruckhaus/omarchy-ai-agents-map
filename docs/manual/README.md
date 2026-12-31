@@ -47,3 +47,9 @@ What the build does:
 
 Avoid `dotted`/`dashed` borders and CSS gradients: Chromium draws them as thousands of tiny
 untagged shapes on every page (larger file, accessibility check fails). Use solid lines and SVG.
+
+## Discover quick guide
+
+`discover.html` contains the eight localized Discover pages. Print this separate guide with
+Chromium in headless mode, without browser headers or footers, to `discover.pdf`. Check that
+each language occupies one page. The full Help manual remains in English.

@@ -254,3 +254,9 @@ def how(agent: str, folder) -> str:
     """"native", "listed", "links" or "" — how the agent gets the set."""
     found = reach(agent, expand(str(folder)))
     return "listed" if found.listed else "links" if found.links else "native" if found.native else ""
+
+
+def reads_folder(agent: str, folder: str) -> bool:
+    """An individual link to an existing skill grants no access to a future sibling."""
+    target = _real(expand(folder))
+    return any(_real(path) == target for path in skill_dirs(agent))

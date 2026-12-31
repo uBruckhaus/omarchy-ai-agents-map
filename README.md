@@ -4,7 +4,36 @@ See which models, tools and skills your coding assistants use on Omarchy. Follow
 an agent to its provider, or draw a new connection and review the change before applying it.
 Open **Details** to investigate an unexpected model or a missing connection.
 
-![AI Agents Map showing four agents connected to local and cloud models, MCP servers and skills](preview.png)
+![AI Agents Map showing three agents connected to local and cloud models, MCP servers and skills](preview.png)
+
+## What’s new in 3.1
+
+Open **Discover** on AI Map, from **More** or from a connection preview. Try **invoices** or
+**Rechnungen**. For one invoice, attach the file. For a folder of receipts, choose Filesystem.
+For a recurring report, look for a skill. Press Esc once for the same results and again to go back.
+
+- **Local first.** Typing filters saved connections, cached discoveries, built-in recommendations
+  and supported installed agents. Check **Connected** before adding anything. ACP detection looks
+  for local software and settings. Confirm the session in your editor.
+- **Decide what to share.** Search online can send up to 100 characters to the MCP Registry and
+  skills.sh. Check setup online can contact npm or PyPI. The existing background MCP list refresh
+  is separate. A publisher name does not establish that the code is safe.
+- **Review a folder.** The Filesystem recommendation pins the MCP reference package at 2.6.0
+  with confined roots and read-only access by default. Write mode requires a separate check.
+  These server options do not sandbox the program or restrict other tools an agent has.
+  Starting it with npx can download code and run it as you. Check the command, selected agents
+  and diff. Cancel leaves settings alone. Undo can restore local changes for 30 seconds, but it
+  cannot retract data already sent to an online service.
+- **Inspect a skill.** Check audits sends its repository and identifier to skills.sh. Dated results
+  may concern a different revision. Download for review fetches files from one GitHub commit,
+  checks Git blob IDs and lists the files and instructions. The preview shows the first 16 KiB
+  of SKILL.md. Review scripts separately at the displayed commit. Check the destination and
+  readers before Add. Only agents with writable folder lists can be added during installation.
+  Connect individual skills afterwards. An existing link to a sibling does not grant access.
+
+[Discover guide in eight languages](docs/manual/discover.pdf) · [Full manual](assets/user-manual.pdf)
+
+![Discover showing Filesystem and the read-only folder choice](docs/images/discover.png)
 
 ## What’s new in 3.0
 
@@ -1176,7 +1205,7 @@ folders with size and file count and opens them in the file manager; agents that
 versions get a `mise prune` tip. Sizes are space on disk, each file counted once (hard links too),
 links not followed; nothing is deleted from here.
 
-The interface and manual are English only. Install Maprisma for other languages and translated manuals.
+Discover has an eight-language selector. The surrounding interface and full manual are in English.
 
 The gear (Ctrl+,) opens the settings: **Language and manual** (a read-only hint about Maprisma), **Look** (the colours from the Omarchy theme,
 or GNOME's Adwaita with the system's light/dark and accent colour), **Map animations** (agents and other programs, only my agents, off; with a moving preview), **Terminal tabs above the map**, **Corners** (like windows, rounded or square, as

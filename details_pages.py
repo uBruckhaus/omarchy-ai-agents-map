@@ -207,6 +207,7 @@ class DetailsPages(SetupDetails):
         else:
             summary = _("ACP v{0} · Not installed").format(version)
         group = self.group_card(body, "acp", _("Agent Client Protocol (ACP)"), "network-workgroup-symbolic", summary)
+        self.note(group, "Local detection only. Confirm the connection in your editor.")
         caps = [name.replace("_", " ") for name, enabled in (acp.get("capabilities") or {}).items() if enabled]
         rows = [
             (_("Protocol"), f"v{version}", ""),

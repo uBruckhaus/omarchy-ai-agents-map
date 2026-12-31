@@ -181,3 +181,24 @@ page_fits(app, 420, "420 with Watch how")
 inside(app.first_steps_row, app.window, 420, "420 with Watch how: the steps")
 app.first_sketch.stop() if hasattr(app.first_sketch, "stop") else None
 print("MAP OK")
+
+# The hidden search field must never eat Backspace. Run through the actual capture handler.
+from gi.repository import Gdk
+resize(app, 600)
+app.show_page("main")
+app.header_more_items["discover"].emit("clicked")
+discover = app.discover
+for query in ("invoices", "Rechnungen"):
+    discover.query.set_text(query)
+    spin(0.2)
+    assert [item.title for item in discover.items] == ["Filesystem"]
+    for key in (Gdk.KEY_BackSpace, Gdk.KEY_Escape):
+        discover.rows.get_first_child().emit("clicked")
+        spin(0.2)
+        assert not discover.left.get_visible()
+        assert app.on_key(None, key, 0, 0)
+        assert discover.left.get_visible() and discover.selection is None
+        assert discover.query.get_text() == query and len(discover.items) == 1
+assert app.on_key(None, Gdk.KEY_Escape, 0, 0)
+assert app.page_name() == "main"
+print("DISCOVER OK")

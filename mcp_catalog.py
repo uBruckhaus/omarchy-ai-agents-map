@@ -54,7 +54,7 @@ def _pypi(name: str, **extra) -> dict:
 REF = "https://github.com/modelcontextprotocol/servers"
 PICKS = [
     Pick("filesystem", "Filesystem", "files", "MCP project", "reference",
-         N_("Lets the agents read, write, move and search files, but only in the folder you choose."),
+         N_("Find and read files in a folder. You can also allow changes."),
          [N_("Sort the PDFs in my folder into subfolders by year"), N_("Which files mention the invoice 2041?")],
          N_("A folder the agents may use."), REF + "/tree/main/src/filesystem",
          {"packages": [_npm("@modelcontextprotocol/server-filesystem", packageArguments=[
@@ -151,7 +151,14 @@ def resolve(pick: Pick, ask=latest_version) -> mcp_registry.Server:
     packages = []
     for package in pick.spec.get("packages", []):
         version = ask(package["registryType"], package["identifier"])
-        packages.append({**package, "version": version or "latest"})
+        pinned = {**package, "version": version or "latest"}
+        if (pick.key == "filesystem" and package["identifier"] == "@modelcontextprotocol/server-filesystem"
+                and version == "2.6.0"):
+            for flags in (["--read-only", "--confine-roots", "--"], ["--confine-roots", "--"]):
+                packages.append({**pinned, "packageArguments": [
+                    *({"value": flag} for flag in flags), *package["packageArguments"]]})
+        else:
+            packages.append(pinned)
     data = {"servers": [{"server": {"name": pick.key, "title": pick.title, "description": pick.about,
                                     "repository": {"url": pick.repository},
                                     "packages": packages, "remotes": pick.spec.get("remotes", [])}}]}

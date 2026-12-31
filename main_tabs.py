@@ -333,6 +333,8 @@ class MainTabs:
         last, self._last_page = self._last_page, page
         if last != page:
             self.left_page(last)
+            if page == "discover":
+                self.discover.filter()
         if page in NEUTRAL_PAGES:
             return
         self.set_main_tab("projects" if page == "projects" else "map")
@@ -343,6 +345,13 @@ class MainTabs:
         """Whatever route left a page (a tab, Help, Settings, Reports, Back, hiding): what it was doing
         in the background stops — a dictation in Ask AI or on a provider's Configuration page, and
         its transcription on the way is dropped."""
+        if page == "discover":
+            self.discover.leave()
+        elif page == "addskills":
+            self.skill_request = self.skills_search_request = None
+        elif page == "addmcp":
+            self.add_showing = self.mcp_test_request = None
+            self.add_testing = False
         if page == "askai" and callable(getattr(self, "stop_ask_dictation", None)):
             self.stop_ask_dictation()
         elif page == "providerconfig" and callable(getattr(self, "stop_provider_config_dictation", None)):
