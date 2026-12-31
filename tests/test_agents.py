@@ -96,6 +96,7 @@ class AgentsTest(unittest.TestCase):
         self.assertTrue(found.installed)
         self.assertEqual(found.source, "own")
 
+    @unittest.mock.patch.dict(os.environ, {"PATH": ""})
     def test_openclaw_package(self):
         (self.db / "openclaw-desktop-1.0-1").mkdir()
         self.assertFalse(self.listed()["openclaw"].installed)

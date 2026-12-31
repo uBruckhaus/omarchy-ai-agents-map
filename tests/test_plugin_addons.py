@@ -23,7 +23,7 @@ BOOM = "raise SystemExit('add-on code ran')\n"
 class BundledTest(unittest.TestCase):
     def test_every_bundled_addon_is_signed_and_data(self):
         found = [addons.verify(folder) for folder in addons.find((BUNDLED,))]
-        self.assertEqual(len(found), 27)
+        self.assertEqual(len(found), 26)
         self.assertTrue({"agent-chatgpt", "agent-claude-desktop"} <= {a.id for a in found})
         for addon in found:
             self.assertEqual((addon.id, addon.state, addon.reason), (addon.id, "verified", ""))

@@ -1,13 +1,25 @@
 # AI Agents Map
 
-An easy overview of the AI setup on this computer, and a way to change it by drawing: which coding
-agents are installed, which LLMs they use (cloud services and local runtimes) and the models those
-serve, which MCP servers and skills each agent has. For people new to it as much as for checking and
-tidying your own setup.
+See which models, tools and skills your coding assistants use on Omarchy. Follow a line from
+an agent to its provider, or draw a new connection and review the change before applying it.
+Open **Details** to investigate an unexpected model or a missing connection.
 
-![AI Agents Map](preview.png)
+![AI Agents Map showing four agents connected to local and cloud models, MCP servers and skills](preview.png)
 
-Setting up by drawing (the animation in Help, drawn in your theme's colours):
+## What’s new in 3.0
+
+- **Check an agent.** Diagnostics shows the detected version, model, provider and activity. A separate online check asks for your approval before it sends a prompt that may use account quota.
+- **Try a local model.** With a compatible Maprisma worker, compare local scenarios or start a temporary Ollama session with Codex or Claude Code. The session has its own profile and can access the selected project.
+- **Maintain an installation.** Review the target of a supported repair or update. Choose between desktop and web apps from Setup.
+- **Follow longer jobs.** Working agents pulse on the map. Long Codex turns stay visible between updates. You can pause background tracking in **Settings → Map**.
+
+| Agent details | Diagnostics | Local scenarios with the optional worker |
+| --- | --- | --- |
+| [![Agent details with maintenance and launch actions](docs/images/agent-details.png)](docs/images/agent-details.png) | [![Codex version, model and provider](docs/images/diagnostics.png)](docs/images/diagnostics.png) | [![Review a local scenario or open history](docs/images/local-scenarios.png)](docs/images/local-scenarios.png) |
+
+Screenshots use sample data. Select an image to enlarge it.
+
+### Connect by drawing
 
 ![An agent is connected to a local LLM, a model, an MCP server and a skill folder by drawing lines; then its pin and right-click menu](assets/drawing-demo.gif)
 
@@ -49,6 +61,22 @@ can access the selected project. They leave the default CLI profile alone.
 **Repair** and **Update** appear for recognized installations. Inspect the target version, build
 and directory. Provider repairs may use a newer release. A lower measured context or physical batch
 needs a separate decision in **Advanced**. **Settings → Map** can pause activity on focus loss.
+
+### Permissions and optional programs
+
+The map runs as your desktop user. The new checks do not install Maprisma or start a benchmark
+automatically. Only use a worker build you trust. It runs with your account permissions and
+can access your environment. The plugin sends requests to a local process over standard input
+and output. The worker is a separate installation and is not included in this repository.
+
+- **Agent tests** run the selected installed CLI and can contact its service. Review the command first.
+- **Temporary sessions** need VTE, a compatible worker, the agent CLI and a running Ollama instance. A temporary profile does not restrict filesystem access or guarantee offline operation.
+- **Maintenance** can run mise or a package manager in a terminal, download provider releases and manage user services. Review the version, folder and any privilege prompt before proceeding.
+- **Desktop apps** use known system launchers or open the vendor website. Sign-in is handled by that app or site.
+
+The built-in Muse Code adapter still offers a manual installation link. The duplicate Muse
+add-on with an invalid signature has been removed. The bundled PDF covers the earlier interface.
+See the [HTML manual](docs/manual/manual.html) for the new controls.
 
 ## What's new in 2.6.0 (Guided Project Setup, Project Autonomy, Command Palette & Live Bar Status)
 

@@ -10,6 +10,7 @@ lives in projects_controller.ProjectsController; this module draws it."""
 from __future__ import annotations
 
 import json
+import os
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 

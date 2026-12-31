@@ -131,6 +131,7 @@ class GenericTest(unittest.TestCase):
         self.assertFalse([c for c, _l, _i, font in catalog if font == "omarchy"])
         self.assertEqual(g.default_agent(), "")
 
+    @mock.patch.object(g, "usage_collector", new=lambda command: None)
     def test_usage_records_only_where_omarchy_keeps_them(self):
         import tempfile
         from unittest import mock
