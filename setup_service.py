@@ -14,7 +14,7 @@ ROUTES = {"models.setup", "models.scenarios", "models.scenario_delete",
           "models.benchmark", "models.measure", "models.tune", "agents.ollama_models"}
 LIMIT = 2 * 1024 * 1024
 WORKER = Path(__file__).resolve().parent / "worker" / "maprisma-core"
-DIGEST = "4b09ac31df38ab837a9893b3ac237488689cc0c16a29f6e269836c8ab9d90748"
+DIGEST = "d77aa690443d499b0c498df50a171b102e372d8e219a9a4885af5f6975e017cd"
 
 
 def executable():

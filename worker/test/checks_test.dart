@@ -1,9 +1,44 @@
 import 'dart:io';
 import 'package:maprisma_core/src/llama_tune.dart';
 import 'package:maprisma_core/src/model_hub.dart';
+import 'package:maprisma_core/src/identity.dart';
+import 'package:maprisma_core/src/scan_files.dart';
+import 'package:maprisma_core/src/strata.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'Strata uses only trusted programs inside the terminal installation',
+    () async {
+      final home = Directory.systemTemp.createTempSync();
+      addTearDown(() => home.deleteSync(recursive: true));
+      final facts = StrataFacts(
+        ScanFiles(
+          AppIdentity(
+            environment: {'HOME': home.path, 'PATH': '${home.path}/bin'},
+          ),
+        ),
+      );
+      final bin = Directory('${home.path}/bin')..createSync();
+      final real = File('${facts.dataDir}/terminal/1/bin/strata')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('#!/bin/sh\nexit 1\n');
+      final link = Link('${bin.path}/strata')..createSync(real.path);
+      await Process.run('/usr/bin/chmod', ['700', real.path]);
+      expect(facts.binary(), real.path);
+      await Process.run('/usr/bin/chmod', ['775', real.path]);
+      expect(facts.binary(), isNull);
+      await Process.run('/usr/bin/chmod', ['700', real.path]);
+      await Process.run('/usr/bin/chmod', ['777', real.parent.path]);
+      expect(facts.binary(), isNull);
+      await Process.run('/usr/bin/chmod', ['700', real.parent.path]);
+      link.updateSync('/usr/bin/true');
+      expect(facts.binary(), isNull);
+      link.updateSync('${home.path}/gone');
+      expect(facts.binary(), isNull);
+    },
+  );
+
   test(
     'local probes reject redirection, other paths and nonlocal addresses',
     () async {

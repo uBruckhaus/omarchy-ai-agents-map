@@ -78,6 +78,74 @@ class InstallTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ollama.maintenance_target()
 
+    def repair(self):
+        release, archive = self.fake_release()
+
+        def download(url, destination, *args, **kwargs):
+            destination.parent.mkdir(exist_ok=True)
+            destination.write_bytes(archive.read_bytes())
+
+        with mock.patch.object(ic, "download", download):
+            self.ollama.update(release, ic.Gpu("amd"), lambda *a: None, lambda: False,
+                               reviewed=self.ollama.maintenance_target())
+
+    def test_repairs_keep_one_tracked_backup_and_leave_unrelated_folders(self):
+        folder = self.home / "ollama"
+        self.install(folder, self.home / "models")
+        other = folder / (".previous-" + "a" * 24)
+        other.mkdir()
+        (other / "notes").write_text("mine")
+        for n in range(3):
+            (folder / "current/bin/ollama").write_text(f"version {n}")
+            self.repair()
+            backups = list(folder.glob(".previous-*/bin/ollama"))
+            self.assertEqual([x.read_text() for x in backups], [f"version {n}"])
+        self.assertEqual((other / "notes").read_text(), "mine")
+
+    def test_changed_backup_and_redirected_backup_are_kept(self):
+        folder = self.home / "ollama"
+        self.install(folder, self.home / "models")
+        self.repair()
+        first = next(folder.glob(".previous-*"))
+        (first / "bin/ollama").write_text("modified")
+        self.repair()
+        self.assertEqual((first / "bin/ollama").read_text(), "modified")
+        second = folder / self.ollama.marker(folder)["repair_backup"]["name"]
+        outside = self.home / "outside"
+        second.rename(outside)
+        second.symlink_to(outside, target_is_directory=True)
+        self.repair()
+        self.assertTrue(second.is_symlink())
+        self.assertTrue((outside / "bin/ollama").is_file())
+
+    def test_restart_failure_keeps_the_last_known_backup(self):
+        folder = self.home / "ollama"
+        self.install(folder, self.home / "models")
+        self.repair()
+        backup = self.ollama.marker(folder)["repair_backup"]
+        with mock.patch.object(ic, "_systemctl", side_effect=lambda op, *args: (op != "restart", "failed")):
+            with self.assertRaisesRegex(RuntimeError, "did not start"):
+                self.repair()
+        self.assertEqual(self.ollama.marker(folder)["repair_backup"], backup)
+        self.assertTrue((folder / backup["name"] / "bin/ollama").is_file())
+        self.assertEqual(len(list(folder.glob(".previous-*"))), 2)
+
+    def test_backup_cannot_remove_models_or_escape_the_install_folder(self):
+        folder = self.home / "ollama"
+        self.install(folder, self.home / "models")
+        self.repair()
+        first = next(folder.glob(".previous-*"))
+        with mock.patch.object(self.ollama, "models_folder", return_value=str(first / "bin")):
+            self.repair()
+        self.assertTrue((first / "bin/ollama").exists())
+        mark = self.ollama.marker(folder)
+        outside = self.home / "outside"
+        outside.mkdir()
+        mark["repair_backup"] = {"name": "../outside", "snapshot": ic._repair_snapshot(outside)}
+        self.ollama.write_marker(folder, mark)
+        self.repair()
+        self.assertTrue(outside.is_dir())
+
     def test_install_layout_env_and_service(self):
         folder, models = self.home / "ai/ollama", self.home / "ai/Models"
         self.install(folder, models)

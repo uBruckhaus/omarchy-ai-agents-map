@@ -912,6 +912,32 @@ class Installer:
             raise RuntimeError(f"{path} was not put there by AI Agents Map; nothing was replaced")
         shutil.rmtree(path)
 
+    def _remember_repair(self, folder: Path, backup: str, models: Path | None):
+        """Keep one verified fallback. Never infer ownership from a filename alone."""
+        try:
+            mark = self.marker(folder)
+            if mark is None:
+                return
+            previous = mark.pop("repair_backup", None)
+            snapshot = _repair_snapshot(folder / backup)
+            if snapshot is None:
+                return
+            mark["repair_backup"] = {"name": backup, "snapshot": snapshot}
+            self.write_marker(folder, mark)
+            if not isinstance(previous, dict):
+                return
+            name, expected = previous.get("name"), previous.get("snapshot")
+            if (not isinstance(name, str) or not re.fullmatch(r"\.previous-[0-9a-f]{24}", name)
+                    or name == backup or not isinstance(expected, str)):
+                return
+            old = folder / name
+            if holds(old, models) or _repair_snapshot(old) != expected:
+                return
+            shutil.rmtree(old)
+        except (OSError, RuntimeError):
+            # A locked, moved or unreadable backup must not fail a successful repair.
+            return
+
     def versions(self, folder: Path) -> list[str]:
         """The version folders this app installed here, oldest first. Only names the marker lists (an
         older marker without the list: the current version and folders that hold the program)."""
@@ -994,6 +1020,7 @@ class Installer:
         if not (partial / self.bin_rel).exists():
             raise RuntimeError(f"the download has no {self.bin_rel}")
         version_dir = folder / release.version
+        backup = None
         if maintenance is not None:
             if cancelled():
                 raise Cancelled()
@@ -1008,7 +1035,8 @@ class Installer:
                 try:
                     if not _rename_exchange(fd, partial.name, version_dir.name):
                         raise RuntimeError("Cannot safely exchange versions on this filesystem.")
-                    os.rename(partial.name, f".previous-{secrets.token_hex(12)}", src_dir_fd=fd, dst_dir_fd=fd)
+                    backup = f".previous-{secrets.token_hex(12)}"
+                    os.rename(partial.name, backup, src_dir_fd=fd, dst_dir_fd=fd)
                 finally:
                     os.close(fd)
             else:
@@ -1024,6 +1052,8 @@ class Installer:
                 ok, message = _systemctl("restart", f"{self.service}.service")
                 if not ok:
                     raise RuntimeError(f"installed, but it did not start: {message}")
+            if backup is not None:
+                self._remember_repair(folder, backup, models)
             return
         if self.has_env_file():
             self.write_own(self.env_file, self.env_text(models, gpu), 0o600)
@@ -1141,6 +1171,35 @@ class Installer:
 
     def unconfigure(self):
         """Undo configure() (LM Studio: its desktop entry)."""
+
+
+def _repair_snapshot(root: Path) -> str | None:
+    """Fingerprint a displaced program tree using metadata only, without following links."""
+    digest = hashlib.sha256()
+    pending = [root]
+    device = root.lstat().st_dev
+    count = 0
+    while pending:
+        path = pending.pop()
+        info = path.lstat()
+        if info.st_dev != device or info.st_uid != os.getuid():
+            return None
+        if stat.S_ISDIR(info.st_mode):
+            if info.st_mode & 0o022 or path.is_mount():
+                return None
+            children = []
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    count += 1
+                    if count > 100_000:
+                        return None
+                    children.append(Path(entry.path))
+            pending.extend(sorted(children))
+        elif path == root or not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
+            return None
+        digest.update(os.fsencode(path.relative_to(root)) + b"\0")
+        digest.update(f"{info.st_dev}:{info.st_ino}:{info.st_mode}:{info.st_size}:{info.st_ctime_ns}\n".encode())
+    return digest.hexdigest()
 
 
 def holds(path: Path, models: Path | None) -> bool:

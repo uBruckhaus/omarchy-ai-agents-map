@@ -58,7 +58,11 @@ Use **History → Reset** to remove the reviewed runs for one setup. Temporary O
 can access the selected project. They leave the default CLI profile alone.
 
 **Repair** and **Update** appear for recognized installations. Inspect the target version, build
-and directory. Provider repairs may use a newer release. A lower measured context or physical batch
+and directory. Provider repairs may use a newer release. When a repair replaces the same
+version, it keeps the previous program in a hidden `.previous-…` folder. After a successful
+repair and any required restart, the plugin removes its older recorded backup only if the
+contents still match the saved file metadata and it does not hold your models. Older untracked
+backups and changed folders stay in place. A lower measured context or physical batch
 needs a separate decision in **Advanced**. **Settings → Map** can pause activity on focus loss.
 
 ### Permissions and optional programs

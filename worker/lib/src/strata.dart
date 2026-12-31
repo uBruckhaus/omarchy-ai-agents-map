@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'llama_tune.dart' show trustedTuneProgram;
 import 'provider_scans.dart' show portNumber;
 import 'scan_files.dart';
 
@@ -67,8 +68,8 @@ final class StrataFacts {
     ]) {
       if (candidate == null) continue;
       final real = _resolve(candidate);
-      if (real != null && p.isWithin(root, real) && _executableFile(real)) {
-        return candidate;
+      if (real != null && p.isWithin(root, real) && trustedTuneProgram(real)) {
+        return real;
       }
     }
     return null;

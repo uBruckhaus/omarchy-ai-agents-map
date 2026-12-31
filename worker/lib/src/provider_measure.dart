@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'connect_apply.dart';
 import 'context.dart';
+import 'llama_tune.dart' show trustedTuneProgram;
 import 'model_guard.dart';
 import 'model_hub.dart' show boundedOutput;
 import 'provider_config.dart';
@@ -275,6 +276,8 @@ Future<Map<String, dynamic>> _nativeStrata(
   String name,
   String goal,
 ) async {
+  // Recheck the resolved path after reading the model inventory.
+  if (!trustedTuneProgram(binary)) return _failed;
   final (bytes, ok) = await boundedOutput(
     [
       binary,

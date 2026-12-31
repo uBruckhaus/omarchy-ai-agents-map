@@ -217,8 +217,7 @@ time.sleep(30)
         from install_dialog import reviewed_step
         from harnesses import Way
         ways = [Way("package", packages=(("pacman", "fixture"),))]
-        with mock.patch("shutil.which", return_value="/usr/bin/pacman"), \
-                mock.patch("ai_core.read_bounded_output", side_effect=[(b"fixture", True), (b"", False)]) as query:
+        with mock.patch("ai_core.read_bounded_output", side_effect=[(b"fixture", True), (b"", False)]) as query:
             self.assertEqual(reviewed_step("agent", "pi", ways, "install", "").kind, "package")
             self.assertIsNone(reviewed_step("agent", "pi", ways, "install", "").run)
             self.assertEqual(query.call_args.args[0], ["/usr/bin/pacman", "-Si", "--", "fixture"])
