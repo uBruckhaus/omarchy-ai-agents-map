@@ -85,7 +85,7 @@ For a complete audit, these are all the `subprocess` / `exec` calls outside `tes
 
 | Where | What |
 | --- | --- |
-| `setup_service.py` | Optional trusted Maprisma worker via bounded protocol-2 stdio. One operation per process group, isolated XDG config, cache and state. No apply route. |
+| `setup_service.py` | Bundled SHA-256-pinned local checker (worker/bin/checks.dart) via bounded protocol-2 stdio. One operation per process group, isolated XDG config, cache and state. No apply route. |
 | `setup_details.py` | Fixed GIO launcher or website after a click. Local terminals require a fresh worker model check and VTE with no inherited parent environment. |
 | `provider_trials.py` | One reviewed CLI request on stdin with a fresh working directory, executable identity and time and output limits. |
 | `ai_core.py` `read_bounded_output` | almost every short-lived child (see the table above) |

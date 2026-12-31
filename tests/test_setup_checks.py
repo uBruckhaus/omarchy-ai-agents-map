@@ -128,22 +128,28 @@ class Checks(unittest.TestCase):
             self.assertTrue(service.environment()["XDG_CONFIG_HOME"].startswith(str(self.root)))
             with self.assertRaises(ValueError):
                 service.request("connections.apply", {})
-            with mock.patch.dict(os.environ, {"AI_AGENTS_MAP_CORE": "relative/maprisma-core"}):
-                with self.assertRaises(ValueError):
-                    service.executable()
+            with mock.patch.dict(os.environ, {"AI_AGENTS_MAP_CORE": "/usr/bin/false", "API_TOKEN": "fixture"}):
+                self.assertNotIn("API_TOKEN", service.environment())
+                self.assertEqual(service.executable(), str(service.WORKER))
 
-    def test_protocol_status_and_cancellation(self):
+    def test_modified_worker_and_link_refused(self):
         path = self.root / "maprisma-core"
-        path.write_text("""#!/usr/bin/python3
-import json,sys
-for line in sys.stdin:
-    obj=json.loads(line)
-    response={'task':'test'} if obj['method']=='models.scenarios' else {'state':'done','result':{'entries':[]}}
-    print(json.dumps({'id':obj['id'],'result':response}),flush=True)
-""")
+        path.write_text("#!/bin/sh\nexit 0\n")
         path.chmod(0o700)
-        with mock.patch.dict(os.environ, {"AI_AGENTS_MAP_CORE": str(path), "HOME": str(self.root)}):
-            self.assertEqual(service.request("models.scenarios", {}), {"entries": []})
+        with mock.patch.object(service, "WORKER", path):
+            with self.assertRaises(ValueError):
+                service.executable()
+            path.unlink()
+            path.symlink_to(Path(service.__file__).parent / "worker/maprisma-core")
+            with self.assertRaises(ValueError):
+                service.executable()
+
+    def test_bundled_history_no_desktop_and_cancellation(self):
+        with mock.patch.dict(os.environ, {"HOME": str(self.root), "PATH": "/usr/bin"}, clear=True):
+            params = {"key": "ollama", "agent": "pi", "model": "sample:local"}
+            self.assertEqual(service.request("models.scenarios", params)["entries"], [])
+            with self.assertRaises(ValueError):
+                service.request("models.scenarios", dict(params, path="/tmp"))
             stop = threading.Event()
             stop.set()
             with self.assertRaises(RuntimeError):

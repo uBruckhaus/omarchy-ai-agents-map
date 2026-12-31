@@ -5440,7 +5440,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         ctrl = getattr(self, "projects_ctrl", None)
         projects_active = counts["running"] > 0 or (ctrl is not None and not ctrl.disposed and ctrl.has_active)
         busy = any(pane.running for pane in self.sessions.values()) or bool(self.jobs.active()) \
-            or projects_active             # project agents run on with the window closed (never quit then)
+            or getattr(self, "_setup_busy", False) or projects_active   # project agents run on with the window closed (never quit then)
         if not desktop.stays_in_background() and not busy:
             self.quit()             # other desktops: closing quits, unless agents or downloads still run here
 
@@ -5622,6 +5622,7 @@ def main():
     # Always "AI Agents Map": the core modules take the name from identity.py.
     app = AgentsMap()
     atexit.register(cleanup_pid)
+    atexit.register(app.stop_setup_job)
     # Ending AI Agents Map ends the agents running in it too (and so frees their local LLMs).
     atexit.register(lambda: [pane.stop_now() for pane in getattr(app, "sessions", {}).values()])
     return app.run()

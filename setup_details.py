@@ -58,6 +58,7 @@ class SetupDetails:
 
         def finish(result):
             self._setup_busy = False
+            self._setup_active = None
             if cancel.is_set():
                 return False
             dialog.force_close()
@@ -76,7 +77,16 @@ class SetupDetails:
                 result = error
             GLib.idle_add(finish, result)
 
-        threading.Thread(target=run, daemon=True).start()
+        thread = threading.Thread(target=run, daemon=True)
+        self._setup_active = (cancel, thread)
+        thread.start()
+
+    def stop_setup_job(self):
+        active = getattr(self, "_setup_active", None)
+        if active:
+            cancel, thread = active
+            cancel.set()
+            thread.join(timeout=8)
 
     def setup_buttons(self, box, buttons):
         row = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=False, min_children_per_line=1,
@@ -314,13 +324,19 @@ class SetupDetails:
             if self.sessions[key].running:
                 raise ValueError("Close the existing local session first.")
             self.close_terminal(key)
-        profile = tempfile.TemporaryDirectory(prefix="local-agent-")
+        profile = tempfile.TemporaryDirectory(prefix="local-agent-", ignore_cleanup_errors=True)
         try:
             argv, env = checks.local_session(agent.command, model, Path(profile.name))
             local = SimpleNamespace(command=key, name=f"{agent.name} · Ollama")
+            def cleanup(pane):
+                if pane.stopping:
+                    return True
+                profile.cleanup()
+                return False
+
             def changed(pane):
-                if not pane.running:
-                    profile.cleanup()
+                if not pane.running and cleanup(pane):
+                    GLib.timeout_add(300, cleanup, pane)
                 GLib.idle_add(self.terminal_changed)
             pane = terminal_pane.TerminalPane(local, folder, self.theme.colors, argv=argv, isolated_env=env,
                                                on_back=lambda: self.show_view("main", save=False), on_state=changed)
