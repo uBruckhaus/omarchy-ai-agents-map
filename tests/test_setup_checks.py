@@ -41,6 +41,7 @@ class Checks(unittest.TestCase):
             plan = checks.mise_plan("pi", True)
             self.assertEqual(plan[0][-1], "pi@1.2.3")
             self.assertIn("--force", plan[0])
+            self.assertEqual(plan[4], str(self.root / "mise-data"))
             with mock.patch.object(checks, "program", return_value="/usr/bin/false"):
                 with self.assertRaises(ValueError):
                     checks.mise_plan("pi", True)

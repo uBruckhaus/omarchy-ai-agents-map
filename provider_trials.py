@@ -202,4 +202,4 @@ def mise_plan(command, repair):
         raise ValueError("The mise executable cannot be verified.")
     manager = os.path.realpath(manager)
     argv = [manager, "--yes", "install", "--force", f"{spec}@{version}"] if repair else [manager, "--yes", "upgrade", spec]
-    return argv, str(path), identity(binary), identity(manager)
+    return argv, str(path), identity(binary), identity(manager), str(root)

@@ -115,7 +115,7 @@ class SetupDetails:
             if self.rule_allows("update", "agents", item.command):
                 if checks.mise_plan(item.command, repair) != plan:
                     raise ValueError("The installed program changed. Review it again.")
-                if not desktop.run_in_terminal(plan[0]):
+                if not desktop.run_in_terminal(plan[0], {"MISE_DATA_DIR": plan[4]}):
                     raise ValueError("Cannot open a terminal.")
         self.setup_dialog(("Repair " if repair else "Update ") + item.name,
                           f"{plan[1]}\n\n{shlex.join(plan[0])}", [("Run in terminal", apply)])
