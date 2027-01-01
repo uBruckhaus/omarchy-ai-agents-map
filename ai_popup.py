@@ -113,6 +113,7 @@ from page_parts import PageParts
 from models_page import ModelsPage
 from connect_page import ConnectPage
 from discover_page import DiscoverPage
+import live_agents
 from configure_menu import ConfigureMenu
 from subagents_page import SubagentsPage
 from traffic_page import TrafficPage
@@ -673,6 +674,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.header_more_items = {}
         for key, label, action in (
+                ("live", _("Live agents") + "   Ctrl+Shift+L", lambda: self.to_map_first(lambda: live_agents.live(self))),
+                ("context", _("Context usage"), lambda: self.to_map_first(lambda: live_agents.context(self))),
                 ("discover", "Discover", lambda: self.open_discover()),
                 ("reports", _("Reports"), lambda: None if self.page_name() == "reports"
                  else self.after_leaving(self.open_reports)),
@@ -706,7 +709,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         if child is getattr(self, "header_icon", None) or child is getattr(self, "title_label", None):
             return level < 2
         if child is getattr(self, "header_more", None):
-            return level >= 1
+            return True
         if child is getattr(self, "legend_button", None):
             return getattr(self, "main_tab", "map") == "map" and level < 3
         if any(child is getattr(self, f"{key}_button", None) for key in self.MORE_ITEMS):
@@ -822,9 +825,9 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                     button.set_visible(level == 0)
             more = getattr(self, "header_more", None)
             if more is not None:
-                if level == 0 and more.get_popover() is not None:
-                    more.popdown()                       # an open More menu goes with it
-                more.set_visible(level >= 1)
+                more.set_visible(True)
+                for key in self.MORE_ITEMS:
+                    self.header_more_items[key].set_visible(level >= 1)
             on_map = getattr(self, "main_tab", "map") == "map"
             if getattr(self, "legend_button", None) is not None:
                 self.legend_button.set_visible(on_map and level < 3)
@@ -1881,6 +1884,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
     def show_gpu(self, usage, runtimes):
         gib = gpu_usage.gib
         total = usage.vram_total
+        self.guide_vram = total
         self.gpu_card.group_card.set_visible(False)     # Maprisma has no GPU card over the map
         if total:
             free = max(0, total - usage.vram_used)
@@ -4567,25 +4571,36 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             return
         pane = self.sessions.get(command)
         embedded = pane.pid if pane is not None and pane.running else None
-        outside = list(getattr(self, "agent_outside", {}).get(command) or ())
+        outside = list(getattr(self, "agent_pids", {}).get(command, ()))
         every = [pid for ids in getattr(self, "agent_pids", {}).values() for pid in ids]
 
         def work():
             try:
-                windows = desktop.windows()
+                targets = desktop.terminal_windows()
             except Exception:
-                windows = {}
-            GLib.idle_add(done, agent_terminals.instances(outside, windows, embedded, every))
+                targets = {}
+            windows = {pid: title for pid, (title, address) in targets.items()}
+            found = agent_terminals.instances(outside, windows, embedded, every)
+            for item in found:
+                if item.kind == "window":
+                    item.address = targets[item.window][1]
+            GLib.idle_add(done, found)
 
         def done(found):
-            choices = ([("here", None)] if embedded else []) + [(i.kind, i) for i in found]
+            choices = ([("here", (pane, embedded))] if embedded else []) + [
+                (i.kind, i) for i in found if i.started and (i.kind != "window" or i.address)]
             if not choices:
                 self.toast(_("Its terminal window was not found."), 4)
-            elif len(choices) == 1:
+            elif len(choices) == 1 and len(found) <= 1 and choices[0][0] != "background":
                 self.open_terminal_choice(agent, *choices[0])
             else:
-                area = rect or self.side_map.to_pixels(self.side_map.boxes[f"agent:{command}"])
-                popover = self.context_popover(self.side_map, area)
+                # The agent may be filtered out or on a different tab.
+                box = self.side_map.boxes.get(f"agent:{command}") if self.side_map.get_mapped() else None
+                if box is None:
+                    popover = self.context_popover(self.header_more, (0, 0, 1, 1))
+                else:
+                    area = rect or self.side_map.to_pixels(box)
+                    popover = self.context_popover(self.side_map, area)
                 items = []
                 for kind, instance in choices:
                     label, tip = self.terminal_choice_text(kind, instance)
@@ -4610,13 +4625,22 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
 
     def open_terminal_choice(self, agent, kind: str, instance):
         if kind == "here":
-            self.show_terminal(agent.command)
+            pane, pid = instance
+            if self.sessions.get(agent.command) is pane and pane.running and pane.pid == pid:
+                self.show_terminal(agent.command)
+            else:
+                self.toast(_("Its terminal window was not found."), 4)
             return
 
         def work():
             try:
-                if kind == "window":
-                    shown = desktop.focus_process([instance.pid])
+                current = {}
+                provider_watch.agent_instances([agent.command], pids=current)
+                if (instance.pid not in current.get(agent.command, ()) or not instance.started
+                        or not agent_terminals.alive(instance.pid, instance.started)):
+                    shown = False
+                elif kind == "window":
+                    shown = desktop.focus_terminal(instance)
                 else:                 # a background instance: what it writes, followed in a new terminal
                     harness = harnesses.get(agent.command)
                     form = harness.session_files if harness is not None and harness.session_files else "-"
@@ -4758,8 +4782,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             details.append(self.menu_item(_("Details"), popover, lambda: self.open_agent_status(agent)))
         elif kind == "runtime":
             details.append(self.menu_item(_("Details"), popover, lambda: self.open_runtime_status(ident)))
-        elif kind == "mcp" and any(m.name == ident for m in self.inventory.mcp):
-            details.append(self.menu_item(_("Details"), popover, lambda: self.open_mcp_details(ident)))
+        elif kind == "mcp" and self.details_opener(node_id):
+            details.append(self.menu_item(_("Details"), popover, self.details_opener(node_id)))
             details.append(self.menu_item(_("Remove"), popover, lambda: self.open_mcp_delete(ident),
                                           _("Take it from every agent and from the list")))
         elif kind == "skills" and any(s.path == ident for s in self.inventory.skill_sets):
@@ -4836,8 +4860,10 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             return (lambda: self.open_agent_status(agent)) if agent is not None else None
         if kind == "runtime":
             return lambda: self.open_runtime_status(ident)
-        if kind == "mcp" and any(m.name == ident for m in self.inventory.mcp):
-            return lambda: self.open_mcp_details(ident)
+        if kind == "mcp":
+            server = next((m for m in self.inventory.mcp if m.id == ident), None)
+            if server:
+                return lambda: self.open_mcp_details(server.name, server_id=ident)
         if kind == "skills" and any(s.path == ident for s in self.inventory.skill_sets):
             return lambda: self.open_skills_details(ident)
         return None
@@ -5089,6 +5115,10 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
         if page == "terminal":
             return False          # Esc, Backspace, Ctrl+… belong to the agent
+        if (ctrl and state & Gdk.ModifierType.SHIFT_MASK and keyval in (Gdk.KEY_l, Gdk.KEY_L)
+                and not state & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)):
+            self.to_map_first(lambda: live_agents.live(self))
+            return True
         if ctrl and keyval in (Gdk.KEY_k, Gdk.KEY_K) \
                 and not state & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK):
             self.open_command_palette()

@@ -5,7 +5,7 @@
   "version": "3.1.0",
   "author": "Uwe Bruckhaus",
   "license": "MIT",
-  "description": "Map your coding agents, models, MCP servers and skills on Omarchy. Draw connections, preview changes and undo them. Discover tools by task, check folder access and inspect skill instructions before installing. Follow active jobs from the bar and run local diagnostics on Linux x86-64.",
+  "description": "See which models, MCP servers and skills your coding agents use. Draw connections on the map and preview changes before applying them. Open Live agents to check daily usage or return to a terminal. Try a sample connection in Quick start. For the desktop app, visit maprisma.com.",
   "kinds": [
     "bar-widget"
   ],

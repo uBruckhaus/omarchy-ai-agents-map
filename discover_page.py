@@ -85,6 +85,7 @@ class DiscoverPage:
         self.right = Gtk.ScrolledWindow(child=self.details, hscrollbar_policy=Gtk.PolicyType.NEVER)
         panes.append(self.right)
         label(left, tr("Use a tool to access an app or folder. Choose a skill for reusable instructions."))
+        button(left, tr("Quick start"), self.guide, True)
         line = Gtk.Box(spacing=8)
         left.append(line)
         self.query = Gtk.Entry(placeholder_text=tr("Search"), max_length=100, hexpand=True)
@@ -144,10 +145,80 @@ class DiscoverPage:
             self.selection = None
             self.hint()
             self.layout()
-            self.first_result()
+            self.query.grab_focus()
 
     def first_result(self):
         (self.rows.get_first_child() or self.query).grab_focus()
+
+    def guide(self):
+        """An inert practice connection. Only Inspect leaves the demonstration."""
+        tr, box = self.tr, self.details
+        self.selection = object()
+        self.host.clear_box(box)
+        back = button(box, "‹  " + tr("Results"), self.back)
+        label(box, tr("What do you want to do?"), "am-model-title")
+        keys = list(discover.TASKS)
+        choice = Gtk.DropDown.new_from_strings([tr(discover.TASKS[k][0]) for k in keys])
+        key = discover.goal(self.query.get_text(), tr)
+        if key in keys:
+            choice.set_selected(keys.index(key))
+        box.append(choice)
+        local = Gtk.CheckButton(label=tr("Prefer a local model"), active=True)
+        paid = Gtk.CheckButton(label=tr("Consider paid plans"))
+        box.append(local)
+        box.append(paid)
+        content = column()
+        box.append(content)
+        ram, vram = discover.available_ram(), getattr(self.host, "guide_vram", None)
+
+        def size(n):
+            return f"{n / 2**30:.1f} GiB" if n else tr("Unknown")
+
+        def update(*_):
+            self.host.clear_box(content)
+            paid.set_visible(not local.get_active())
+            key = keys[choice.get_selected()]
+            pick = next(p for p in mcp_catalog.PICKS if p.key == key)
+            label(content, tr("Recommended") + " · " + pick.title, "am-section-heading")
+            label(content, tr(discover.TASKS[key][1]))
+            agent = next((a for a in self.host.agent_list if a.installed and mcp_ctl.supported(a.command)), None)
+            label(content, tr("Agent") + " · " + agent.name if agent else tr("Choose an agent with MCP support in Setup."))
+            if local.get_active():
+                label(content, f"RAM {size(ram)} ({tr('Available')}) · VRAM {size(vram)}")
+                if (vram or 0) >= 8 * 2**30:
+                    route = "Try a 4-bit 7B model with tool support. Check free GPU memory first."
+                elif (ram or 0) >= 6 * 2**30:
+                    route = "Try a small 4-bit 3B model with tool support. Check memory before loading."
+                else:
+                    route = "Check available memory before choosing a small local model with tool support."
+            elif paid.get_active():
+                route = "Use an online model with tool support. Check the price and sharing rules first."
+            else:
+                route = "Check for a free plan with tool support. Review its limits and sharing rules."
+            label(content, tr(route), "am-agent-detail")
+            label(content, tr("Try a sample connection. Nothing is installed or saved."))
+            status = label(content, pick.title + "   →   " + tr("Example agent"))
+            step = 0
+
+            def advance():
+                nonlocal step
+                step = (step + 1) % 3
+                status.set_label((pick.title + "   →   " + tr("Example agent"),
+                                  tr("The example agent will be able to use {0}.").format(pick.title),
+                                  tr("Connected") + " · " + pick.title)[step])
+                sample.get_child().set_label(tr(("Preview", "Connect", "Undo")[step]))
+
+            sample = button(content, tr("Preview"), advance, True)
+            button(content, tr("Discover") + " · " + pick.title,
+                   lambda: self.select(discover.Item("pick", MCP, pick.title, tr(pick.about), pick)))
+
+        choice.connect("notify::selected", update)
+        local.connect("toggled", update)
+        paid.connect("toggled", update)
+        update()
+        self.layout()
+        self.right.get_vadjustment().set_value(0)
+        back.grab_focus()
 
     def hint(self):
         self.host.clear_box(self.details)

@@ -1578,5 +1578,325 @@
     "Meer tonen",
     "Pokaż więcej",
     "Mostrar mais"
+  ],
+  "organize organise organizes organises sort sorts find finds read reads search searches": [
+    "organize organise organizes organises sort sorts find finds read reads search searches",
+    "organisieren organisiert organisiere ordnen ordnet ordne sortieren sortiert sortiere finden findet finde lesen liest lies durchsuchen durchsucht durchsuche",
+    "organizar organiza ordenar ordena buscar busca encontrar encuentra leer lee",
+    "organiser organise trier trie trouver trouve lire lis chercher cherche classer classe",
+    "organizzare organizza ordinare ordina cercare cerca trovare trova leggere leggi",
+    "organiseren organiseert organiseer ordenen ordent orden sorteren sorteert sorteer vinden vindt vind lezen leest lees zoeken zoekt zoek",
+    "uporządkuj uporządkować uporządkuje posortuj posortować posortuje znajdź znaleźć znajdzie czytaj czytać przeczytaj przeszukaj",
+    "organizar organiza organize ordenar ordena ordene buscar busca busque encontrar encontra encontre ler leia"
+  ],
+  "files file document documents folder folders invoice invoices receipt receipts pdf pdfs": [
+    "files file document documents folder folders invoice invoices receipt receipts pdf pdfs",
+    "datei dateien dokument dokumente dokumenten ordner ordnern rechnung rechnungen beleg belege pdf pdfs",
+    "archivo archivos documento documentos carpeta carpetas factura facturas recibo recibos pdf pdfs",
+    "fichier fichiers document documents dossier dossiers facture factures reçu reçus pdf pdfs",
+    "file documento documenti cartella cartelle fattura fatture ricevuta ricevute pdf",
+    "bestand bestanden document documenten map mappen factuur facturen bon bonnen pdf pdfs",
+    "plik pliki plików dokument dokumenty dokumentów folder foldery folderów faktura faktury faktur rachunki pdf",
+    "arquivo arquivos documento documentos pasta pastas fatura faturas recibo recibos pdf pdfs"
+  ],
+  "check show review compare inspect": [
+    "check show review compare inspect",
+    "prüfen prüfe prüft zeigen zeige überprüfen überprüfe vergleichen vergleiche",
+    "revisar revisa comprobar comprueba mostrar muestra comparar compara",
+    "examiner examine vérifier vérifie montrer montre comparer compare",
+    "esaminare esamina verificare verifica mostrare mostra confrontare confronta",
+    "controleren controleer tonen toon vergelijken vergelijk bekijken bekijk",
+    "sprawdź sprawdzić pokaż pokazać porównaj porównać przejrzyj",
+    "revisar revise verificar verifique mostrar mostre comparar compare"
+  ],
+  "commit commits repository repositories diffs branches": [
+    "commit commits repository repositories diffs branches",
+    "commit commits repository repositories änderungen zweige",
+    "commit commits repositorio repositorios cambios ramas",
+    "commit commits dépôt dépôts modifications branches",
+    "commit repository modifiche rami",
+    "commit commits repository repositories wijzigingen branches",
+    "commit commity repozytorium repozytoria zmiany gałęzie",
+    "commit commits repositório repositórios alterações ramificações"
+  ],
+  "remember remembers recall save store": [
+    "remember remembers recall save store",
+    "merken merke merkt erinnern speichere speichern",
+    "recordar recuerda guardar guarda",
+    "retenir retiens mémoriser mémorise enregistrer enregistre",
+    "ricordare ricorda salvare salva",
+    "onthouden onthoudt onthoud bewaren bewaar",
+    "zapamiętaj zapamiętać zapisz zapisać",
+    "lembrar lembre guardar guarde salvar salve"
+  ],
+  "facts preferences details notes": [
+    "facts preferences details notes",
+    "fakten vorlieben einstellungen details notizen",
+    "datos preferencias detalles notas",
+    "faits préférences détails notes",
+    "fatti preferenze dettagli note",
+    "feiten voorkeuren details notities",
+    "fakty preferencje szczegóły notatki",
+    "fatos preferências detalhes notas"
+  ],
+  "Unknown": [
+    "Unknown",
+    "Unbekannt",
+    "Desconocido",
+    "Inconnu",
+    "Sconosciuto",
+    "Onbekend",
+    "Nieznany",
+    "Desconhecido"
+  ],
+  "Use an online model with tool support. Check the price and sharing rules first.": [
+    "Use an online model with tool support. Check the price and sharing rules first.",
+    "Nutze ein Online-Modell mit Werkzeugunterstützung. Prüfe vorher Kosten und Datenfreigaben.",
+    "Usa un modelo en línea compatible con herramientas. Revisa el precio y las reglas de uso compartido.",
+    "Utilisez un modèle en ligne compatible avec les outils. Vérifiez le prix et les règles de partage.",
+    "Usa un modello online che supporti gli strumenti. Verifica prima il prezzo e le regole di condivisione.",
+    "Gebruik een onlinemodel met ondersteuning voor tools. Controleer eerst de prijs en de regels voor het delen van gegevens.",
+    "Użyj modelu online z obsługą narzędzi. Sprawdź najpierw cenę i zasady udostępniania.",
+    "Use um modelo online compatível com ferramentas. Confira o preço e as regras de compartilhamento."
+  ],
+  "Check for a free plan with tool support. Review its limits and sharing rules.": [
+    "Check for a free plan with tool support. Review its limits and sharing rules.",
+    "Suche einen kostenlosen Tarif mit Werkzeugunterstützung. Prüfe Limits und Datenfreigaben.",
+    "Busca un plan gratuito compatible con herramientas. Revisa sus límites y reglas de uso compartido.",
+    "Cherchez une offre gratuite compatible avec les outils. Vérifiez ses limites et règles de partage.",
+    "Cerca un piano gratuito che supporti gli strumenti. Verifica i limiti e le regole di condivisione.",
+    "Zoek een gratis abonnement met ondersteuning voor tools. Controleer de limieten en regels voor het delen van gegevens.",
+    "Poszukaj darmowego planu z obsługą narzędzi. Sprawdź limity i zasady udostępniania.",
+    "Procure um plano gratuito compatível com ferramentas. Confira os limites e as regras de compartilhamento."
+  ],
+  "Try a 4-bit 7B model with tool support. Check free GPU memory first.": [
+    "Try a 4-bit 7B model with tool support. Check free GPU memory first.",
+    "Probiere ein 7B-Modell mit 4 Bit und Werkzeugunterstützung. Prüfe zuerst den freien GPU-Speicher.",
+    "Prueba un modelo 7B de 4 bits compatible con herramientas. Comprueba primero la memoria libre de la GPU.",
+    "Essayez un modèle 7B en 4 bits compatible avec les outils. Vérifiez d’abord la mémoire GPU libre.",
+    "Prova un modello 7B a 4 bit che supporti gli strumenti. Controlla prima la memoria GPU libera.",
+    "Probeer een 7B-model in 4 bits met ondersteuning voor tools. Controleer eerst het vrije GPU-geheugen.",
+    "Wypróbuj 4-bitowy model 7B z obsługą narzędzi. Najpierw sprawdź wolną pamięć GPU.",
+    "Experimente um modelo 7B de 4 bits compatível com ferramentas. Confira antes a memória livre da GPU."
+  ],
+  "Try a small 4-bit 3B model with tool support. Check memory before loading.": [
+    "Try a small 4-bit 3B model with tool support. Check memory before loading.",
+    "Probiere ein kleines 3B-Modell mit 4 Bit und Werkzeugunterstützung. Prüfe vor dem Laden den Speicher.",
+    "Prueba un modelo 3B de 4 bits compatible con herramientas. Comprueba la memoria antes de cargarlo.",
+    "Essayez un petit modèle 3B en 4 bits compatible avec les outils. Vérifiez la mémoire avant le chargement.",
+    "Prova un piccolo modello 3B a 4 bit che supporti gli strumenti. Verifica la memoria prima del caricamento.",
+    "Probeer een klein 3B-model in 4 bits met ondersteuning voor tools. Controleer het geheugen vóór het laden.",
+    "Wypróbuj mały 4-bitowy model 3B z obsługą narzędzi. Przed załadowaniem sprawdź pamięć.",
+    "Experimente um modelo 3B de 4 bits compatível com ferramentas. Confira a memória antes de carregar."
+  ],
+  "Check available memory before choosing a small local model with tool support.": [
+    "Check available memory before choosing a small local model with tool support.",
+    "Prüfe den verfügbaren Speicher, bevor du ein kleines lokales Modell mit Werkzeugunterstützung wählst.",
+    "Comprueba la memoria disponible antes de elegir un modelo local pequeño compatible con herramientas.",
+    "Vérifiez la mémoire disponible avant de choisir un petit modèle local compatible avec les outils.",
+    "Verifica la memoria disponibile prima di scegliere un piccolo modello locale che supporti gli strumenti.",
+    "Controleer het beschikbare geheugen voordat je een klein lokaal model met ondersteuning voor tools kiest.",
+    "Sprawdź dostępną pamięć przed wyborem małego modelu lokalnego z obsługą narzędzi.",
+    "Confira a memória disponível antes de escolher um modelo local pequeno compatível com ferramentas."
+  ],
+  "Start with one read-only folder.": [
+    "Start with one read-only folder.",
+    "Beginne mit einem einzigen Ordner mit Lesezugriff.",
+    "Empieza con una sola carpeta de solo lectura.",
+    "Commencez par un seul dossier en lecture seule.",
+    "Inizia con una sola cartella in sola lettura.",
+    "Begin met één map met alleen leestoegang.",
+    "Zacznij od jednego folderu tylko do odczytu.",
+    "Comece com uma única pasta somente para leitura."
+  ],
+  "Git can change the repository. Review each command.": [
+    "Git can change the repository. Review each command.",
+    "Git kann das Repository ändern. Prüfe jeden Befehl.",
+    "Git puede cambiar el repositorio. Revisa cada comando.",
+    "Git peut modifier le dépôt. Vérifiez chaque commande.",
+    "Git può modificare il repository. Controlla ogni comando.",
+    "Git kan de repository wijzigen. Controleer elke opdracht.",
+    "Git może zmienić repozytorium. Sprawdź każde polecenie.",
+    "O Git pode alterar o repositório. Revise cada comando."
+  ],
+  "Memory saves facts locally. Leave out secrets.": [
+    "Memory saves facts locally. Leave out secrets.",
+    "Memory speichert Fakten lokal. Lass vertrauliche Daten weg.",
+    "Memory guarda datos localmente. Omite la información confidencial.",
+    "Memory enregistre des données localement. Évitez les informations confidentielles.",
+    "Memory salva i dati in locale. Evita informazioni riservate.",
+    "Memory slaat gegevens lokaal op. Laat vertrouwelijke informatie weg.",
+    "Memory zapisuje dane lokalnie. Pomiń poufne informacje.",
+    "O Memory salva dados localmente. Omita informações confidenciais."
+  ],
+  "Choose an agent with MCP support in Setup.": [
+    "Choose an agent with MCP support in Setup.",
+    "Wähle in der Einrichtung einen Agenten mit MCP-Unterstützung.",
+    "Elige un agente compatible con MCP en Configuración.",
+    "Dans la configuration, choisissez un agent compatible avec MCP.",
+    "Nella configurazione scegli un agente che supporti MCP.",
+    "Kies bij de configuratie een agent die MCP ondersteunt.",
+    "W konfiguracji wybierz agenta obsługującego MCP.",
+    "Na configuração, escolha um agente compatível com MCP."
+  ],
+  "Agent": [
+    "Agent",
+    "Agent",
+    "Agente",
+    "Agent",
+    "Agente",
+    "Agent",
+    "Agent",
+    "Agente"
+  ],
+  "Available": [
+    "Available",
+    "Verfügbar",
+    "Disponibles",
+    "Disponibles",
+    "Disponibili",
+    "Beschikbaar",
+    "Dostępne",
+    "Disponíveis"
+  ],
+  "Check the model endpoint and tool permissions before sharing data.": [
+    "Check the model endpoint and tool permissions before sharing data.",
+    "Prüfe die Modelladresse und Werkzeugrechte, bevor du Daten freigibst.",
+    "Revisa la dirección del modelo y los permisos de las herramientas antes de compartir datos.",
+    "Vérifiez l’adresse du modèle et les autorisations des outils avant de partager des données.",
+    "Controlla l’indirizzo del modello e i permessi degli strumenti prima di condividere dati.",
+    "Controleer het modeladres en de toolrechten voordat je gegevens deelt.",
+    "Przed udostępnieniem danych sprawdź adres modelu i uprawnienia narzędzi.",
+    "Verifique o endereço do modelo e as permissões das ferramentas antes de compartilhar dados."
+  ],
+  "Connect": [
+    "Connect",
+    "Verbinden",
+    "Conectar",
+    "Connecter",
+    "Collega",
+    "Verbinden",
+    "Połącz",
+    "Ligar"
+  ],
+  "Try a sample connection. Nothing is installed or saved.": [
+    "Try a sample connection. Nothing is installed or saved.",
+    "Teste eine Beispielverbindung. Nichts wird installiert oder gespeichert.",
+    "Prueba una conexión de ejemplo. No se instala ni se guarda nada.",
+    "Essayez une connexion fictive. Rien ne sera installé ni enregistré.",
+    "Prova una connessione di esempio. Non verrà installato o salvato nulla.",
+    "Probeer een voorbeeldverbinding. Er wordt niets geïnstalleerd of opgeslagen.",
+    "Wypróbuj przykładowe połączenie. Nic nie zostanie zainstalowane ani zapisane.",
+    "Experimente uma conexão de exemplo. Nada será instalado ou salvo."
+  ],
+  "Example agent": [
+    "Example agent",
+    "Beispielagent",
+    "Agente de ejemplo",
+    "Agent fictif",
+    "Agente di esempio",
+    "Voorbeeldagent",
+    "Przykładowy agent",
+    "Agente de exemplo"
+  ],
+  "The example agent will be able to use {0}.": [
+    "The example agent will be able to use {0}.",
+    "Der Beispielagent kann dann {0} verwenden.",
+    "El agente de ejemplo podrá usar {0}.",
+    "L’agent fictif pourra utiliser {0}.",
+    "L’agente di esempio potrà usare {0}.",
+    "De voorbeeldagent kan dan {0} gebruiken.",
+    "Przykładowy agent będzie mógł używać {0}.",
+    "O agente de exemplo poderá usar {0}."
+  ],
+  "Quick start": [
+    "Quick start",
+    "Schnellstart",
+    "Inicio rápido",
+    "Démarrage rapide",
+    "Avvio rapido",
+    "Snelstart",
+    "Szybki start",
+    "Início rápido"
+  ],
+  "What do you want to do?": [
+    "What do you want to do?",
+    "Was möchtest du tun?",
+    "¿Qué quieres hacer?",
+    "Que souhaitez-vous faire ?",
+    "Cosa vuoi fare?",
+    "Wat wil je doen?",
+    "Co chcesz zrobić?",
+    "O que queres fazer?"
+  ],
+  "Organize my documents": [
+    "Organize my documents",
+    "Meine Dokumente sortieren",
+    "Organizar mis documentos",
+    "Organiser mes documents",
+    "Organizzare i miei documenti",
+    "Mijn documenten ordenen",
+    "Uporządkuj moje dokumenty",
+    "Organizar meus documentos"
+  ],
+  "Review commits": [
+    "Review commits",
+    "Commits prüfen",
+    "Revisar commits",
+    "Examiner les commits",
+    "Esaminare i commit",
+    "Commits controleren",
+    "Sprawdź commity",
+    "Revisar commits"
+  ],
+  "Remember my preferences": [
+    "Remember my preferences",
+    "Meine Vorlieben merken",
+    "Recordar mis preferencias",
+    "Retenir mes préférences",
+    "Ricordare le mie preferenze",
+    "Mijn voorkeuren onthouden",
+    "Zapamiętaj moje preferencje",
+    "Lembrar minhas preferências"
+  ],
+  "Prefer a local model": [
+    "Prefer a local model",
+    "Lokales Modell bevorzugen",
+    "Preferir un modelo local",
+    "Privilégier un modèle local",
+    "Preferisci un modello locale",
+    "Voorkeur voor een lokaal model",
+    "Preferuj model lokalny",
+    "Preferir um modelo local"
+  ],
+  "Consider paid plans": [
+    "Consider paid plans",
+    "Bezahlte Tarife einbeziehen",
+    "Incluir planes de pago",
+    "Inclure les forfaits payants",
+    "Includi piani a pagamento",
+    "Betaalde abonnementen meenemen",
+    "Uwzględnij płatne plany",
+    "Incluir planos pagos"
+  ],
+  "Close": [
+    "Close",
+    "Schließen",
+    "Cerrar",
+    "Fermer",
+    "Chiudi",
+    "Sluiten",
+    "Zamknij",
+    "Fechar"
+  ],
+  "Setup": [
+    "Setup",
+    "Setup",
+    "Configuración",
+    "Configuration",
+    "Setup",
+    "Setup",
+    "Konfiguracja",
+    "Configuração"
   ]
 }

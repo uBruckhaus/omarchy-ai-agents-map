@@ -210,16 +210,45 @@ def _parent(pid: int) -> int:
         return 0
 
 
+def terminal_windows() -> dict:
+    """Keep ambiguous terminals in the ancestry lookup, but never make them focusable."""
+    result = {}
+    for c in _clients():
+        pid = c.get("pid")
+        if type(pid) is not int or pid <= 1:
+            continue
+        address = str(c.get("address", ""))
+        if pid in result or not c.get("mapped") or c.get("hidden") or not re.fullmatch(r"0x[1-9a-fA-F][0-9a-fA-F]{0,15}", address):
+            address = ""
+        result[pid] = (str(c.get("title") or "")[:200], address)
+    return result
+
+
+def focus_terminal(instance) -> bool:
+    """Check both ends again after the user chose from the menu."""
+    import agent_terminals
+    clients = terminal_windows()
+    address = clients.get(instance.window, ("", ""))[1]
+    if not address or address != instance.address or not instance.started:
+        return False
+    chain = agent_terminals.ancestors(instance.pid)
+    nearest = next((pid for pid in chain if pid in clients), None)
+    if (nearest != instance.window or not agent_terminals.on_terminal(instance.pid)
+            or not agent_terminals.alive(instance.pid, instance.started)):
+        return False
+    return _dispatch(f'hl.dsp.focus({{ window = "address:{address}" }})')
+
+
 def focus_process(pids: list[int]) -> bool:
-    """Bring the window of one of these programs to the front: the window whose process is
-    the program or one of its parents (the terminal a TUI runs in), switching workspaces."""
-    windows = {c.get("pid") for c in _clients() if isinstance(c.get("pid"), int)}
+    """For clients such as herdr, refuse a shared or hidden terminal."""
+    windows = terminal_windows()
     for pid in pids[:20]:
         for _step in range(32):
             if pid <= 1:
                 break
             if pid in windows:
-                return _dispatch(f'hl.dsp.focus({{ window = "pid:{int(pid)}" }})')
+                address = windows[pid][1]
+                return bool(address) and _dispatch(f'hl.dsp.focus({{ window = "address:{address}" }})')
             pid = _parent(pid)
     return False
 

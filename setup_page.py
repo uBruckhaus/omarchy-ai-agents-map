@@ -511,12 +511,12 @@ class SetupPage:
                 self.scan_folder_row(box, "mcp")
             flow = self.setup_flow()
             for server in sorted(servers, key=lambda s: s.name.lower()):
-                node_id = f"mcp:{server.name}"
+                node_id = f"mcp:{server.id}"
                 users = ", ".join(names.get(a, a) for a in server.agents) or _("not used by any agent")
                 name = server.name.lower()
                 icon = MCP_GLYPHS.get(name) or next((g for k, g in MCP_GROUP_GLYPHS.items() if k in name), "app")
-                flow.append(self.item_card(node_id, glyph(icon), server.name, users,
-                                           lambda n=server.name: self.open_mcp_details(n), update=updates.get(node_id),
+                flow.append(self.item_card(node_id, glyph(icon), server.id, users,
+                                           lambda s=server: self.open_mcp_details(s.name, s.id), update=updates.get(node_id),
                                            dim=not server.agents))
             flow.append(self.add_tile(_("Add MCP server"), _("{0} new on this PC").format(len(new_mcp)) if new_mcp
                                       else _("Recommended, registry, this PC"), "app", self.open_add_mcp))

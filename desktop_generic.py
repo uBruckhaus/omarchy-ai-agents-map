@@ -166,6 +166,16 @@ def focus_process(pids: list[int]) -> bool:
     return hypr is not None and hypr.focus_process(pids)
 
 
+def terminal_windows() -> dict:
+    hypr = _hyprland()
+    return hypr.terminal_windows() if hypr is not None else {}
+
+
+def focus_terminal(instance) -> bool:
+    hypr = _hyprland()
+    return hypr is not None and hypr.focus_terminal(instance)
+
+
 def windows() -> dict:
     """Under Hyprland its windows; other desktops do not tell (Wayland)."""
     hypr = _hyprland()

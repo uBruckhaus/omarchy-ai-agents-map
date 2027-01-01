@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import json
 import locale
+import re
 from pathlib import Path
 
 import acp_detection
@@ -12,7 +13,40 @@ import skills_web
 LANGS = ("en", "de", "es", "fr", "it", "nl", "pl", "pt")
 WORDS = "invoices receipts bills documents folders PDFs"
 TEXT = json.loads((Path(__file__).parent / "data/discover.json").read_text(encoding="utf-8"))
-INVOICES = {term.casefold() for term in TEXT["invoices"]}
+TASKS = {
+    "filesystem": ("Organize my documents", "Start with one read-only folder.",
+                   "organize organise organizes organises sort sorts find finds read reads search searches",
+                   "files file document documents folder folders invoice invoices receipt receipts pdf pdfs"),
+    "git": ("Review commits", "Git can change the repository. Review each command.",
+            "check show review compare inspect", "commit commits repository repositories diffs branches"),
+    "memory": ("Remember my preferences", "Memory saves facts locally. Leave out secrets.",
+               "remember remembers recall save store", "facts preferences details notes"),
+}
+
+
+def words(text):
+    return re.findall(r"[^\W_]+", text.casefold())
+
+
+def goal(query, tr):
+    tokens = set(words(query))
+    if len(tokens) < 2 or len(query) > 300:
+        return None
+
+    def matches(example, warning, actions, objects):
+        return words(query) == words(tr(example)) or all(
+            tokens.intersection(words(v + " " + tr(v))) for v in (actions, objects))
+
+    goals = [key for key, task in TASKS.items() if matches(*task)]
+    return goals[0] if len(goals) == 1 else None
+
+
+def available_ram():
+    try:
+        with open("/proc/meminfo") as info:
+            return next(int(line.split()[1]) * 1024 for line in info if line.startswith("MemAvailable:"))
+    except (OSError, StopIteration, ValueError, IndexError):
+        return None
 
 
 def language():
@@ -52,7 +86,13 @@ class Item:
         if where == "Online":
             return False
         text = " ".join((self.title, self.about, self.keywords, self.kind, tr(self.kind))).casefold()
-        return all((word in text.split() if self.source == "pick" and word in INVOICES else word in text) for word in query.casefold().split())
+        if self.source != "pick":
+            return all(word in text for word in query.casefold().split())
+        if self.data.key == goal(query, tr):
+            return True
+        terms = words(text)
+        parts = words(query)
+        return not query.strip() or bool(parts) and all(any(t.startswith(p) for t in terms) for p in parts)
 
 
 MCP, SKILLS, ACP = "MCP servers", "Skills", "Editor links · ACP"

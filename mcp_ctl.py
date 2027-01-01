@@ -443,7 +443,7 @@ def _secrets(entry: dict) -> list:
 
 
 def plan(agent: str, name: str, sources=(), remove: bool = False, entry: dict | None = None,
-         library_key: str | None = None) -> connect.Plan:
+         library_key: str | None = None, expected: str | None = None) -> connect.Plan:
     """Add server `name` to `agent` — copied from the first of `sources` that
     has it, or `entry` (a normal() entry: a new server), else the list's entry
     under `library_key` (the name by default) — or remove it.
@@ -469,6 +469,8 @@ def plan(agent: str, name: str, sources=(), remove: bool = False, entry: dict | 
         result.secrets = _secrets(entry)
         assert _source is not None      # the agent that has it, or "library"
         result.source = _source
+    if expected and (identity_hash(own if remove else entry) != expected or (result.connected and not remove)):
+        raise ValueError("Connection changed. Refresh the map.")
     spec = _spec(agent)
     if spec is not None and spec.format == "claude":
         # Never through `claude mcp add-json`: other accounts can read argv in

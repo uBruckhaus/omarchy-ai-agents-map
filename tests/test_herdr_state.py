@@ -95,11 +95,11 @@ class HerdrTest(unittest.TestCase):
     def test_terminal_found_through_its_parents(self):
         import desktop_omarchy
         parents = {500: 400, 400: 300, 300: 1}
-        with mock.patch.object(desktop_omarchy, "_clients", return_value=[{"pid": 300}, {"pid": 7}]), \
+        with mock.patch.object(desktop_omarchy, "_clients", return_value=[{"pid": 300, "mapped": True, "address": "0xabc"}, {"pid": 7}]), \
                 mock.patch.object(desktop_omarchy, "_parent", side_effect=lambda pid: parents.get(pid, 0)), \
                 mock.patch.object(desktop_omarchy, "_dispatch", return_value=True) as dispatch:
             self.assertTrue(desktop_omarchy.focus_process([500]))
-            self.assertEqual(dispatch.call_args.args[0], 'hl.dsp.focus({ window = "pid:300" })')
+            self.assertEqual(dispatch.call_args.args[0], 'hl.dsp.focus({ window = "address:0xabc" })')
             dispatch.reset_mock()
             self.assertFalse(desktop_omarchy.focus_process([999]))
             dispatch.assert_not_called()

@@ -31,6 +31,7 @@ class Instance:
     window: int = 0          # the window's process (its terminal), for "window"
     title: str = ""          # the window's title
     cwd: str = ""            # the instance's working folder
+    address: str = ""        # exact compositor window at selection time
     started: float = 0.0     # when it was started (seconds since the epoch), 0 = unknown
 
 

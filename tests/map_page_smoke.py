@@ -202,3 +202,57 @@ for query in ("invoices", "Rechnungen"):
 assert app.on_key(None, Gdk.KEY_Escape, 0, 0)
 assert app.page_name() == "main"
 print("DISCOVER OK")
+
+# Exercise the narrow single-pane guide. Nothing in the practice flow may call a real action.
+from unittest.mock import patch
+import discover as catalog
+resize(app, 420)
+discover.open()
+with patch.object(catalog, "available_ram", return_value=None), \
+        patch("netfetch.fetch", side_effect=AssertionError("network")) as network, \
+        patch("connect.apply", side_effect=AssertionError("write")) as apply:
+    app.guide_vram = None
+    discover.query.set_text("Review commits")
+    discover.guide()
+    spin(0.25)
+    assert "RAM Unknown (Available) · VRAM Unknown" in texts(discover.details)
+    assert not discover.left.get_visible()
+    for caption in ("Preview", "Connect", "Undo", "Discover · Git"):
+        next(b for b in buttons(discover.details) if caption in texts(b)).emit("clicked")
+        spin(0.1)
+    assert app.on_key(None, Gdk.KEY_Escape, 0, 0)
+    spin(0.2)
+    assert discover.query.get_text() == "Review commits"
+    assert app.window.get_focus().is_ancestor(discover.query)
+    network.assert_not_called()
+    apply.assert_not_called()
+print("GUIDE OK")
+
+# Open through the actual shortcut. A cancelled review cannot start a login or save a key.
+import agents
+import agent_details
+from gi.repository import Adw
+app.show_page("main")
+app.agent_list = [agents.Agent("codex", "Codex", "", installed=True)]
+app.agent_infos = {"codex": agent_details.Details(plan="Sample plan", today_prompts=5)}
+app.running = {"codex": ["example"]}
+app.working_agents = {"codex"}
+app.tab_decided = True
+app.map_stale = False
+app.set_main_tab("map")
+with patch.object(app, "run_sign_in") as login, patch.object(app, "ask_key") as key_entry:
+    assert app.on_key(None, Gdk.KEY_L, 0, Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)
+    spin(0.6)
+    live = app.window.get_visible_dialog()
+    assert live and live.get_title() == "Live agents"
+    assert "Terminal" in texts(live)
+    assert any("Sample plan" in text and "5 prompts" in text for text in texts(live))
+    next(b for b in buttons(live) if "Sign in…" in texts(b)).emit("clicked")
+    spin(0.8)
+    review = app.window.get_visible_dialog()
+    assert isinstance(review, Adw.AlertDialog)
+    review.close()
+    spin(0.5)
+    login.assert_not_called()
+    key_entry.assert_not_called()
+print("LIVE OK")

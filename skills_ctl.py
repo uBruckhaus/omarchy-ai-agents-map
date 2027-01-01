@@ -25,6 +25,7 @@ import agent_profiles
 import ai_core
 import connect
 import harnesses
+import scan_budget
 
 HOME = Path.home()
 SHARED = "~/.agents/skills"
@@ -225,10 +226,56 @@ def _settings_change(agent: str, folder: str, remove: bool) -> list:
 def description(skill: Path, limit: int = 16 * 1024) -> str:
     """The description from a SKILL.md's front matter (folded or plain), shortened."""
     try:
-        with open(skill / "SKILL.md", encoding="utf-8", errors="replace") as handle:
-            text = handle.read(limit)
+        text = ai_core.read_head(skill / "SKILL.md", limit).decode("utf-8", "replace")
     except OSError:
         return ""
+    return _description(text)
+
+
+def member_metadata(group):
+    """Keep category paths even for two skills with the same basename."""
+    root = expand(group.path)
+    expected = set(group.skills)
+    budget = scan_budget.Budget(visits=2048, seconds=1)
+    rows, seen = [], set()
+    partial = False
+
+    def visit(folder):
+        nonlocal partial
+        try:
+            entries = budget.entries(folder, 2049)
+        except OSError:
+            partial = True
+            return
+        for path in entries:
+            if len(rows) >= 100:
+                partial = True
+                return
+            if path.name.startswith(".") or not path.is_dir():
+                continue
+            file = path / "SKILL.md"
+            if not file.is_file():
+                if folder == root and not path.is_symlink():
+                    visit(path)
+                continue
+            if path.name not in expected:
+                continue
+            try:
+                content = ai_core.read_head(file, 16385)
+                length = file.stat().st_size
+            except OSError:
+                partial = True
+                continue
+            desc = _description(content[:16384].decode("utf-8", "replace"))
+            partial |= not desc or desc.endswith("…") or len(content) > 16384
+            rows.append((path.relative_to(root).as_posix(), desc, length))
+            seen.add(path.name)
+
+    visit(root)
+    return rows, partial or budget.stopped or seen != expected
+
+
+def _description(text):
     front = re.match(r"^---\s*\n(.*?)\n---", text, re.DOTALL)
     if front is None:
         return ""

@@ -40,6 +40,17 @@ class McpTest(unittest.TestCase):
         connect.apply(result, self.home / "backups")
         return result
 
+    def test_variant_review_rejects_changed_source_or_destination(self):
+        expected = mcp_ctl.identity_hash(PI["mcpServers"]["photocraft"])
+        plan = mcp_ctl.plan("codex", "photocraft", ["pi"], expected=expected)
+        self.assertIn("photocraft-cli", plan.diff())
+        self.assertFalse(plan.changes[0].path.exists())
+        with self.assertRaises(ValueError):
+            mcp_ctl.plan("codex", "photocraft", ["pi"], expected="other")
+        with self.assertRaises(ValueError):
+            mcp_ctl.plan("pi", "photocraft", remove=True, expected="other")
+        self.assertIn("photocraft", mcp_ctl.raw_entries("pi"))
+
     def test_every_format_round_trips(self):
         for agent in ("hermes", "codex", "opencode", "gemini", "copilot", "cursor-agent", "crush", "grok", "omp",
                       "muse", "openclaw"):

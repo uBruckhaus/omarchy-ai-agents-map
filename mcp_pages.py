@@ -62,7 +62,7 @@ class McpPages:
             return
         if self.page_name() != "mcp":
             self.mcp_from = self.view if self.page_name() in ai_core.VIEWS else "main"
-        self.mcp_title.set_label(_("MCP server {0}").format(name).upper())
+        self.mcp_title.set_label(_("MCP server {0}").format(server.id).upper())
         body = self.mcp_body
         while (child := body.get_first_child()) is not None:
             body.remove(child)
@@ -85,7 +85,7 @@ class McpPages:
                       + _("draw a line from the agent to this box on the map to add it."))
         self.mcp_skills_section(body, server)
         self.mcp_tools_section(body, server)
-        self.mcp_showing = name
+        self.mcp_showing = server.id
         self.show_page("mcp")
         self.update_header()
 
@@ -152,12 +152,11 @@ class McpPages:
             self.section_heading(body, _("Not set up"))
             self.note(body, ", ".join(missing) + " · "
                       + _("draw a line from the agent to this box on the map to add it."))
-        self.section_heading(body, ngettext("1 skill", "{0} skills", len(skill_set.skills))
-                              .format(len(skill_set.skills)))
-        folder = skills_ctl.expand(path)
-        located = {p.name: p for p in skills_ctl.skills_of(folder)}
-        self.detail_grid(body, [(name, (skills_ctl.description(located[name]) if name in located else "") or "—", "")
-                                for name in skill_set.skills])
+        rows, partial = skills_ctl.member_metadata(skill_set)
+        self.section_heading(body, ngettext("1 skill", "{0} skills", len(rows)).format(len(rows)))
+        self.detail_grid(body, [(name, desc or "—", "") for name, desc, length in rows])
+        if partial:
+            self.note(body, _("Partial"))
         self.show_page("mcp")
         self.update_header()
 
@@ -178,7 +177,7 @@ class McpPages:
         if not folders:
             return
         self.section_heading(body, _("Skills for this server"))
-        tools = mcp_tools.cached(server.name)
+        tools = mcp_tools.for_server(server)
         texts = {"current": _("Matches the server's tools as last asked."),
                  "changed": _("The server's tools changed since the skill was updated: update it."),
                  "unknown": _("Not compared with the server's tools yet.")}
@@ -226,22 +225,23 @@ class McpPages:
         entry = None
         for command in server.agents:
             entry = mcp_ctl.normal(mcp_ctl.raw_entries(command).get(name))
-            if entry is not None:
+            if entry is not None and mcp_ctl.identity_hash(entry) == server.identity:
                 break
+            entry = None
         if entry is None or str(file) in self.updating_skills:
             return
         installed = self.installed_commands()
 
         def say(text):
             self.updating_skills[str(file)] = text
-            if self.page_name() == "mcp" and getattr(self, "mcp_showing", None) == name:
-                self.open_mcp_details(name)
+            if self.page_name() == "mcp" and getattr(self, "mcp_showing", None) == server.id:
+                self.open_mcp_details(name, server.id)
             return False
 
         say(_("Asking the server for its tools…"))
 
         def work():
-            tools = mcp_tools.ask_and_keep(name, entry)
+            tools = mcp_tools.ask_and_keep(server.id, entry, server.identity)
             if tools.get("status") != "ok":
                 GLib.idle_add(done, None, None, tools, tools.get("error", ""))
                 return
@@ -265,8 +265,8 @@ class McpPages:
             else:
                 self.open_skill_update(name, file, old, answer[0], answer[1], tools)
                 return False
-            if self.page_name() == "mcp" and getattr(self, "mcp_showing", None) == name:
-                self.open_mcp_details(name)
+            if self.page_name() == "mcp" and getattr(self, "mcp_showing", None) == server.id:
+                self.open_mcp_details(name, server.id)
             return False
 
         threading.Thread(target=work, daemon=True).start()
@@ -294,10 +294,9 @@ class McpPages:
     def mcp_tools_section(self, body, server):
         """The tools (and prompts) the server offers: asked on request, kept with the date."""
         self.section_heading(body, _("Tools"))
-        name = server.name
-        known = mcp_tools.cached(name)
+        known = mcp_tools.for_server(server)
         line = Gtk.Box(spacing=10)
-        if name in self.asking_tools:
+        if server.id in self.asking_tools:
             text = _("Asking the server…")
         elif known is None:
             text = _("Not asked yet. Asking starts the server once (like an agent does) and stops it again.")
@@ -315,8 +314,18 @@ class McpPages:
         line.append(label)
         button = Gtk.Button(label=_("Ask again") if known else _("Ask the server"), valign=Gtk.Align.CENTER)
         button.add_css_class("am-small-btn")
-        button.set_sensitive(name not in self.asking_tools)
-        button.connect("clicked", lambda *_: self.ask_mcp_tools(server))
+        button.set_sensitive(server.id not in self.asking_tools)
+
+        def confirm(*_args):
+            dialog = Adw.AlertDialog(heading=_("Ask the server") + " · " + server.id,
+                                     body=_("This starts the configured server or contacts its address."))
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("ask", _("Ask the server"))
+            dialog.set_close_response("cancel")
+            dialog.set_default_response("cancel")
+            dialog.connect("response", lambda _d, response: self.ask_mcp_tools(server) if response == "ask" else None)
+            dialog.present(self.window)
+        button.connect("clicked", confirm)
         line.append(button)
         body.append(line)
         if known and known.get("status") == "ok":
@@ -330,24 +339,25 @@ class McpPages:
         entry = None
         for command in server.agents:
             entry = mcp_ctl.normal(mcp_ctl.raw_entries(command).get(name))
-            if entry is not None:
+            if entry is not None and mcp_ctl.identity_hash(entry) == server.identity:
                 break
-        if entry is None or name in self.asking_tools:
+            entry = None
+        if entry is None or server.id in self.asking_tools:
             return
-        self.asking_tools.add(name)
-        self.open_mcp_details(name)
+        self.asking_tools.add(server.id)
+        self.open_mcp_details(name, server.id)
 
         def work():
             try:
-                result = mcp_tools.ask_and_keep(name, entry)
+                result = mcp_tools.ask_and_keep(server.id, entry, server.identity)
             except Exception as error:      # the server is never left marked as being asked
                 result = {"status": "failed", "error": str(error)[:300]}
             GLib.idle_add(done, result)
 
         def done(result):
-            self.asking_tools.discard(name)
-            if self.page_name() == "mcp" and getattr(self, "mcp_showing", None) == name:
-                self.open_mcp_details(name)
+            self.asking_tools.discard(server.id)
+            if self.page_name() == "mcp" and getattr(self, "mcp_showing", None) == server.id:
+                self.open_mcp_details(name, server.id)
             elif result.get("status") != "ok":
                 self.show_note(_("{0}: {1}").format(name, result.get("error", "")))
             return False
@@ -723,10 +733,10 @@ class McpPages:
         names = self.agent_names()
         for server in servers:
             users = [names.get(a, a) for a in server.agents]
-            tools = mcp_tools.cached(server.name) or {}
+            tools = mcp_tools.for_server(server) or {}
             count = len(tools.get("tools", [])) if tools.get("status") == "ok" else 0
             right = ngettext("1 tool", "{0} tools", count).format(count) if count else ""
-            row = self.model_row(server.name, ", ".join(users) if users else _("not used by any agent"),
+            row = self.model_row(server.id, ", ".join(users) if users else _("not used by any agent"),
                                  chips=self.run_chips([server.kind]), right=right,
                                  icon=MCP_GLYPHS.get(server.name, RUN_GLYPHS.get(
                                      "remote" if server.kind == "url" else "npm", "package")))
@@ -741,12 +751,12 @@ class McpPages:
         if self.add_setup.get_parent() is box:
             box.remove(self.add_setup)
         self.clear_box(box)
-        title = Gtk.Label(label=server.name, xalign=0, wrap=True, max_width_chars=1, selectable=True)
+        title = Gtk.Label(label=server.id, xalign=0, wrap=True, max_width_chars=1, selectable=True)
         title.add_css_class("am-model-title")
         box.append(title)
         names = self.agent_names()
         users = [names.get(a, a) for a in server.agents]
-        tools = mcp_tools.cached(server.name) or {}
+        tools = mcp_tools.for_server(server) or {}
         count = len(tools.get("tools", [])) if tools.get("status") == "ok" else None
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP)
         card.add_css_class("am-model-card")
@@ -768,13 +778,13 @@ class McpPages:
         buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
         details = Gtk.Button(label=_("Details…"))
         details.add_css_class("am-small-btn")
-        details.connect("clicked", lambda *_: self.open_mcp_details(server.name))
+        details.connect("clicked", lambda *_: self.open_mcp_details(server.name, server.id))
         buttons.append(details)
         remove = Gtk.Button(label=_("Remove…"))
         remove.add_css_class("am-small-btn")
         remove.add_css_class("am-danger")
         remove.set_tooltip_text(_("Take it from every agent and from the list"))
-        remove.connect("clicked", lambda *_: self.open_mcp_delete(server.name))
+        remove.connect("clicked", lambda *_: self.open_mcp_delete(server.id))
         buttons.append(remove)
         box.append(buttons)
 

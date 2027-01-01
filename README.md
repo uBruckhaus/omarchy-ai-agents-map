@@ -6,6 +6,29 @@ Open **Details** to investigate an unexpected model or a missing connection.
 
 ![AI Agents Map showing three agents connected to local and cloud models, MCP servers and skills](preview.png)
 
+## From the map to a running agent
+
+Press **Ctrl+Shift+L** or choose **More → Live agents** to see who is working, today's
+usage and the plan when available. Choose **Terminal** to return to a session. If a
+terminal process owns several windows, the plugin leaves your workspace alone.
+**Sign in** opens a review first. Esc closes it without starting sign-in.
+
+Open **Discover → Quick start** and choose a task such as **Review commits**. Try
+**Preview → Connect → Undo** on the example agent. This practice connection stays
+in memory. Open the suggested tool for real setup options, then press Esc to return
+to your search.
+
+**More → Context usage** estimates the size of tool and skill descriptions from
+local data. Missing or incomplete metadata marks the estimate **Partial**. Opening
+the report starts no server. Review the exact server in **Details** before requesting
+a fresh tool list.
+
+| Live agents | Quick start | Context usage |
+| --- | --- | --- |
+| [![Daily activity and terminal shortcuts](docs/images/live-agents.png)](docs/images/live-agents.png) | [![Practicing a read-only folder connection](docs/images/quick-start.png)](docs/images/quick-start.png) | [![Partial estimate for a sample agent](docs/images/context-usage.png)](docs/images/context-usage.png) |
+
+Screenshots use sample data. For the desktop app, visit [maprisma.com](https://maprisma.com).
+
 ## What’s new in 3.1
 
 Open **Discover** on AI Map, from **More** or from a connection preview. Try **invoices** or

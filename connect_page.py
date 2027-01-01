@@ -670,7 +670,12 @@ class ConnectPage:
                 self.offer_sign_in(agent.command)
             return
         if runtime_id.startswith("mcp:"):
-            self.open_mcp_connect(agent_id, runtime_id[4:], remove_only)
+            ident = runtime_id[4:]
+            server = next((s for s in self.inventory.mcp if s.id == ident), None)
+            if server:
+                self.open_mcp_connect(agent_id, server.name, remove_only, server.id)
+            else:
+                self.open_mcp_connect(agent_id, ident, remove_only)
             return
         if runtime_id.startswith("skills:"):
             self.open_skills_connect(agent_id, runtime_id[7:], remove_only)
@@ -773,16 +778,22 @@ class ConnectPage:
         from an agent that has it; or (line dragged off) remove it."""
         agent = next((a for a in self.agent_list if f"agent:{a.command}" == agent_id), None)
         server = next((m for m in self.inventory.mcp if m.name == name and (not server_id or m.id == server_id)), None)
+        if server_id and server is None:
+            return
         found = next((c for c in self.available_mcp() if c.name == name), None) if server is None else None
         if agent is None or (server is None and found is None):
             return
         already = mcp_ctl.is_connected(agent.command, name)
+        if already and server and server.identity != mcp_ctl.identity_hash(mcp_ctl.raw_entries(agent.command).get(name)):
+            self.toast(_("Connection details unavailable. Refresh the map."), 4)
+            return
         self.connecting = {"agent": agent, "mcp": name, "sources": list(server.agents) if server else [],
                            "library": server.library if server else "",
-                           "from": self.view, "remove_only": remove_only,
+                           "identity": server.identity if server else "",
+                           "from": self.view, "remove_only": remove_only or already,
                            "entry": self.found_entry(found) if found else None}
         self.connect_title.set_label((_("Remove {0} from {1}") if remove_only else _("Connect {0} to {1}"))
-                                     .format(name, agent.name).upper())
+                                     .format(server.id if server else name, agent.name).upper())
         self.connect_reset()
         form = self.connect_form
         supported = mcp_ctl.supported(agent.command)
@@ -927,7 +938,7 @@ class ConnectPage:
             failed, count, servers = [], 0, []
             for name, entry in mcp_update.updated_entries(updates, agents).items():
                 count += 1
-                result = mcp_tools.ask_and_keep(name, entry)
+                result = mcp_tools.ask_and_keep(name, entry, mcp_ctl.identity_hash(entry))
                 if result.get("status") != "ok":
                     failed.append(f"{name}: {result.get('error', '')}"[:200])
                 else:
@@ -976,14 +987,16 @@ class ConnectPage:
         self.update_connect_preview()
         self.show_page("connect")
 
-    def open_mcp_delete(self, name: str):
+    def open_mcp_delete(self, ident: str):
         """The card's Remove: the server goes from every agent and from the list."""
-        server = next((m for m in self.inventory.mcp if m.name == name), None)
+        server = next((m for m in self.inventory.mcp if m.id == ident), None)
         if server is None:
             return
         names = self.agent_names()
         users = [a for a in server.agents if mcp_ctl.supported(a)]
-        self.connecting = {"delete": name, "users": users, "from": self.view, "remove_only": True}
+        name = server.id
+        self.connecting = {"delete": name, "users": users, "from": self.view, "remove_only": True,
+                           "identity": server.identity, "library": server.library}
         self.connect_title.set_label(_("Remove {0}").format(name).upper())
         self.connect_reset()
         form = self.connect_form
@@ -1016,9 +1029,13 @@ class ConnectPage:
         if "updates" in info:
             return mcp_update.plan_all(info["updates"], [a.command for a in self.agent_list if a.installed])
         if "delete" in info:
-            plans = [mcp_ctl.plan(a, info["delete"], remove=True) for a in info["users"]]
+            base = mcp_ctl.base_name(info["delete"])
+            plans = [mcp_ctl.plan(a, base, remove=True, expected=info["identity"]) for a in info["users"]]
             listed = connect.Plan("", "", info["delete"])
-            change = mcp_library.change(info["delete"], None)
+            key = info["library"]
+            if key and mcp_ctl.identity_hash(mcp_library.load().get(key)) != info["identity"]:
+                raise ValueError(_("Connection details unavailable. Refresh the map."))
+            change = mcp_library.change(key, None) if key else None
             listed.changes = [change] if change else []
             return connect.merge(plans + [listed])
         if "skills" in info:
@@ -1026,7 +1043,7 @@ class ConnectPage:
         if "mcp" in info:
             return mcp_ctl.plan(info["agent"].command, info["mcp"], info["sources"],
                                 remove=remove or info["remove_only"], entry=info.get("entry"),
-                                library_key=info.get("library"))
+                                library_key=info.get("library"), expected=info.get("identity"))
         models = self.connect_models
         model = models[self.connect_model.get_selected()] if models else ""
         return connect.plan(info["agent"].command, info["runtime"], model, self.connect_use_now.get_active(),

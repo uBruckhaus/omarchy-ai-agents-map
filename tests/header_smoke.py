@@ -218,7 +218,9 @@ def check(width: int):
             host.header_more_items[key].emit("clicked")
         assert host.opened[:4] == ["reports", "help", "settings", "refresh"], host.opened
     else:
-        assert not host.header_more.get_visible()
+        assert host.header_more.get_visible()
+        assert host.header_more_items["live"].get_visible()
+        assert all(not host.header_more_items[key].get_visible() for key in Host.MORE_ITEMS)
     assert host.header_more_items["legend"].get_visible() == (level >= 3)
     assert host.header_more_items["ask"].get_visible() == (level >= 4)
     assert host.smartcheck_button.get_visible() == (level < 4)

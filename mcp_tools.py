@@ -281,3 +281,24 @@ def ask_and_keep(name: str, entry: dict, identity: str = "") -> dict:
     except (OSError, ValueError):
         pass
     return result
+
+
+def for_server(server):
+    """Only show a cache for this variant and configuration, even after reordering."""
+    if not server.identity:
+        return None
+    try:
+        data = cached(server.id, server.identity)
+    except RecursionError:
+        return None
+    if not data or not all(isinstance(data.get(key, ""), str) for key in ("checked", "server", "error")):
+        return None
+    if data.get("status") == "ok":
+        for key in ("tools", "prompts"):
+            rows = data.get(key, [] if key == "prompts" else None)
+            if not isinstance(rows, list) or len(rows) > MAX_TOOLS:
+                return None
+            if not all(isinstance(row, dict) and isinstance(row.get("name"), str)
+                       and isinstance(row.get("description"), str) for row in rows):
+                return None
+    return data
