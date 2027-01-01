@@ -56,6 +56,7 @@ gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, GLib, Graphene, Gtk, Pango, PangoCairo  # noqa: E402
 
 import icons  # noqa: E402
+import map_columns
 
 NODE_H = 66             # Maprisma's box: a top row, the detail, the controls
 NODE_GAP = 8
@@ -69,7 +70,7 @@ SUMMARY_H = 48           # their height
 HEADER_H = SUMMARY_TOP + SUMMARY_H + 14   # room above the cards: the summaries
 ORDER_KEEP = 300         # ids a group's saved order keeps (also of boxes gone for now, so they come back in place)
 PAD = 12
-ZOOM_STEPS = (0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5)
+ZOOM_STEPS = (0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0)
 COLUMN_GAP_MIN = 56
 COLUMN_GAP_MAX = 300
 AGENT_LINK_ROOM = 48     # left of the agents' card when it is the first column: their arrows
@@ -237,6 +238,13 @@ class MapView(Gtk.DrawingArea):
         self.mode_off = set()    # categories the header's setup choice (All · Online · Local LLMs) leaves out
         self.mode_hidden = set() # boxes it leaves out (agents that cannot use local LLMs)
         self.column_x = {}       # column -> x of its boxes, for the headings
+        self.priority_columns = set()
+        self.connected_ids = set()
+        self.column_widths = {}
+        self.header_controls = None
+        self.axes = {}
+        self.pending_center = {}
+        self.fit_pending = False
         self.min_width = 0       # the least width the columns need side by side (layout)
         self.view_columns = 0    # >0: the view's width is shared by this many columns, more scroll sideways
         self.text_widths = {}    # (text, font) -> pixels (text_width)
@@ -497,6 +505,7 @@ class MapView(Gtk.DrawingArea):
 
     def set_graph(self, graph, headers):
         self.graph = graph
+        self.connected_ids = map_columns.connected(graph)
         self.headers = list(headers)
         self.defaults = {e.target for e in graph.edges if e.kind == "default"}
         self.active = self.active_paths(graph)
@@ -579,7 +588,7 @@ class MapView(Gtk.DrawingArea):
 
     def groups(self, column: int) -> list:
         """The shown boxes of a column in groups (all_groups without the hidden boxes)."""
-        return [nodes for _key, nodes in self.all_groups(column, self.shown(column))]
+        return [map_columns.ordered(self, column, nodes) for _key, nodes in self.all_groups(column, self.shown(column))]
 
     def group_title(self, nodes) -> tuple[str, str]:
         """(title, detail) of a group's card: a model folder's card says which folder."""
@@ -853,15 +862,16 @@ class MapView(Gtk.DrawingArea):
         room = AGENT_LINK_ROOM if self.agent_links and active and active[0] == 1 else 0
         width -= room
         # The other columns share the view's width (not a wider map's: that would widen them too).
-        view = self.viewport_width() / min(self.zoom, 1.0) - room if self.viewport_width() > 0 else width
-        base = min(width, view)
+        view = self.viewport_width() - room if self.viewport_width() > 0 else width
+        base = view
         share = min(count, self.view_columns) if self.view_columns > 0 else count
         node_w = int(max(NODE_W_MIN, min(NODE_W_MAX, (base - 2 * PAD - (share - 1) * COLUMN_GAP_MIN) // share)))
         # A column with agents is as wide as its widest agent needs (name and symbols side by side).
         widths = {}
         for column in active:
             agents = [n for n in self.shown(column) if n.kind == "agent"]
-            widths[column] = max(node_w, self.agent_width(agents)) if agents else node_w
+            preferred = getattr(self, "column_widths", {}).get(column, node_w)
+            widths[column] = max(preferred, self.agent_width(agents)) if agents else preferred
         total = sum(widths.values())
         gap = max(COLUMN_GAP_MIN, (width - 2 * PAD - total) // max(1, count - 1))
         gap = min(gap, COLUMN_GAP_MAX)   # few columns: keep them together, centred
@@ -1010,6 +1020,34 @@ class MapView(Gtk.DrawingArea):
         self.scroll_adjustment = adjustment
         adjustment.connect("value-changed", lambda *_: self.queue_draw())
         adjustment.connect("notify::page-size", lambda *_: self.queue_draw())
+        for axis in (scroller.get_hadjustment(), adjustment):
+            self.axes[axis] = axis.get_page_size()
+            axis.connect("changed", self.axis_changed)
+
+    def axis_changed(self, axis):
+        """Apply once GTK has allocated the new canvas, after any scroll clamping."""
+        old, page = self.axes[axis], axis.get_page_size()
+        self.axes[axis] = page
+        if not page:
+            return
+        if axis in self.pending_center:
+            point = self.pending_center.pop(axis)
+            axis.set_value(point * self.zoom - page / 2)
+        elif old and old != page:
+            axis.set_value(axis.get_value() + (old - page) / 2)
+        self.queue_draw()
+
+    def fit_width(self):
+        if not self.min_width or not self.viewport_width():
+            return
+        factor = self.viewport_width() / self.min_width
+        self.set_zoom(max((z for z in ZOOM_STEPS if z <= min(1, factor)), default=ZOOM_STEPS[0]))
+        self.pending_center.clear()
+        for axis in self.axes:
+            axis.set_value(0)
+        if self.on_zoom is not None:
+            self.on_zoom(self.zoom)
+
 
     def visible_rows(self, height: float) -> tuple[float, float]:
         """(top, height) of the part of the map in view, in map units (zoom undone)."""
@@ -1053,7 +1091,19 @@ class MapView(Gtk.DrawingArea):
     def set_zoom(self, zoom: float):
         zoom = min(ZOOM_STEPS, key=lambda z: abs(z - zoom))
         if zoom != self.zoom:
+            for axis in self.axes:
+                page = axis.get_page_size()
+                if page > 0:
+                    point = (axis.get_value() + page / 2) / self.zoom
+                    if axis.get_upper() <= page:
+                        point = (self.needed_height() if axis is self.scroll_adjustment else
+                                 max(self.viewport_width(), self.min_width)) / 2
+                    self.pending_center.setdefault(axis, point)
             self.zoom = zoom
+            for axis in list(self.pending_center):
+                extent = self.needed_height() if axis is self.scroll_adjustment else max(self.viewport_width(), self.min_width)
+                if extent * zoom <= axis.get_page_size():
+                    self.pending_center.pop(axis)
             self.relayout()
 
     def zoom_step(self, direction: int) -> float:
@@ -1455,6 +1505,10 @@ class MapView(Gtk.DrawingArea):
         """Put a box at a new place in its card (slot among the other shown boxes) and keep it there."""
         node = next((n for n in self.graph.nodes if n.id == node_id), None)
         if node is None:
+            return
+        if node.column in getattr(self, "priority_columns", ()):
+            if getattr(self, "on_sorted_drag", None):
+                self.on_sorted_drag()
             return
         key = self.group_key(node)
         others = self.siblings(node_id)
@@ -2288,11 +2342,16 @@ class MapView(Gtk.DrawingArea):
         if self.graph is None:
             return
         zoom = self.zoom
-        if abs(self.wanted_width() - self.get_content_width()) > 2:
-            GLib.idle_add(self.relayout)          # the view was resized, or the columns need more room
         cr.scale(zoom, zoom)
         width, height = width / zoom, height / zoom
         node_w, _gap = self.layout(width, height)
+        if abs(self.wanted_width() - self.get_content_width()) > 1:
+            GLib.idle_add(self.relayout)
+        if self.fit_pending and self.summaries and self.viewport_width() > 0:
+            self.fit_pending = False
+            GLib.idle_add(self.fit_width)
+        if self.header_controls is not None:
+            self.header_controls.schedule()
         lit_nodes, lit_edges = self.highlighted()
         # Hover and pins only fade the rest; a selection draws nothing but its own connections.
         only_lit = self.focus() is None and lit_edges is not None and bool(self.selected)
@@ -3124,7 +3183,8 @@ class MapView(Gtk.DrawingArea):
                 cr.fill()
             texts = self.summary_texts
             detail = (texts[1].format(found) if found else texts[2]) if empty else texts[0].format(on, available)
-            room = w - 24 - 14
+            controls = getattr(self, "header_controls", None) and w * self.zoom >= 110 and h * self.zoom >= 28
+            room = w - 24 - (58 / self.zoom if controls else 14)
             tx = x + 12
             level = self.column_status.get(column)
             if level is not None and not empty:
@@ -3179,6 +3239,8 @@ class MapView(Gtk.DrawingArea):
             cr.set_source_rgba(*self.color("fg", 0.75))
             cr.move_to(tx, y + 27)
             PangoCairo.show_layout(cr, layout)
+            if controls:
+                continue
             # Expand: Maprisma's open_in_full, two arrows out of the corners.
             ex, ey, r = x + w - 18, y + h / 2, 4.5
             cr.set_source_rgba(*self.color("fg", 0.85))

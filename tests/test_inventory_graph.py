@@ -509,7 +509,7 @@ class ReviewChainTest(unittest.TestCase):
         g = graph.build([claude, codex], {}, inv)
         self.assertIn(("agent:claude", "mcp:filesystem", "mcp"), self.edges(g))
         self.assertIn(("agent:codex", "mcp:filesystem~2", "mcp"), self.edges(g))
-        self.assertEqual({n.id: n.label for n in g.nodes}["mcp:filesystem~2"], "filesystem")
+        self.assertEqual({n.id: n.label for n in g.nodes}["mcp:filesystem~2"], "filesystem~2")
 
     def test_servers_are_told_apart_by_what_they_are(self):
         """063e #4: same host, other path or port, or the same program with other arguments,

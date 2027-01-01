@@ -83,8 +83,9 @@ class McpPages:
             self.section_heading(body, _("Not set up"))
             self.note(body, ", ".join(missing) + " · "
                       + _("draw a line from the agent to this box on the map to add it."))
-        self.mcp_skills_section(body, server)
         self.mcp_tools_section(body, server)
+        self.mcp_skills_section(body, server)
+        self.access_button(body, "mcp:" + server.id)
         self.mcp_showing = server.id
         self.show_page("mcp")
         self.update_header()
@@ -99,17 +100,19 @@ class McpPages:
         if entry is None:
             return rows + [(_("Type"), _("cannot be read"), "")]
         if entry["transport"] == "stdio":
-            import shlex
             rows += [(_("Type"), _("runs a program (stdio)"), ""),
                      (_("Command"), entry["command"], ""),
-                     (_("Arguments"), " ".join(shlex.quote(a) for a in entry["args"]), "")]
+                     (_("Arguments"), _("Hidden") if entry["args"] else "", "")]
             hidden = entry["env"]
             rows.append((_("Environment"), ", ".join(f"{k} = •••" for k in hidden),
                          _("Values are not shown: they may be keys or tokens.")))
         else:
             from urllib.parse import urlsplit
-            parts = urlsplit(entry["url"])
-            address = f"{parts.scheme}://{parts.netloc}{parts.path}" + (" ?…" if parts.query else "")
+            try:
+                parts = urlsplit(entry["url"])
+                address = f"{parts.scheme}://{parts.hostname}" if parts.hostname else _("Unknown")
+            except ValueError:
+                address = _("Unknown")
             rows += [(_("Type"), _("remote server (HTTP)") if entry["transport"] == "http"
                       else _("remote server (SSE)"), ""),
                      (_("Address"), address, _("Query parameters are not shown: they may hold a token.")),
@@ -154,11 +157,49 @@ class McpPages:
                       + _("draw a line from the agent to this box on the map to add it."))
         rows, partial = skills_ctl.member_metadata(skill_set)
         self.section_heading(body, ngettext("1 skill", "{0} skills", len(rows)).format(len(rows)))
-        self.detail_grid(body, [(name, desc or "—", "") for name, desc, length in rows])
-        if partial:
-            self.note(body, _("Partial"))
+        self.note(body, _("Instruction files") + f" · {sum(row[2] for row in rows):,} B"
+                  + (" · " + _("Partial") if partial else ""))
+        for name, desc, length in rows:
+            member = Gtk.Expander(label=name)
+            member.set_tooltip_text(name)
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            self.note(content, (desc or _("Unknown")) + f" · {length:,} B")
+            member.set_child(content)
+            member.connect("notify::expanded", self.member_opened, content, path, name)
+            body.append(member)
+        self.access_button(body, "skills:" + path)
         self.show_page("mcp")
         self.update_header()
+
+    def member_opened(self, expander, _prop, content, root, name):
+        if not expander.get_expanded() or getattr(expander, "loaded", False):
+            return
+        expander.loaded = True
+        counts, partial = skills_ctl.content_summary(root, name)
+        for directory, (files, size) in counts.items():
+            self.note(content, f"{directory} · {files} · {size:,} B")
+        if partial:
+            self.note(content, _("Partial"))
+
+    def access_button(self, body, node_id):
+        body.append(self.action_button(_("Manage access"), on_click=lambda: self.manage_access(node_id)))
+
+    def manage_access(self, node_id):
+        """Select exactly this saved item. The agent buttons open the existing diff review."""
+        from discover import MCP, SKILLS, Item
+        kind, _, key = node_id.partition(":")
+        if kind == "mcp":
+            server = next((s for s in self.inventory.mcp if s.id == key), None)
+            item = Item("saved", MCP, key, server.target, server) if server else None
+        else:
+            group = next((g for g in self.inventory.skill_sets if g.path == key), None)
+            item = Item("saved", SKILLS, key, ", ".join(group.skills), group) if group else None
+        if not item:
+            self.toast(_("Connection details unavailable. Refresh the map."), 4)
+            return
+        self.discover.open()
+        self.discover.query.set_text(key)
+        self.discover.select(item)
 
     def skills_of_server(self, name: str) -> list:
         """The skill folders written for this MCP server (one per real folder)."""
@@ -329,7 +370,14 @@ class McpPages:
         line.append(button)
         body.append(line)
         if known and known.get("status") == "ok":
-            self.detail_grid(body, [(t["name"], t["description"] or "—", "") for t in known.get("tools", [])])
+            rows = []
+            for tool in known["tools"]:
+                params = tool.get("params")
+                description = tool["description"] or "—"
+                if isinstance(params, list) and params and all(isinstance(p, str) for p in params):
+                    description += "\n" + _("Parameters") + " · " + ", ".join(params[:40])
+                rows.append((tool["name"], description, ""))
+            self.detail_grid(body, rows)
             if known.get("prompts"):
                 self.section_heading(body, _("Prompts"))
                 self.detail_grid(body, [(t["name"], t["description"] or "—", "") for t in known["prompts"]])

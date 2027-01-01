@@ -24,6 +24,7 @@ from pathlib import Path
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 import agent_updates
+import map_columns
 import ai_core
 import guide_navigation
 import ai_helper
@@ -239,6 +240,8 @@ class SetupPage:
                 box = self.setup_section(outer, key, title, len(group))
             self.note(box, hint if welcome else hint + " " + _("Click a card to switch it on or off."))
             flow = self.setup_flow()
+            if not welcome:
+                group = map_columns.focused(self, 1 if key == "agents" else 2, group, self.addon_node)
             for addon in group:
                 ticked = (addon in found or addon in online or addon.id in on) if welcome else addon.id in on
                 program = updates.get(self.addon_node(addon))
@@ -437,7 +440,8 @@ class SetupPage:
         greyed out. Each card has Uninstall or Install in the same place."""
         names = {a.command: a.name for a in self.agent_list}
         updates = self.open_updates()
-        agents = sorted(self.agent_list, key=lambda a: not a.installed)
+        agents = map_columns.focused(self, 1, sorted(self.agent_list, key=lambda a: not a.installed),
+                                     lambda a: "agent:" + a.command)
         if agents:
             flow = self.setup_flow()
             for agent in agents:
@@ -455,7 +459,8 @@ class SetupPage:
             section = self.setup_section(box, "agents", _("AI agents"), sum(1 for a in agents if a.installed),
                                          len(agents))
             section.append(flow)
-        runtimes = sorted(self.inventory.runtimes, key=lambda r: not r.installed)
+        runtimes = map_columns.focused(self, 2, sorted(self.inventory.runtimes, key=lambda r: not r.installed),
+                                       lambda r: "runtime:" + r.key)
         if runtimes:
             flow = self.setup_flow()
             for rt in runtimes:
@@ -510,7 +515,8 @@ class SetupPage:
                                  "line from an agent to one to connect it."))
                 self.scan_folder_row(box, "mcp")
             flow = self.setup_flow()
-            for server in sorted(servers, key=lambda s: s.name.lower()):
+            for server in map_columns.focused(self, 0, sorted(servers, key=lambda s: s.name.lower()),
+                                              lambda s: "mcp:" + s.id):
                 node_id = f"mcp:{server.id}"
                 users = ", ".join(names.get(a, a) for a in server.agents) or _("not used by any agent")
                 name = server.name.lower()
@@ -529,7 +535,8 @@ class SetupPage:
         self.note(box, _("Folders of instructions your agents read."))
         self.scan_folder_row(box, "skills")
         flow = self.setup_flow()
-        for skill_set in sorted(self.inventory.skill_sets, key=lambda s: s.path.lower()):
+        folders = sorted(self.inventory.skill_sets, key=lambda s: s.path.lower())
+        for skill_set in map_columns.focused(self, 0, folders, lambda s: "skills:" + s.path):
             sub = ngettext("1 skill", "{0} skills", len(skill_set.skills)).format(len(skill_set.skills)) \
                 + (" · " + ", ".join(names.get(a, a) for a in skill_set.agents) if skill_set.agents else "")
             flow.append(self.item_card(f"skills:{skill_set.path}", glyph("skill"), skill_set.path, sub,
@@ -550,7 +557,7 @@ class SetupPage:
         built = getattr(self.side_map, "graph", None)
         nodes = {n.id: n for n in built.nodes} if built is not None else {}
         groups: dict[str, list] = {}                      # folder ("" = online) -> model nodes, in map order
-        for node in (built.column(3) if built is not None else []):
+        for node in map_columns.focused(self, 3, built.column(3) if built is not None else [], lambda n: n.id):
             if node.kind in ("model", "more"):
                 groups.setdefault(node.group, []).append(node)
         servers: dict[str, list] = {}                     # folder -> provider nodes serving its models

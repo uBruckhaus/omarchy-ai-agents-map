@@ -6,6 +6,23 @@ Open **Details** to investigate an unexpected model or a missing connection.
 
 ![AI Agents Map showing three agents connected to local and cloud models, MCP servers and skills](preview.png)
 
+## Finding a connection
+
+Choose the sort icon in a column header to put **Installed & connected first**
+within each group. **Manual order** restores your arrangement. The sort menu
+also sets the column width. These preferences survive a restart. Pin the layout
+to keep hand-placed cards and manual order across restarts. On a tall map,
+**More → Map columns** gives you the same controls.
+
+Press **Ctrl+0** to fit the columns. **Ctrl+plus**, **Ctrl+minus** and
+**Ctrl+scroll** zoom around the center of the visible map.
+
+Select **Details** on a server or skill folder to inspect local information.
+Expand a skill to see file counts and sizes. **Manage access** opens the
+selected connection in Discover. Choose an agent to review its changes.
+
+![Map column sorting and width options](docs/images/column-order.png)
+
 ## From the map to a running agent
 
 Press **Ctrl+Shift+L** or choose **More → Live agents** to see who is working, today's

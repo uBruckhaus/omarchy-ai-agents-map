@@ -435,7 +435,7 @@ def build(agent_list, details: dict, inventory, labels: dict | None = None, fail
             server = next((s for s in inventory.mcp if s.name == name and agent.command in s.agents),
                           next((s for s in inventory.mcp if s.name == name), None))
             mid = f"mcp:{server.id if server else name}"
-            graph.add(Node(mid, 0, name, server.target if server else "", "mcp",
+            graph.add(Node(mid, 0, server.id if server else name, server.target if server else "", "mcp",
                            group="online" if server and server.kind == "url" else ""))
             graph.link(aid, mid, "mcp")
         for path in inventory.agent_skills.get(agent.command, []):
@@ -450,7 +450,7 @@ def build(agent_list, details: dict, inventory, labels: dict | None = None, fail
 
     for kind, ident, label, detail in available:
         if kind in ("mcp", "skills"):
-            server = next((s for s in inventory.mcp if s.name == ident), None) if kind == "mcp" else None
+            server = next((s for s in inventory.mcp if s.id == ident), None) if kind == "mcp" else None
             graph.add(Node(f"{kind}:{ident}", 0, label, detail, kind, dim=True,
                            group="online" if server and server.kind == "url" else ""))
 

@@ -387,6 +387,8 @@ class ThemeCss:
            the chosen thing's name 15 bold, names and titles 13 semibold, text and fields 12, hints 11 (dim). */
         /* Add MCP server… / Add skills… (in a bold section header) and the hint area's Update / Show:
            one size, normal weight, grey until hovered. */
+        .am-card button.am-column-control, .am-card menubutton.am-column-control > button {{
+            padding: 2px; min-width: 22px; min-height: 22px; margin: 0; border-width: 1px; }}
         button.am-small-btn.am-quiet-btn {{ font-size: 11px; font-weight: 400; min-height: 0; padding: 2px 10px;
             color: {dim_hex}; }}
         button.am-small-btn.am-quiet-btn label {{ font-size: 11px; font-weight: 400; color: {dim_hex}; }}

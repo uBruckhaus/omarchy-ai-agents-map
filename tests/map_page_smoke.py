@@ -32,6 +32,13 @@ def spin(seconds):
         time.sleep(0.01)
 
 
+def wait_for(predicate):
+    deadline = time.monotonic() + 5
+    while not predicate() and time.monotonic() < deadline:
+        spin(0.1)
+    assert predicate()
+
+
 def inside(widget, ancestor, room, label):
     ok, bounds = widget.compute_bounds(ancestor)
     assert ok and widget.get_mapped(), (label, "not shown")
@@ -255,4 +262,63 @@ with patch.object(app, "run_sign_in") as login, patch.object(app, "ask_key") as 
     spin(0.5)
     login.assert_not_called()
     key_entry.assert_not_called()
+    if app.window.get_visible_dialog() == live:
+        live.close()
+        spin(0.5)
 print("LIVE OK")
+
+# Use a tall, inert graph so that both axes overflow at every tested scale.
+import graph
+view = app.side_map
+app.first_card.set_visible(False)
+fixture = graph.Graph()
+for i in range(18):
+    fixture.add(graph.Node(f"mcp:test{i}", 0, f"Test {i}", kind="mcp"))
+fixture.add(graph.Node("agent:codex", 1, "Codex", kind="agent"))
+fixture.add(graph.Node("runtime:local", 2, "Local", kind="runtime"))
+fixture.link("agent:codex", "mcp:test9", "mcp")
+view.set_graph(fixture, [])
+view.set_layers(set(graph.LAYERS))
+row, sort = view.header_controls.rows[0]
+h = app.map_scroller.get_hadjustment()
+v = app.map_scroller.get_vadjustment()
+wait_for(lambda: view.zoom < 1 and not view.fit_pending and h.get_upper() <= h.get_page_size()
+         and v.get_upper() <= v.get_page_size() and not view.header_controls.pending)
+view.set_zoom(1.0)
+wait_for(lambda: h.get_upper() > h.get_page_size() and not view.pending_center)
+h.set_value(0)
+v.set_value(0)
+wait_for(row.get_mapped)
+spin(0.3)
+sort.grab_focus()
+sort.popup()
+spin(0.3)
+next(b for b in buttons(sort.get_popover()) if any("Installed & connected first" in s for s in texts(b))).emit("clicked")
+spin(0.5)
+assert app.page_name() == "main" and view.priority_columns == {0}
+assert view.groups(0)[0][0].id == "mcp:test9"
+assert view.order["mcp"][0] == "mcp:test0"
+sort.popup()
+spin(0.3)
+next(b for b in buttons(sort.get_popover()) if any("340 px" in s for s in texts(b))).emit("clicked")
+wait_for(lambda: view.boxes["mcp:test0"][2] == 340)
+app.load_map_layout()
+assert view.column_widths == {0: 340} and view.priority_columns == {0}
+view.set_zoom(1.5)
+wait_for(lambda: not view.pending_center)
+h.set_value(120)
+v.set_value(300)
+
+
+def center():
+    return [(a.get_value() + a.get_page_size() / 2) / view.zoom for a in (h, v)]
+
+
+point = center()
+for zoom in (1.75, 2.0, 1.5):
+    view.set_zoom(zoom)
+    wait_for(lambda: not view.pending_center)
+    assert all(abs(a - b) <= 1 for a, b in zip(point, center())), (point, center())
+assert app.on_key(None, Gdk.KEY_0, 0, Gdk.ModifierType.CONTROL_MASK)
+wait_for(lambda: h.get_upper() <= h.get_page_size() + 1 and v.get_value() == 0)
+print("COLUMNS OK")

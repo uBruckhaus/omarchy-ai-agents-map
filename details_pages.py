@@ -192,6 +192,18 @@ class DetailsPages(SetupDetails):
         config.add_css_class("am-boxed")
         self.fill_agent(config, agent, summary=True)
         group.append(config)
+        self.agent_connections(group, agent.command)
+
+    def agent_connections(self, group, command):
+        """Use full map IDs even when two configurations share a display name."""
+        for server in self.inventory.mcp:
+            if command in server.agents:
+                group.append(self.action_button(_("MCP") + " · " + server.id,
+                                                on_click=lambda s=server: self.open_mcp_details(s.name, s.id)))
+        for folder in self.inventory.skill_sets:
+            if command in folder.agents:
+                group.append(self.action_button(_("Skills") + " · " + folder.path,
+                                                on_click=lambda f=folder: self.open_skills_details(f.path)))
 
     def fill_acp_card(self, body, agent, info):
         """Show read-only Agent Client Protocol readiness and detected local ACP clients."""

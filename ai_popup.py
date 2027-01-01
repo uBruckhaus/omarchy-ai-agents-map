@@ -114,6 +114,7 @@ from models_page import ModelsPage
 from connect_page import ConnectPage
 from discover_page import DiscoverPage
 import live_agents
+import map_columns
 from configure_menu import ConfigureMenu
 from subagents_page import SubagentsPage
 from traffic_page import TrafficPage
@@ -675,6 +676,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.header_more_items = {}
         for key, label, action in (
                 ("live", _("Live agents") + "   Ctrl+Shift+L", lambda: self.to_map_first(lambda: live_agents.live(self))),
+                ("columns", _("Map columns"), lambda: self.to_map_first(self.side_map.header_controls.overview)),
                 ("context", _("Context usage"), lambda: self.to_map_first(lambda: live_agents.context(self))),
                 ("discover", "Discover", lambda: self.open_discover()),
                 ("reports", _("Reports"), lambda: None if self.page_name() == "reports"
@@ -1191,7 +1193,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         zoom = Gtk.Box(spacing=0)
         zoom.add_css_class("am-zoom")
         for text, tip, step in (("−", _("Zoom out (Ctrl+minus, Ctrl+scroll)"), -1),
-                                ("100 %", _("Back to 100 % (Ctrl+0)"), 0),
+                                ("100 %", _("Fit columns to width (Ctrl+0)"), 0),
                                 ("+", _("Zoom in (Ctrl+plus, Ctrl+scroll)"), 1)):
             button = Gtk.Button(label=text)            # text, not icons: grey like the rest of the control
             button.add_css_class("flat")
@@ -1280,7 +1282,10 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                                                  self.confirm_stop_agent(node_id.partition(":")[2]))
         self.side_map.start_tips = (_("Start here"), _("Show terminal"), _("Stop"),
                                     _("Stop it or only free the GPU memory…"))
-        map_scroller = self.page_scroller(self.side_map.with_flow_layer(), bar_room=False)   # the lights on running agents' paths on top
+        canvas = self.side_map.with_flow_layer()
+        self.side_map.header_controls = map_columns.Headers(self, canvas)
+        self.side_map.on_sorted_drag = lambda: self.toast(_("Switch to manual order to rearrange."), 4)
+        map_scroller = self.page_scroller(canvas, bar_room=False)   # the lights on running agents' paths on top
         map_scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)   # zoomed in: sideways too
         side.append(map_scroller)
         self.map_scroller = map_scroller       # Show on map / Fix on map scroll the box into view
@@ -1292,6 +1297,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.side_map.on_setup = lambda node_id: self.setup_runtime(node_id.partition(":")[2])
         self.side_map.set_zoom(ai_core.setting("map_zoom")
                                if isinstance(ai_core.setting("map_zoom"), (int, float)) else 1.0)
+        self.side_map.fit_pending = ai_core.setting("map_zoom") == 1.0
         self.load_map_layout()
         self.show_layout_pin()
         self.side_map.on_layout = self.save_map_layout
@@ -3037,8 +3043,11 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
     # --- the map: zoom, Show switches, selection ---------------------------------------------------------
 
     def zoom_map(self, direction: int):
-        """−1 out, +1 in, 0 back to 100 %."""
-        self.side_map.set_zoom(1.0 if direction == 0 else self.side_map.zoom_step(direction))
+        """−1 out, +1 in, 0 fit to width."""
+        if direction == 0:
+            self.side_map.fit_width()
+            return
+        self.side_map.set_zoom(self.side_map.zoom_step(direction))
         self.zoom_changed()
 
     def zoom_changed(self):
@@ -3091,6 +3100,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                                    if isinstance(k, str) and 0 < len(k) <= 500}
         # The cards whose filter is on (Maprisma's used_only), and the lines' colours of Settings › Map.
         stored = ai_core.setting("map_layout")
+        self.side_map.priority_columns, self.side_map.column_widths = map_columns.preferences(stored)
         used = stored.get("used_only") if isinstance(stored, dict) else None    # kept also unpinned
         self.side_map.used_only = {k for k in (used if isinstance(used, list) else [])[:100]
                                    if isinstance(k, str) and 0 < len(k) <= 500}
@@ -3102,6 +3112,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
 
     def save_map_layout(self):
         self.save_setting(map_layout={"order": self.side_map.order,
+                                      "priority_columns": sorted(self.side_map.priority_columns),
+                                      "widths": {str(c): w for c, w in self.side_map.column_widths.items()},
                                       "cards": {k: [round(v[0]), round(v[1])] for k, v in self.side_map.cards.items()},
                                       "collapsed": sorted(self.side_map.collapsed),
                                       "used_only": sorted(self.side_map.used_only)})
@@ -3451,7 +3463,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
     def available_items(self) -> list:
         """What is on this PC that no agent uses yet, for graph.build: the MCP servers Asterism knows
         (mcp_library) and the programs found with one, the skill sets found (skills_scan)."""
-        items = [("mcp", m.name, m.name, _("not connected")) for m in self.inventory.mcp if not m.agents]
+        items = [("mcp", m.id, m.id, _("not connected")) for m in self.inventory.mcp if not m.agents]
         items += [("mcp", c.name, c.name, _("not connected")) for c in self.available_mcp()]
         for skill_set in self.found_skills or []:
             count = len(skill_set.skills)
@@ -4788,6 +4800,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
                                           _("Take it from every agent and from the list")))
         elif kind == "skills" and any(s.path == ident for s in self.inventory.skill_sets):
             details.append(self.menu_item(_("Details"), popover, lambda: self.open_skills_details(ident)))
+        if kind in ("skills", "mcp") and self.details_opener(node_id):
+            details.insert(0, self.menu_item(_("Manage access"), popover, lambda: self.manage_access(node_id)))
         return starts, details
 
     def map_missing(self, built) -> dict:

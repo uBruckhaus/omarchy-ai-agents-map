@@ -260,8 +260,12 @@ def member_metadata(group):
                 continue
             if path.name not in expected:
                 continue
+            if path.is_symlink() or file.is_symlink():
+                partial = True
+                rows.append((path.relative_to(root).as_posix(), "", 0))
+                continue
             try:
-                content = ai_core.read_head(file, 16385)
+                content = ai_core.read_head(file, 16385, follow=False)
                 length = file.stat().st_size
             except OSError:
                 partial = True
@@ -307,3 +311,44 @@ def reads_folder(agent: str, folder: str) -> bool:
     """An individual link to an existing skill grants no access to a future sibling."""
     target = _real(expand(folder))
     return any(_real(path) == target for path in skill_dirs(agent))
+
+
+def content_summary(root, member):
+    """Bounded, on-demand size subtotals. Traverse only real directories beneath the set."""
+    import stat
+    result = {}
+    path = expand(root)
+    parts = Path(member).parts
+    if not 1 <= len(parts) <= 2 or Path(member).is_absolute() or ".." in parts:
+        return {}, True
+    for part in parts:
+        path /= part
+        if path.is_symlink() or not path.is_dir():
+            return {}, True
+    budget = scan_budget.Budget(visits=512, seconds=0.25)
+    partial = False
+    for name in ("scripts", "references", "assets"):
+        folder = path / name
+        if not folder.exists() and not folder.is_symlink():
+            continue
+        pending = [folder]
+        count = size = 0
+        while pending and not budget.stopped:
+            current = pending.pop()
+            try:
+                if not stat.S_ISDIR(current.lstat().st_mode):
+                    partial = True
+                    continue
+                for entry in budget.entries(current, 513):
+                    info = entry.lstat()
+                    if stat.S_ISREG(info.st_mode):
+                        count += 1
+                        size += info.st_size
+                    elif stat.S_ISDIR(info.st_mode):
+                        pending.append(entry)
+                    else:
+                        partial = True
+            except OSError:
+                partial = True
+        result[name] = count, size
+    return result, partial or budget.stopped
