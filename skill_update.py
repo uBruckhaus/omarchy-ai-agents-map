@@ -213,10 +213,11 @@ def _bounded(argv, **kwargs):
     return ai_core.read_bounded_output(argv, **kwargs)
 
 
-def rewrite(skill_file: Path, server: str, tools: dict, installed, run=_bounded) -> tuple[str, str]:
+def rewrite(skill_file: Path, server: str, tools: dict, installed, run=_bounded, *, old=None) -> tuple[str, str]:
     """(new SKILL.md text, the agent that wrote it). Raises RuntimeError with every
     agent's reason when none gave a usable answer."""
-    old = read_skill(skill_file.parent)
+    if old is None:
+        old = read_skill(skill_file.parent)
     name = skill_name(old)
     if not name:
         raise RuntimeError("the SKILL.md has no name in its front matter")

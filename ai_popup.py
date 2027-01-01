@@ -4796,11 +4796,13 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             details.append(self.menu_item(_("Details"), popover, lambda: self.open_runtime_status(ident)))
         elif kind == "mcp" and self.details_opener(node_id):
             details.append(self.menu_item(_("Details"), popover, self.details_opener(node_id)))
-            details.append(self.menu_item(_("Remove"), popover, lambda: self.open_mcp_delete(ident),
+            server = next(s for s in self.inventory.mcp if s.id == ident)
+            details.insert(0, self.menu_item(_("Manage access"), popover,
+                                             self.server_action(server, lambda: self.manage_access(node_id))))
+            details.append(self.menu_item(_("Remove"), popover, self.server_action(server, lambda: self.open_mcp_delete(ident)),
                                           _("Take it from every agent and from the list")))
         elif kind == "skills" and any(s.path == ident for s in self.inventory.skill_sets):
             details.append(self.menu_item(_("Details"), popover, lambda: self.open_skills_details(ident)))
-        if kind in ("skills", "mcp") and self.details_opener(node_id):
             details.insert(0, self.menu_item(_("Manage access"), popover, lambda: self.manage_access(node_id)))
         return starts, details
 
@@ -4877,7 +4879,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         if kind == "mcp":
             server = next((m for m in self.inventory.mcp if m.id == ident), None)
             if server:
-                return lambda: self.open_mcp_details(server.name, server_id=ident)
+                return self.server_details_action(server)
         if kind == "skills" and any(s.path == ident for s in self.inventory.skill_sets):
             return lambda: self.open_skills_details(ident)
         return None

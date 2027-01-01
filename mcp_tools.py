@@ -257,7 +257,7 @@ def cached(name: str, identity: str | None = None) -> dict | None:
     it tells nothing of its server: it counts as none (left on disk) until asked again."""
     try:
         data = json.loads(ai_core.read_whole(cache_file(name), MAX_LINE, follow=False))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None
@@ -287,18 +287,22 @@ def for_server(server):
     """Only show a cache for this variant and configuration, even after reordering."""
     if not server.identity:
         return None
-    try:
-        data = cached(server.id, server.identity)
-    except RecursionError:
-        return None
-    if not data or not all(isinstance(data.get(key, ""), str) for key in ("checked", "server", "error")):
+    def text(value, limit):
+        return (isinstance(value, str) and len(value) <= limit and "\0" not in value
+                and not re.search(r"[\ud800-\udfff]", value))
+
+    data = cached(server.id, server.identity)
+    if not data or not all(text(data.get(key, ""), 300) for key in ("checked", "server", "error")):
         return None
     if data.get("status") == "ok":
         for key in ("tools", "prompts"):
             rows = data.get(key, [] if key == "prompts" else None)
             if not isinstance(rows, list) or len(rows) > MAX_TOOLS:
                 return None
-            if not all(isinstance(row, dict) and isinstance(row.get("name"), str)
-                       and isinstance(row.get("description"), str) for row in rows):
-                return None
+            for row in rows:
+                if not isinstance(row, dict) or not text(row.get("name"), 100) or not text(row.get("description"), 400):
+                    return None
+                params = row.get("params", [])
+                if not isinstance(params, list) or len(params) > 40 or not all(text(p, 64) for p in params):
+                    return None
     return data

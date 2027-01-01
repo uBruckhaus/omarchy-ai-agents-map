@@ -44,7 +44,14 @@ class GuideTest(unittest.TestCase):
         first = inventory.McpServer("notes", identity="one")
         second = inventory.McpServer("notes", id="notes~2", identity="two")
         host = SimpleNamespace(inventory=inventory.Inventory(mcp=[first, second]), open_mcp_details=Mock())
-        ai_popup.AgentsMap.details_opener(host, "mcp:notes~2")()
+        host.server_action = ai_popup.AgentsMap.server_action.__get__(host)
+        host.server_details_action = ai_popup.AgentsMap.server_details_action.__get__(host)
+        host.toast = Mock()
+        action = ai_popup.AgentsMap.details_opener(host, "mcp:notes~2")
+        action()
+        host.inventory.mcp[1] = inventory.McpServer("notes", id="notes~2", identity="replacement")
+        action()
+        host.toast.assert_called_once()
         host.open_mcp_details.assert_called_once_with("notes", server_id="notes~2")
         with tempfile.TemporaryDirectory() as tmp, patch.object(mcp_tools, "CACHE_DIR", Path(tmp)), \
                 patch.object(mcp_tools, "ask", side_effect=AssertionError("server started")):
@@ -60,6 +67,22 @@ class GuideTest(unittest.TestCase):
             self.assertIsNone(context_estimates.tools(second).tokens)
             path.write_text('{"status":"ok","identity":"changed","tools":[false]}')
             self.assertIsNone(context_estimates.tools(second).tokens)
+
+    def test_corrupt_metadata_is_not_rendered(self):
+        server = inventory.McpServer("notes", identity="one")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mcp_tools, "CACHE_DIR", Path(tmp)):
+            path = mcp_tools.cache_file(server.id)
+            for bad in ({"name": "a" * 101}, {"description": "\ud800"}, {"params": ["\0"]},
+                        {"params": ["k"] * 41}, {"description": "x" * 401}):
+                tool = {"name": "read", "description": "Read a note", **bad}
+                path.write_text(json.dumps(dict(identity="one", status="ok", tools=[tool])))
+                self.assertIsNone(mcp_tools.for_server(server))
+            path.write_text("[" * 2000 + "]" * 2000)
+            self.assertIsNone(mcp_tools.for_server(server))
+            path.unlink()
+            path.symlink_to(Path(tmp, "elsewhere"))
+            path.write_text(json.dumps(dict(identity="one", status="ok", tools=[])))
+            self.assertIsNone(mcp_tools.for_server(server))
 
     def test_nested_skills_and_partial(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,7 +107,8 @@ class TerminalTest(unittest.TestCase):
                 patch.object(agent_terminals, "on_terminal", return_value=True) as tty, \
                 patch.object(agent_terminals, "alive", return_value=True) as alive:
             for rows in ([], [client, client], [dict(client, address="0xaaa")], [dict(client, mapped=False)],
-                         [dict(client, hidden=True)], [dict(client, address='0xbee"')]):
+                         [dict(client, hidden=True)], [dict(client, address='0xbee"')], [dict(client, address="0xbe\r\n")],
+                         [dict(client, address="0xbee$(echo bad)")], [dict(client, address="<img>")]):
                 clients.return_value = rows
                 self.assertFalse(desktop.focus_terminal(item))
             clients.return_value = [client]

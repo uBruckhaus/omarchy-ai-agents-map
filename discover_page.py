@@ -382,8 +382,8 @@ class DiscoverPage:
         label(box, tr("Check the command or address for each agent. Even local tools can send results to an online assistant."
                       if tool else "Every agent reading this folder can use its skills. Check SKILL.md for commands and review any scripts before use."))
         label(box, tr("Connected") + " · " + (", ".join(data.agents) or "—"))
-        button(box, tr("Details"), lambda: host.open_mcp_details(data.name, server_id=data.id) if tool
-               else host.open_skills_details(data.path))
+        details = host.server_details_action(data) if tool else lambda: host.open_skills_details(data.path)
+        button(box, tr("Details"), details)
         label(box, tr("Manage access"), "am-section-heading")
         label(box, tr("Undo restores local changes. It cannot recall shared data or reverse actions in another service."))
         for agent in host.agent_list:
@@ -392,7 +392,8 @@ class DiscoverPage:
             if tool and mcp_ctl.supported(agent.command):
                 if agent.command not in data.agents and mcp_ctl.is_connected(agent.command, data.name):
                     continue
-                button(box, agent.name, lambda a=agent: host.open_mcp_connect("agent:" + a.command, data.name, server_id=data.id))
+                button(box, agent.name, host.server_action(data, lambda a=agent: host.open_mcp_connect(
+                    "agent:" + a.command, data.name, server_id=data.id)))
             elif not tool and skills_ctl.own_dir(agent.command):
                 button(box, agent.name, lambda a=agent: host.open_skills_connect("agent:" + a.command, data.path))
 

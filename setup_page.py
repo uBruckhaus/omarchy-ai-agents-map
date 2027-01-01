@@ -522,7 +522,8 @@ class SetupPage:
                 name = server.name.lower()
                 icon = MCP_GLYPHS.get(name) or next((g for k, g in MCP_GROUP_GLYPHS.items() if k in name), "app")
                 flow.append(self.item_card(node_id, glyph(icon), server.id, users,
-                                           lambda s=server: self.open_mcp_details(s.name, s.id), update=updates.get(node_id),
+                                           self.server_details_action(server),
+                                           update=updates.get(node_id),
                                            dim=not server.agents))
             flow.append(self.add_tile(_("Add MCP server"), _("{0} new on this PC").format(len(new_mcp)) if new_mcp
                                       else _("Recommended, registry, this PC"), "app", self.open_add_mcp))

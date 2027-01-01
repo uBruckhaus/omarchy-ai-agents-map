@@ -28,7 +28,10 @@ selected connection in Discover. Choose an agent to review its changes.
 Press **Ctrl+Shift+L** or choose **More → Live agents** to see who is working, today's
 usage and the plan when available. Choose **Terminal** to return to a session. If a
 terminal process owns several windows, the plugin leaves your workspace alone.
-**Sign in** opens a review first. Esc closes it without starting sign-in.
+For an external terminal, the plugin checks the agent process, its start time and
+its parent processes against the current Hyprland window list before requesting
+focus by window address. For a background session, choose the watch action
+to open a separate terminal. **Sign in** opens a review first. Esc closes it without starting sign-in.
 
 Open **Discover → Quick start** and choose a task such as **Review commits**. Try
 **Preview → Connect → Undo** on the example agent. This practice connection stays
@@ -46,7 +49,7 @@ a fresh tool list.
 
 Screenshots use sample data. For the desktop app, visit [maprisma.com](https://maprisma.com).
 
-## What’s new in 3.1
+## Discover tools and skills
 
 Open **Discover** on AI Map, from **More** or from a connection preview. Try **invoices** or
 **Rechnungen**. For one invoice, attach the file. For a folder of receipts, choose Filesystem.

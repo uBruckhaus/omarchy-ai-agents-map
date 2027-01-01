@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "ubruckhaus.ai-agents-map",
   "name": "AI Agents Map",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "author": "Uwe Bruckhaus",
   "license": "MIT",
   "description": "See which models, MCP servers and skills your coding agents use. Draw connections on the map and preview changes before applying them. Open Live agents to check daily usage or return to a terminal. Try a sample connection in Quick start. For the desktop app, visit maprisma.com.",

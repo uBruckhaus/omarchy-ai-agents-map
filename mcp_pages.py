@@ -46,6 +46,22 @@ def registry_range(page: int, shown: int, total, more: bool) -> str:
 class McpPages:
     # --- MCP server details (the (i) on its card) ---------------------------------------------------
 
+    def server_action(self, server, action):
+        """A refresh can reassign a variant number while a menu is still open."""
+        key, identity = server.id, server.identity
+
+        def run(*_args):
+            current = next((s for s in self.inventory.mcp if s.id == key), None)
+            if current is None or current.identity != identity or (not identity and current is not server):
+                self.toast(_("Connection details unavailable. Refresh the map."), 4)
+                return
+            return action()
+
+        return run
+
+    def server_details_action(self, server):
+        return self.server_action(server, lambda: self.open_mcp_details(server.name, server_id=server.id))
+
     def build_mcp_page(self) -> Gtk.Widget:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=ai_core.GAP)
         page.add_css_class("am-add-page")       # one text scale (see the CSS)
@@ -76,6 +92,8 @@ class McpPages:
         for command in server.agents:
             self.section_heading(body, names.get(command, command))
             entry = mcp_ctl.normal(mcp_ctl.raw_entries(command).get(name))
+            if entry and server.identity and mcp_ctl.identity_hash(entry) != server.identity:
+                entry = None
             self.detail_grid(body, self.mcp_rows(command, entry))
         missing = [a.name for a in self.agent_list
                    if a.installed and a.command not in server.agents and mcp_ctl.supported(a.command)]
@@ -85,7 +103,7 @@ class McpPages:
                       + _("draw a line from the agent to this box on the map to add it."))
         self.mcp_tools_section(body, server)
         self.mcp_skills_section(body, server)
-        self.access_button(body, "mcp:" + server.id)
+        self.access_button(body, "mcp:" + server.id, server)
         self.mcp_showing = server.id
         self.show_page("mcp")
         self.update_header()
@@ -181,8 +199,11 @@ class McpPages:
         if partial:
             self.note(content, _("Partial"))
 
-    def access_button(self, body, node_id):
-        body.append(self.action_button(_("Manage access"), on_click=lambda: self.manage_access(node_id)))
+    def access_button(self, body, node_id, server=None):
+        def manage():
+            self.manage_access(node_id)
+
+        body.append(self.action_button(_("Manage access"), on_click=self.server_action(server, manage) if server else manage))
 
     def manage_access(self, node_id):
         """Select exactly this saved item. The agent buttons open the existing diff review."""
@@ -289,9 +310,11 @@ class McpPages:
             GLib.idle_add(say, _("{0} rewrites the skill (this can take a few minutes)…").format(
                 " / ".join(agent_name(c) for c in skill_update.writers(installed))))
             try:
-                old = file.read_text(encoding="utf-8")
-                new, writer = skill_update.rewrite(file, name, tools, installed)
-            except (OSError, RuntimeError) as error:
+                if skill_update.own_skill_file(file.parent) != file:
+                    raise RuntimeError(_("Skill file changed. Refresh the map."))
+                old = ai_core.read_whole(file, skill_update.MAX_SKILL, follow=False).decode("utf-8")
+                new, writer = skill_update.rewrite(file, name, tools, installed, old=old)
+            except (OSError, RuntimeError, UnicodeError) as error:
                 GLib.idle_add(done, None, None, tools, str(error))
                 return
             GLib.idle_add(done, old, (new, writer), tools, "")
@@ -826,13 +849,13 @@ class McpPages:
         buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
         details = Gtk.Button(label=_("Details…"))
         details.add_css_class("am-small-btn")
-        details.connect("clicked", lambda *_: self.open_mcp_details(server.name, server.id))
+        details.connect("clicked", self.server_details_action(server))
         buttons.append(details)
         remove = Gtk.Button(label=_("Remove…"))
         remove.add_css_class("am-small-btn")
         remove.add_css_class("am-danger")
         remove.set_tooltip_text(_("Take it from every agent and from the list"))
-        remove.connect("clicked", lambda *_: self.open_mcp_delete(server.id))
+        remove.connect("clicked", self.server_action(server, lambda: self.open_mcp_delete(server.id)))
         buttons.append(remove)
         box.append(buttons)
 

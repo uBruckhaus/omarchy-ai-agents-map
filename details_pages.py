@@ -199,7 +199,7 @@ class DetailsPages(SetupDetails):
         for server in self.inventory.mcp:
             if command in server.agents:
                 group.append(self.action_button(_("MCP") + " · " + server.id,
-                                                on_click=lambda s=server: self.open_mcp_details(s.name, s.id)))
+                                                on_click=self.server_details_action(server)))
         for folder in self.inventory.skill_sets:
             if command in folder.agents:
                 group.append(self.action_button(_("Skills") + " · " + folder.path,
