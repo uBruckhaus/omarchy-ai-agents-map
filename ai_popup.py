@@ -1166,19 +1166,33 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.gpu_card.group_card.set_visible(False)        # until the first reading has a card
         # One row above the map, as in Maprisma: what is selected (only then) on the left; the columns'
         # switches, the zoom and the layout pin on the right.
+        toolbar = Gtk.Grid(column_spacing=8)
         bar = Gtk.Box(spacing=8)
         # What is selected and the columns' switches scroll sideways in a narrow window (Maprisma's
         # map_editor: the chips in a horizontal scroll view, the zoom fixed at the right), so the row never
         # makes the page wider than the window and every control stays reachable.
         lead = Gtk.Box(spacing=5, hexpand=True)
         lead_scroll = Gtk.ScrolledWindow(hexpand=True, propagate_natural_width=True, propagate_natural_height=True)
-        lead_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        lead_scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER)
         # The row at its natural width: what is selected and the narrow-window note scroll, never "…".
         viewport = Gtk.Viewport(hscroll_policy=Gtk.ScrollablePolicy.NATURAL, scroll_to_focus=True)   # Tab
         viewport.set_child(lead)
         lead_scroll.set_child(viewport)
         self.map_bar_scroller = lead_scroll
-        bar.append(lead_scroll)
+        toolbar.attach(lead_scroll, 0, 0, 1, 1)
+        toolbar.attach(bar, 1, 0, 1, 1)
+        # GTK's overlay scrollbar expands over the buttons on hover and takes their clicks.
+        # Give it a separate row only when the selection and column switches overflow.
+        adjustment = lead_scroll.get_hadjustment()
+        scroll = Gtk.Scrollbar(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment, visible=False)
+        scroll.add_css_class("am-map-scroll")
+        # The adjustment changes during grid allocation. Show the track after that pass.
+        def update_scrollbar():
+            scroll.set_visible(adjustment.get_upper() > adjustment.get_page_size())
+            return GLib.SOURCE_REMOVE
+
+        adjustment.connect("changed", lambda *_: GLib.idle_add(update_scrollbar))
+        toolbar.attach(scroll, 0, 1, 1, 1)
         self.side_filter = Gtk.Label(xalign=0, hexpand=True)
         self.side_filter.add_css_class("am-agent-detail")
         self.side_filter.set_ellipsize(Pango.EllipsizeMode.END)   # a very long selection in a wide window
@@ -1229,7 +1243,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         reset.connect("clicked", lambda _b: self.side_map.default_layout())
         bar.append(reset)
         self.map_layout_reset = reset
-        side.append(bar)
+        side.append(toolbar)
         side.append(self.build_first_card())
         self.side_map = MapView()
         self.side_map.set_layers(ai_core.map_layers())

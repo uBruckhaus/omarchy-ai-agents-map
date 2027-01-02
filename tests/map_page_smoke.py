@@ -1,5 +1,5 @@
 """A real GTK build of the whole window (run by test_tab_links.MapPageNarrowTest under a headless Broadway
-display with an isolated HOME, nothing scanned or started): the AI Map page at 800, 600, 500 and 420 px and
+display with an isolated HOME, nothing scanned or started): the AI Map page at 917, 800, 600, 500 and 420 px and
 wide again. The page is never wider than the window; the row above the map overflows into its own sideways
 scroll in a narrow window (not at 1000 px), the rightmost chip comes into view by scrolling and by the
 keyboard, what is selected stays readable (never "…"), the zoom, pin and Default layout stay inside; the
@@ -100,6 +100,16 @@ def check(app, width, selected):
     # The row above the map: scrolls in a narrow window, fits without scrolling in a wide one.
     row = chip_row(app)
     overflows = row.get_upper() > row.get_page_size() + 0.5
+    # A hovering overlay scrollbar used to take clicks from the Agents button in half-screen tiles.
+    scroller = app.map_bar_scroller
+    scrollbar = scroller.get_parent().get_child_at(0, 1)
+    wait_for(lambda: scrollbar.get_mapped() == overflows)
+    if overflows:
+        assert scrollbar.get_adjustment() == row
+        wait_for(lambda: scrollbar.get_height() > 0)
+        ok, track = scrollbar.compute_bounds(scroller)
+        assert ok and track.get_height() > 0 and track.get_y() >= scroller.get_height(), \
+            (width, "scrollbar overlaps buttons", track.get_y(), track.get_height(), scroller.get_height())
     if not selected and width >= 1000:
         assert not overflows, (width, "a wide window needs no scrolling", row.get_upper(), row.get_page_size())
     if width <= 500:
@@ -148,7 +158,7 @@ app.window.present()
 spin(1.0)
 app.first_card.set_visible(True)         # the first connection's card shown
 spin(0.5)
-for width in (800, 600, 500, 420, 1000):    # Broadway's screen is 1024 px wide
+for width in (917, 800, 600, 500, 420, 1000):    # Broadway's screen is 1024 px wide
     for selected in (False, True):
         check(app, width, selected)
 # Watch how at 420 px: the 560 px animation scrolls sideways inside the card, the page stays the window's width.
