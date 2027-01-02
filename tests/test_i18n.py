@@ -1,4 +1,4 @@
-import re
+import string
 import sys
 import unittest
 from pathlib import Path
@@ -30,16 +30,36 @@ class I18nTest(unittest.TestCase):
             self.assertFalse(missing, (code, missing))
 
     def test_placeholders_match(self):
+        def fields(text):
+            return sorted((name, spec, conversion) for _, name, spec, conversion
+                          in string.Formatter().parse(text) if name is not None)
+
         for code, table in i18n.STRINGS.items():
             for key, value in table.items():
-                if isinstance(value, list):   # plural forms: the singular's placeholders and the count
-                    allowed = set(re.findall(r"\{\d+\}", key)) | {"{0}"}
-                    for form in value:
-                        extra = set(re.findall(r"\{\d+\}", form)) - allowed
-                        self.assertLessEqual(len(extra), 1, (code, key))
-                    continue
-                self.assertEqual(sorted(re.findall(r"\{\d+\}", key)), sorted(re.findall(r"\{\d+\}", value)),
-                                 (code, key))
+                with self.subTest(language=code, key=key):
+                    expected = fields(key)
+                    if isinstance(value, list):
+                        # Plural forms may replace the literal 1 with a count parameter.
+                        for form in value:
+                            extra = set(fields(form)) - set(expected)
+                            self.assertLessEqual(len(extra), 1)
+                            for name, spec, conversion in extra:
+                                self.assertTrue(name.isdecimal() and not spec and not conversion)
+                    else:
+                        self.assertEqual(expected, fields(value))
+
+    def test_budget_and_hardware_units(self):
+        for code, table in i18n.STRINGS.items():
+            with self.subTest(language=code):
+                for key in ("Spent ${0:.2f}", "Spent ${0:.2f} / ${1:.2f}"):
+                    rendered = table[key].format(1.25, 20)
+                    self.assertIn("$1.25", rendered)
+                    if "/" in key:
+                        self.assertIn("$20.00", rendered)
+                hardware = table["{0} · {1:.1f} GiB video memory · {2:.1f} GiB RAM · {3} physical / {4} logical cores"]
+                summary = hardware.format("CPU", 8.5, 16, 4, 8)
+                self.assertIn("8.5 GiB", summary)
+                self.assertIn("16.0 GiB RAM", summary)
 
 
 if __name__ == "__main__":

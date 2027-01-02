@@ -1,4 +1,4 @@
-# AI Agents Map 3.3.1
+# AI Agents Map 3.3.2
 
 [![Explore the map and compare sample answers](preview.png)](docs/images/map.png)
 

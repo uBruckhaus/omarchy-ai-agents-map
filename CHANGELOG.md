@@ -1,5 +1,9 @@
 # AI Agents Map
 
+## 3.3.2
+
+- Preserve budget, currency and hardware formatting across all eight languages.
+
 ## 3.3.1
 
 - List the Live agents shortcut in both help views and clarify the translated map controls.
