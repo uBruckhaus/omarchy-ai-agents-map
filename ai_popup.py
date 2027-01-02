@@ -5594,6 +5594,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             (_("Projects & Map"), [
                 ("Ctrl+N", _("New project (on Projects tab)")),
                 ("F5", _("Refresh agents, models, and projects")),
+                ("Ctrl+Shift+L", _("Live agents")),
                 ("Ctrl++ / Ctrl+- / Ctrl+0", _("Zoom in, zoom out or fit the map")),
                 ("F12", _("Save private window screenshot")),
                 ("Ctrl+?", _("Show keyboard shortcuts")),

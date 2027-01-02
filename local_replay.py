@@ -122,9 +122,12 @@ def compare(text, targets, cancel):
     ) or len({(t.provider, t.model) for t in targets}) != len(targets):
         raise ValueError("Invalid comparison")
     # Refuse the whole selection before sending if any destination changed.
-    for target in targets:
-        if cancel.is_set() or target not in loaded(target.provider, cancel):
-            return []
+    try:
+        for target in targets:
+            if cancel.is_set() or target not in loaded(target.provider, cancel):
+                return []
+    except ERRORS:
+        return []
     results = []
     for target in targets:
         if cancel.is_set():

@@ -39,6 +39,7 @@ class TableTest(unittest.TestCase):
             "F5": ("ai_popup.py", "Gdk.KEY_F5"), "F12": ("ai_popup.py", "Gdk.KEY_F12"),
             "Esc": ("ai_popup.py", "Gdk.KEY_Escape"), "Backspace": ("ai_popup.py", "Gdk.KEY_BackSpace"),
             "Ctrl++": ("ai_popup.py", "Gdk.KEY_plus"), "Ctrl+−": ("ai_popup.py", "Gdk.KEY_minus"),
+            "Ctrl+Shift+L": ("ai_popup.py", "Gdk.KEY_L"),
             "Ctrl+0": ("ai_popup.py", "Gdk.KEY_0"), "Shift+click": ("map_view.py", "shift"),
             "Ctrl+↑ / Ctrl+↓": ("projects_page.py", "Gdk.KEY_Up"),
             "Ctrl+Home / Ctrl+End": ("projects_page.py", "Gdk.KEY_Home"),
@@ -108,7 +109,8 @@ class SectionTest(unittest.TestCase):
         first = next(r for r in window if r.get_title() == "Projects tab")
         self.assertIn("Ctrl+1", labels(first))
         zoom = rows(host.groups[2])
-        self.assertTrue(any(r.get_title() == "Back to 100 %" and "Ctrl+0" in labels(r) for r in zoom))
+        self.assertTrue(any(r.get_title() == "Fit the whole map" and "Ctrl+0" in labels(r) for r in zoom))
+        self.assertTrue(any(r.get_title() == "Live agents" and "Ctrl+Shift+L" in labels(r) for r in zoom))
         self.assertFalse(re.search(r"Move up|Move down", " ".join(r.get_title() for g in host.groups for r in rows(g))))
 
 

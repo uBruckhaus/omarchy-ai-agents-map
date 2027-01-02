@@ -121,31 +121,6 @@ For a recurring report, look for a skill. Press Esc once for the same results an
 | --- | --- | --- |
 | [![Agent details with maintenance and launch actions](docs/images/agent-details.png)](docs/images/agent-details.png) | [![Codex version, model and provider](docs/images/diagnostics.png)](docs/images/diagnostics.png) | [![Review a local scenario or open history](docs/images/local-scenarios.png)](docs/images/local-scenarios.png) |
 
-## Compare local models
-
-From **Live agents**, choose **Compare local models**. Select two to six loaded
-models and enter one task (up to 4,096 UTF-16 code units). **Review** shows
-the exact message and destinations. **Cancel** sends nothing at that step.
-**Send** runs one request at a time. Compare answers, elapsed time and costs
-when reported. A missing cost is unknown. A response over 8,192 UTF-16 units
-is rejected. Cancelling during a comparison stops the remaining requests.
-It cannot retract text already sent.
-
-| Review a task | Compare sample answers |
-| --- | --- |
-| [![Select loaded local models](docs/images/compare.png)](docs/images/compare.png) | [![Two sample answers and times](docs/images/results.png)](docs/images/results.png) |
-
-**Privacy.** A local server can log or forward requests. Omit secrets. The plugin
-sends only the reviewed message and generation parameters. It does not attach
-files, agent history or credentials. Answers are plain text. The comparison
-does not save them, invoke tools, load models explicitly or start a provider.
-
-**Optional companions.** Live agents can open an installed Maprisma AI Playground,
-AI Monitor or LLM Monitor. The buttons appear only for recognized executable
-files. No task, model, project, or user-supplied argument is passed.
-
-Screenshots use sample data. [View the full map](docs/images/map.png). Select an image to enlarge it.
-
 ### Connect by drawing
 
 ![An agent is connected to a local LLM, a model, an MCP server and a skill folder by drawing lines; then its pin and right-click menu](assets/drawing-demo.gif)

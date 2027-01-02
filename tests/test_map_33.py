@@ -62,6 +62,8 @@ class ReplayTest(unittest.TestCase):
                 replay.compare("task", self.targets[:1] * 2, self.cancel)
             scan.side_effect = [self.targets, self.targets, []]
             self.assertEqual(replay.compare("task", self.targets, self.cancel), [])
+            scan.side_effect = OSError("closed")
+            self.assertEqual(replay.compare("task", self.targets, self.cancel), [])
             self.cancel.set()
             self.assertEqual(replay.compare("task", self.targets, self.cancel), [])
             send.assert_not_called()
@@ -86,6 +88,14 @@ class ReplayTest(unittest.TestCase):
 
 
 class MapTest(unittest.TestCase):
+    def test_synthetic_drag_without_a_surface_event_uses_offsets(self):
+        gesture, axis = Mock(), Mock()
+        gesture.get_current_event.return_value = None
+        self.assertFalse(map_view.gesture_position(gesture)[0])
+        view = SimpleNamespace(pan={axis: 200}, scroll_adjustment=axis, set_cursor_from_name=Mock())
+        map_view.MapView.on_link_update(view, gesture, 0, 50)
+        axis.set_value.assert_called_once_with(150)
+
     def test_fit_tall_and_steps(self):
         view = SimpleNamespace(viewport_width=lambda: 400, min_width=1200, scroll_adjustment=Mock(),
                                needed_height=lambda: 3200, axes={}, pending_center={}, relayout=Mock(), zoom=1,

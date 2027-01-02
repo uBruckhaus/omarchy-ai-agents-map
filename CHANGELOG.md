@@ -1,5 +1,10 @@
 # AI Agents Map
 
+## 3.3.1
+
+- List the Live agents shortcut in both help views and clarify the translated map controls.
+- Handle missing pointer events and disconnected models during review.
+
 ## 3.3.0
 
 - Fit every selected column and card, pan the background and swap wheel actions.

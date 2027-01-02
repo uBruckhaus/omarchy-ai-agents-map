@@ -369,6 +369,7 @@ class SettingsPages:
         (N_("AI Map"), (
             ("Ctrl++", N_("Zoom in")),
             ("Ctrl+−", N_("Zoom out")),
+            ("Ctrl+Shift+L", N_("Live agents")),
             ("Ctrl+0", N_("Fit the whole map")),
             ("Shift+click", N_("Add a box to the selection")),
         )),

@@ -124,6 +124,11 @@ ICON_RECTS = ("menu_rects", "pin_rects", "details_rects", "setup_rects", "start_
               "stop_rects", "halt_rects", "subagent_rects", "traffic_rects")
 
 
+def gesture_position(gesture):
+    event = gesture.get_current_event()
+    return event.get_position() if event is not None else (False, 0.0, 0.0)
+
+
 def inside_rect(rect, x, y):
     left, top, width, height = rect
     return left <= x < left + width and top <= y < top + height
@@ -1433,7 +1438,7 @@ class MapView(Gtk.DrawingArea):
             return
         if node_id is None and getattr(self, "axes", None):
             # Gesture offsets move with the scrolled canvas. Surface coordinates stay fixed.
-            self.pan_start = gesture.get_current_event().get_position()
+            self.pan_start = gesture_position(gesture)
             self.pan = {axis: axis.get_value() for axis in self.axes}
             self.link = None
             return
@@ -1448,7 +1453,7 @@ class MapView(Gtk.DrawingArea):
 
     def on_link_update(self, gesture, dx, dy):
         if getattr(self, "pan", None):
-            ok, x, y = gesture.get_current_event().get_position()
+            ok, x, y = gesture_position(gesture)
             if ok and self.pan_start[0]:
                 dx, dy = x - self.pan_start[1], y - self.pan_start[2]
             if gesture.is_recognized() and (abs(dx) + abs(dy) >= 5 or gesture.get_sequence_state(
