@@ -1,5 +1,9 @@
 # AI Agents Map
 
+## 3.3.4
+
+- Update the map toolbar scrollbar once per batch of resize events using the latest available width.
+
 ## 3.3.3
 
 - Keep the scrollbar below the map toolbar in narrow windows so hovering never blocks clicks on the column buttons.

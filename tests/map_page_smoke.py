@@ -9,6 +9,7 @@ the page. Prints MAP OK."""
 import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -158,6 +159,14 @@ app.window.present()
 spin(1.0)
 app.first_card.set_visible(True)         # the first connection's card shown
 spin(0.5)
+# A resize can change the adjustment repeatedly before GTK returns to the main loop.
+for _ in range(2):
+    with patch.object(GLib, "idle_add", wraps=GLib.idle_add) as schedule:
+        for _ in range(32):
+            chip_row(app).emit("changed")
+        assert schedule.call_count == 1, ("toolbar callbacks per resize burst", schedule.call_count)
+    spin(0.2)
+
 for width in (917, 800, 600, 500, 420, 1000):    # Broadway's screen is 1024 px wide
     for selected in (False, True):
         check(app, width, selected)
@@ -221,7 +230,6 @@ assert app.page_name() == "main"
 print("DISCOVER OK")
 
 # Exercise the narrow single-pane guide. Nothing in the practice flow may call a real action.
-from unittest.mock import patch
 import discover as catalog
 resize(app, 420)
 discover.open()

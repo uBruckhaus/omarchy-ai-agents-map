@@ -1186,12 +1186,22 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         adjustment = lead_scroll.get_hadjustment()
         scroll = Gtk.Scrollbar(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment, visible=False)
         scroll.add_css_class("am-map-scroll")
-        # The adjustment changes during grid allocation. Show the track after that pass.
+        # Grid allocation can change the adjustment repeatedly. Read its final size once at idle.
+        scrollbar_pending = False
+
         def update_scrollbar():
-            scroll.set_visible(adjustment.get_upper() > adjustment.get_page_size())
+            nonlocal scrollbar_pending
+            scrollbar_pending = False
+            scroll.set_visible(adjustment.get_upper() > adjustment.get_page_size() + 0.5)
             return GLib.SOURCE_REMOVE
 
-        adjustment.connect("changed", lambda *_: GLib.idle_add(update_scrollbar))
+        def queue_scrollbar(_adjustment):
+            nonlocal scrollbar_pending
+            if not scrollbar_pending:
+                scrollbar_pending = True
+                GLib.idle_add(update_scrollbar)
+
+        adjustment.connect("changed", queue_scrollbar)
         toolbar.attach(scroll, 0, 1, 1, 1)
         self.side_filter = Gtk.Label(xalign=0, hexpand=True)
         self.side_filter.add_css_class("am-agent-detail")
