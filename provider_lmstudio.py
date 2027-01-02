@@ -57,6 +57,7 @@ def lms_loaded(runner=None) -> dict:
 
 class Engine(llm_engine.Engine):
     """LM Studio has no user service: its own CLI (lms) starts and stops its server and loads models."""
+    replay_probe = (1234, "/api/v0/models", "data", "id", ("state",))
     config = ({'id': 'contextLength',
       'label': 'Context size',
       'role': 'context',

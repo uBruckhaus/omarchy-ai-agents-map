@@ -31,7 +31,7 @@ class SubagentsPage:
         self.subagents_note.add_css_class("dim-label")
         page.append(self.subagents_note)
         self.sub_map = map_view.MapView()
-        self.sub_map.three_d = map_3d.enabled(ai_core.setting("flutter_map_layout"))   # Settings › Map › 3D
+        self.sub_map.apply_look(ai_core.setting("flutter_map_layout"))   # Settings › Map › 3D
         self.sub_map.group_titles = {"agents": _("Agents"), "subagents": _("Subagents")}
         self.sub_map.traffic_tip = self.traffic_tip
         self.sub_map.on_traffic = lambda node_id: self.open_traffic(node_id.partition(":")[2])

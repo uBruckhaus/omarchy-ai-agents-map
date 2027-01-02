@@ -1233,6 +1233,8 @@ def local_http(method: str, port: int, path: str, body=None, *, timeout: float =
     try:
         check_peer(sock, port, own_only=own_only)     # the listener that accepted it, before the first byte
         sock.settimeout(max(0.1, min(5.0, timeout)))
+        if stopped():
+            raise AskError("cancelled")
         sock.sendall(head + data)
         sock.settimeout(0.2)
         while True:

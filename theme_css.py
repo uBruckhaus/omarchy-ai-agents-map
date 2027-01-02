@@ -134,7 +134,7 @@ class ThemeCss:
            Open ›, Refresh, "1.3 of 24.0 GB in use", card names); group headings (AI SETUP, GPU MEMORY);
            hints. The header sits outside .am-card in a header bar (Asterism), so these are unscoped. */
         .am-title {{ font-size: 17px; font-weight: 700; }}
-        .am-headerbar {{ background: {bg_hex}; color: {fg_hex}; }}
+        .am-headerbar {{ background: {bg_hex}; color: {fg_hex}; border-bottom: 1px solid {accent_hex}; }}
         .am-header-row {{ padding: 8px 17px; min-height: 34px; }}   /* 17 px: the card's padding (AI SETUP) */
         button.am-view-btn label, headerbar button.am-view-btn label, .am-control-text,
         button.am-control-btn label, .am-card button.am-small-btn.am-control-btn label {{ font-size: 13px;

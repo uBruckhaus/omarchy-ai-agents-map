@@ -120,7 +120,50 @@ def rgba(hex_code: str, alpha: float = 1.0):
     return color.red, color.green, color.blue, alpha
 
 
+ICON_RECTS = ("menu_rects", "pin_rects", "details_rects", "setup_rects", "start_rects", "console_rects",
+              "stop_rects", "halt_rects", "subagent_rects", "traffic_rects")
+
+
+def inside_rect(rect, x, y):
+    left, top, width, height = rect
+    return left <= x < left + width and top <= y < top + height
+
+
+def icon_background(view, cr, name, node_id):
+    if getattr(view, "hot_icon", None) != (name, node_id) or not view.hover_icons:
+        return
+    x, y, w, h = getattr(view, name)[node_id]
+    tone = "accent" if view.hover_color == "theme:window" else view.hover_color
+    cr.save()
+    cr.new_path()
+    cr.set_source_rgba(*view.color(tone))
+    cr.arc(x + w / 2, y + h / 2, 10, 0, 2 * math.pi)
+    cr.fill()
+    cr.restore()
+
+
+def crop_pixels(width, height, scale):
+    """Native through 4096 × 2304. Bound a single RGBA texture to 36 MiB."""
+    factor = min(scale, 8192 / max(width, height), math.sqrt(9437184 / (width * height)))
+    return max(1, int(width * factor)), max(1, int(height * factor))
+
+
 class MapView(Gtk.DrawingArea):
+    three_d_cards = three_d_group_cards = hover_icons = True
+    wheel_zoom = False
+    hover_color = "#bdbdbd"
+    hot_icon = None
+    pan = None
+
+    def load_options(self, look):
+        for key in ("three_d_cards", "three_d_group_cards", "hover_icons", "wheel_zoom", "hover_color"):
+            setattr(self, key, look.get(key, getattr(MapView, key)))
+
+    def apply_look(self, look):
+        self.load_options(look)
+        self.set_three_d(map_3d.enabled(look))
+        self.queue_draw()
+
     def __init__(self):
         super().__init__()
         self.graph = None
@@ -512,7 +555,7 @@ class MapView(Gtk.DrawingArea):
         self.tints = self.model_tints(graph)
         if self.selected_edge and not any((e.source, e.target) == self.selected_edge for e in graph.edges):
             self.selected_edge = None
-        self.hover = None
+        self.hover = self.hot_icon = None
         ids = {n.id for n in graph.nodes}
         if any(i not in ids for i in self.selected):
             self.selected = [i for i in self.selected if i in ids]
@@ -710,6 +753,7 @@ class MapView(Gtk.DrawingArea):
 
     def toggle_used_only(self, key: str):
         (self.used_only.discard if key in self.used_only else self.used_only.add)(key)
+        self.fit_pending = True
         self.relayout()
         self.queue_draw()
         if self.on_layout is not None:
@@ -988,10 +1032,14 @@ class MapView(Gtk.DrawingArea):
     def set_mode(self, off_layers, hidden_ids):
         """The header's setup choice: categories and boxes left out, on top of the
         user's own Show choices (which stay as they are)."""
+        if (self.mode_off, self.mode_hidden) != (set(off_layers), set(hidden_ids)):
+            self.fit_pending = True
         self.mode_off, self.mode_hidden = set(off_layers), set(hidden_ids)
         self.set_layers(self.layers)
 
     def set_layers(self, layers):
+        if self.layers != set(layers):
+            self.fit_pending = True
         self.layers = set(layers)
         if self.graph is not None:
             off = graph_model.hidden_by_layers(self.graph, self.layers - self.mode_off,
@@ -1019,7 +1067,7 @@ class MapView(Gtk.DrawingArea):
             return
         self.scroll_adjustment = adjustment
         adjustment.connect("value-changed", lambda *_: self.queue_draw())
-        adjustment.connect("notify::page-size", lambda *_: self.queue_draw())
+        scroller.get_hadjustment().connect("value-changed", lambda *_: self.queue_draw())
         for axis in (scroller.get_hadjustment(), adjustment):
             self.axes[axis] = axis.get_page_size()
             axis.connect("changed", self.axis_changed)
@@ -1037,11 +1085,17 @@ class MapView(Gtk.DrawingArea):
             axis.set_value(axis.get_value() + (old - page) / 2)
         self.queue_draw()
 
+    def request_fit(self):
+        self.fit_pending = True
+        self.queue_draw()
+
     def fit_width(self):
         if not self.min_width or not self.viewport_width():
             return
-        factor = self.viewport_width() / self.min_width
-        self.set_zoom(max((z for z in ZOOM_STEPS if z <= min(1, factor)), default=ZOOM_STEPS[0]))
+        page = self.scroll_adjustment.get_page_size() if self.scroll_adjustment else self.get_height()
+        if page <= 0:
+            return
+        self.set_zoom(min(1.0, self.viewport_width() / self.min_width, page / max(1, self.needed_height())))
         self.pending_center.clear()
         for axis in self.axes:
             axis.set_value(0)
@@ -1089,7 +1143,8 @@ class MapView(Gtk.DrawingArea):
         self.queue_draw()
 
     def set_zoom(self, zoom: float):
-        zoom = min(ZOOM_STEPS, key=lambda z: abs(z - zoom))
+        self.fit_pending = False
+        zoom = min(2.0, zoom) if zoom > 0 else 1.0
         if zoom != self.zoom:
             for axis in self.axes:
                 page = axis.get_page_size()
@@ -1108,12 +1163,13 @@ class MapView(Gtk.DrawingArea):
 
     def zoom_step(self, direction: int) -> float:
         """The next zoom step in or out (direction +1 / -1)."""
-        index = ZOOM_STEPS.index(min(ZOOM_STEPS, key=lambda z: abs(z - self.zoom)))
-        return ZOOM_STEPS[max(0, min(len(ZOOM_STEPS) - 1, index + direction))]
+        if direction > 0:
+            return next((z for z in ZOOM_STEPS if z > self.zoom + 1e-8), 2.0)
+        return next((z for z in reversed(ZOOM_STEPS) if z < self.zoom - 1e-8), self.zoom)
 
     def on_scroll(self, controller, _dx, dy):
-        """Ctrl+scroll zooms; plain scrolling scrolls."""
-        if not controller.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK or dy == 0:
+        ctrl = bool(controller.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK)
+        if ctrl == self.wheel_zoom or not dy:
             return False
         self.set_zoom(self.zoom_step(-1 if dy > 0 else 1))
         if self.on_zoom is not None:
@@ -1375,6 +1431,12 @@ class MapView(Gtk.DrawingArea):
             self.link = {"from": node_id, "move": True, "start": (x, y), "x": x, "y": y, "target": None,
                          "drawing": False}
             return
+        if node_id is None and getattr(self, "axes", None):
+            # Gesture offsets move with the scrolled canvas. Surface coordinates stay fixed.
+            self.pan_start = gesture.get_current_event().get_position()
+            self.pan = {axis: axis.get_value() for axis in self.axes}
+            self.link = None
+            return
         if node_id is None or self.kind_of(node_id) == "more":
             gesture.set_state(Gtk.EventSequenceState.DENIED)
             self.link = None
@@ -1385,6 +1447,17 @@ class MapView(Gtk.DrawingArea):
                      "order_only": only}
 
     def on_link_update(self, gesture, dx, dy):
+        if getattr(self, "pan", None):
+            ok, x, y = gesture.get_current_event().get_position()
+            if ok and self.pan_start[0]:
+                dx, dy = x - self.pan_start[1], y - self.pan_start[2]
+            if gesture.is_recognized() and (abs(dx) + abs(dy) >= 5 or gesture.get_sequence_state(
+                    gesture.get_last_updated_sequence()) == Gtk.EventSequenceState.CLAIMED):
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                self.set_cursor_from_name("grabbing")
+                for axis, origin in self.pan.items():
+                    axis.set_value(origin - (dy if axis is self.scroll_adjustment else dx))
+            return
         if self.link is None:
             return
         dx, dy = dx / self.zoom, dy / self.zoom
@@ -1428,6 +1501,7 @@ class MapView(Gtk.DrawingArea):
         return None
 
     def on_link_end(self, _gesture, _dx, _dy):
+        self.pan = None
         link, self.link = self.link, None
         self.set_cursor_from_name(None)
         self.queue_draw()
@@ -1654,6 +1728,11 @@ class MapView(Gtk.DrawingArea):
         header = self.card_header_at(x, y) if found is None else None
         self.set_cursor_from_name("pointer" if found else "grab" if header else None)
         self.set_hover(found)
+        hot = next(((name, found) for name in ICON_RECTS
+                    if found in getattr(self, name, {}) and inside_rect(getattr(self, name)[found], x, y)), None)
+        if hot != self.hot_icon:
+            self.hot_icon = hot
+            self.queue_draw()
         if header is not None:
             self.set_tooltip_text(self.card_tip)
             return
@@ -1765,6 +1844,8 @@ class MapView(Gtk.DrawingArea):
         return None if self.pinned else self.hover
 
     def set_hover(self, node_id):
+        if node_id is None:
+            self.hot_icon = None
         if node_id == self.hover:
             return
         self.hover = node_id
@@ -2060,6 +2141,7 @@ class MapView(Gtk.DrawingArea):
         return True
 
     def selection_changed(self):
+        self.fit_pending = True
         self.relayout()
         if self.on_selection is not None and self.graph is not None:
             by_id = {n.id: n for n in self.graph.nodes}
@@ -2330,13 +2412,28 @@ class MapView(Gtk.DrawingArea):
         width, height, scale = self.get_width(), self.get_height(), self.get_scale_factor()
         if width <= 0 or height <= 0:
             return
-        if self.texture is None or self.texture[0] != (width, height, scale):
-            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width * scale, height * scale)
+        # Keep layout, hit testing and the activity overlay in full canvas coordinates.
+        # Only the visible rectangle is rasterized. Include fractional edge pixels.
+        def span(axis, extent):
+            if axis is None or not axis.get_page_size():
+                return 0, extent
+            start = math.floor(axis.get_value())
+            end = math.ceil(axis.get_value() + axis.get_page_size())
+            return start, max(1, min(extent, end) - start)
+
+        horizontal = next((a for a in self.axes if a is not self.scroll_adjustment), None)
+        x, w = span(horizontal, width)
+        y, h = span(self.scroll_adjustment, height)
+        key = width, height, scale, x, y, w, h
+        if self.texture is None or self.texture[0] != key:
+            pw, ph = crop_pixels(w, h, scale)
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, pw, ph)
             cr = cairo.Context(surface)
-            cr.scale(scale, scale)
+            cr.scale(pw / w, ph / h)
+            cr.translate(-x, -y)
             self.on_draw(self, cr, width, height)
-            self.texture = ((width, height, scale), cairo_texture(surface))
-        snapshot.append_texture(self.texture[1], Graphene.Rect().init(0, 0, width, height))
+            self.texture = key, cairo_texture(surface)
+        snapshot.append_texture(self.texture[1], Graphene.Rect().init(x, y, w, h))
 
     def on_draw(self, _area, cr, width, height):
         if self.graph is None:
@@ -2347,7 +2444,7 @@ class MapView(Gtk.DrawingArea):
         node_w, _gap = self.layout(width, height)
         if abs(self.wanted_width() - self.get_content_width()) > 1:
             GLib.idle_add(self.relayout)
-        if self.fit_pending and self.summaries and self.viewport_width() > 0:
+        if getattr(self, "fit_pending", False) and self.summaries and self.viewport_width() > 0:
             self.fit_pending = False
             GLib.idle_add(self.fit_width)
         if self.header_controls is not None:
@@ -2688,6 +2785,8 @@ class MapView(Gtk.DrawingArea):
     def card_outline(self, key, x, y, w, h):
         """A card with its plinth's walls as one polygon: folded or open depth, lifted while dragged."""
         moving = self.link.get("card") if self.link and self.link.get("drawing") else None
+        if not getattr(self, "three_d_group_cards", True):
+            return x, y, w, h, self.radius + 2
         dx, dy = map_3d.CARD_DEPTH_FOLDED if key in self.collapsed else map_3d.CARD_DEPTH
         if key == moving:
             dx, dy = dx + 1.5, dy + 2.0
@@ -2731,7 +2830,7 @@ class MapView(Gtk.DrawingArea):
         focused = node.id == getattr(self, "focused", None)
         framed = node.id == self.hover or selected or joined or focused
         tint = ("accent", 0.22 * dim_factor) if running else ("fg", (0.07 if node.kind == "agent" else 0.045) * dim_factor)
-        pal = self.palette_3d()
+        pal = self.palette_3d() if getattr(self, "three_d_cards", True) else None
         recessed = map_3d.recessed(faded and not focused, node.dim or missing, joined or node.id == self.hover or selected
                                    or focused)
         elevated = (node.id == self.hover or selected or running or focused) and not recessed
@@ -2769,8 +2868,9 @@ class MapView(Gtk.DrawingArea):
         row, row_h = y + 6, 18
         icon = 16
         self.draw_small_icon(cr, layout, node, x + 8, row + (row_h - icon) / 2, icon, faded, alpha, use)
-        right = x + w - 4
+        right = x + w - 5
         self.menu_rects[node.id] = (right - 16, row, 16, row_h)
+        icon_background(self, cr, "menu_rects", node.id)
         cr.set_source_rgba(*self.color("fg", (1.0 if node.id == self.hover else 0.7) * dim_factor))
         for dot in range(3):
             cr.new_path()
@@ -2830,6 +2930,7 @@ class MapView(Gtk.DrawingArea):
             r = 6.5
             dx, dy = cx + r, row + row_h / 2
             self.details_rects[node.id] = (cx - 2, row, 2 * r + 4, row_h)
+            icon_background(self, cr, "details_rects", node.id)
             cr.set_source_rgba(*self.color("fg", (1.0 if node.id == self.hover else 0.65) * dim_factor))
             cr.set_line_width(1.2)
             cr.new_path()                  # the text's position is not joined to the circle
@@ -2857,8 +2958,9 @@ class MapView(Gtk.DrawingArea):
                 and use.vram >= STOP_VRAM:
             sy = row + (row_h - START_W) / 2
             self.stop_rects[node.id] = (cx, sy, START_W, START_W)
+            icon_background(self, cr, "stop_rects", node.id)
             self.draw_square_button(cr, layout, cx, sy, STOP, "red", True, node.id == self.hover, faded)
-        self.draw_pin(cr, layout, node.id, x, y + h - PIN_W - 6, w - 2, faded)
+        self.draw_pin(cr, layout, node.id, x, y + h - PIN_W - 6, w - 4, faded)
 
     def draw_pulse(self, cr, x, y, w, h):
         """A ring around the marked box that grows and fades, about once a second (Show on map)."""
@@ -2905,6 +3007,7 @@ class MapView(Gtk.DrawingArea):
         r = 6.5
         gx, gy = cx + r, row + row_h / 2 + 2
         self.setup_rects[node_id] = (cx - 2, row, 2 * r + 4, row_h)
+        icon_background(self, cr, "setup_rects", node_id)
         cr.set_source_rgba(*self.color("fg", (1.0 if node_id == self.hover else 0.65) * (0.4 if faded else 1.0)))
         cr.set_line_width(1.3)
         cr.new_path()
@@ -2983,11 +3086,11 @@ class MapView(Gtk.DrawingArea):
                 continue
             lifted = key == moving
             folded = key in self.collapsed
-            if self.three_d:
+            if self.three_d and getattr(self, "three_d_group_cards", True):
                 # A raised plinth (map_3d.paint_card): walls, a shadow, its tray when open.
                 map_3d.paint_card(cr, x, y, w, h, self.radius + 2, self.palette_3d(), folded, lifted)
             self.rounded(cr, x, y, w, h, self.radius + 2)
-            if self.three_d:                                    # its face, tray and rim are the plinth's
+            if self.three_d and getattr(self, "three_d_group_cards", True):                                    # its face, tray and rim are the plinth's
                 if lifted:
                     cr.set_source_rgba(*self.color("accent", 0.7))
                     cr.set_line_width(1.5)
@@ -3157,7 +3260,7 @@ class MapView(Gtk.DrawingArea):
             on = sum(1 for n in self.shown(column) if n.kind != "more" and not n.dim and n.status != "missing")
             available, found = self.summary_counts(column) if self.summary_counts is not None else (0, 0)
             empty = on == 0
-            pal = self.palette_3d()
+            pal = self.palette_3d() if getattr(self, "three_d_group_cards", True) else None
             if pal is not None:
                 # Maprisma's column card as a block (Map3dBlock), as deep as its column's boxes; an empty
                 # column's lies nearly flat.
@@ -3388,14 +3491,17 @@ class MapView(Gtk.DrawingArea):
         hot = node_id == self.hover
         if state == "show":
             self.stop_rects[node_id] = (sx, sy, START_W, START_W)
+            icon_background(self, cr, "stop_rects", node_id)
             self.draw_square_button(cr, layout, sx, sy, STOP, "red", True, hot, faded)
         else:
             self.start_rects[node_id] = (sx, sy, START_W, START_W)
+            icon_background(self, cr, "start_rects", node_id)
             self.draw_square_button(cr, layout, sx, sy, PLAY, "fg", False, hot, faded)
         if self.outside_count is None or not self.outside_count(node_id):
             return START_W + 4
         left = sx - START_W - 4
         self.halt_rects[node_id] = (left, sy, START_W, START_W)
+        icon_background(self, cr, "halt_rects", node_id)
         self.draw_square_button(cr, layout, left, sy, STOP, "red", True, hot, faded)
         return 2 * (START_W + 4)
 
@@ -3408,6 +3514,7 @@ class MapView(Gtk.DrawingArea):
             return 0
         left, sy = right - START_W, y + (h - START_W) / 2
         self.console_rects[node_id] = (left, sy, START_W, START_W)
+        icon_background(self, cr, "console_rects", node_id)
         self.draw_square_button(cr, layout, left, sy, CONSOLE, "accent", True, node_id == self.hover, faded)
         return START_W + 4
 
@@ -3416,6 +3523,7 @@ class MapView(Gtk.DrawingArea):
         sx = x + w - PIN_W - (24 if node_id in self.selected else 4) - START_W
         sy = y + (h - START_W) / 2
         self.stop_rects[node_id] = (sx, sy, START_W, START_W)
+        icon_background(self, cr, "stop_rects", node_id)
         self.draw_square_button(cr, layout, sx, sy, STOP, "red", True, node_id == self.hover, faded)
         return START_W + 4
 
@@ -3493,6 +3601,7 @@ class MapView(Gtk.DrawingArea):
         aw, ah = 14, 12
         ax, ay = right - aw - 5, y + (h - ah) / 2
         self.traffic_rects[node_id] = (ax - 3, ay - 4, aw + 6, ah + 8)
+        icon_background(self, cr, "traffic_rects", node_id)
         cr.set_source_rgba(*self.color("accent" if moving else "dim", 0.4 if faded else 1.0))
         self.traffic_arrows(cr, ax, ay, aw, ah)
         return aw + 9
@@ -3503,6 +3612,7 @@ class MapView(Gtk.DrawingArea):
         aw, ah = 14, 12
         ax, ay = right - aw - 5, y + (h - ah) / 2
         self.subagent_rects[node_id] = (ax - 3, ay - 4, aw + 6, ah + 8)
+        icon_background(self, cr, "subagent_rects", node_id)
         working = self.subagents[node_id][0]
         cr.set_source_rgba(*self.color("accent" if working else "dim", 0.4 if faded else 1.0))
         self.subagents_mark(cr, ax, ay, aw, ah)
@@ -3543,6 +3653,7 @@ class MapView(Gtk.DrawingArea):
         """The pin at the top right: filled when pinned, an outline while the box is hovered."""
         pinned = node_id in self.pinned
         self.pin_rects[node_id] = (x + w - PIN_W - 2, y + 1, PIN_W, PIN_W)
+        icon_background(self, cr, "pin_rects", node_id)
         if not pinned and node_id != self.hover:
             return
         colour = self.color("accent" if pinned else "dim", 0.4 if faded and not pinned else 1.0)

@@ -111,10 +111,11 @@ class GpuStackTest(unittest.TestCase):
 
 
 class CatalogTextsTest(unittest.TestCase):
-    def test_every_routes_access_text_stays_english(self):
+    def test_every_routes_access_text_is_translated(self):
         import i18n
-        for route in fa.load().routes:
-            self.assertEqual(i18n._(route.access), route.access, route.id)
+        for code, table in i18n.STRINGS.items():
+            for route in fa.load().routes:
+                self.assertIn(route.access, table, (code, route.id))
 
     def test_no_route_promises_locality(self):
         for route in fa.load().routes:

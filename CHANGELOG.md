@@ -1,5 +1,12 @@
 # AI Agents Map
 
+## 3.3.0
+
+- Fit every selected column and card, pan the background and swap wheel actions.
+- Limit the visible map texture to 36 MiB. Adjust card depth and icon highlights independently.
+- Inspect matching catalog examples and compare reviewed text on two to six loaded models.
+- Restore eight interface languages and local Help manuals. Refresh the listing and screenshots.
+
 ## 3.2.0
 
 - See active agents and daily usage with Ctrl+Shift+L. Return to a terminal or review sign-in options.

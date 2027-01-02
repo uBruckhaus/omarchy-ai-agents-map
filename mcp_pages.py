@@ -89,11 +89,17 @@ class McpPages:
         ])
         names = {a.command: a.name for a in self.agent_list}
         names.update(mcp_ctl.llm_clients())
+        documented = False
         for command in server.agents:
-            self.section_heading(body, names.get(command, command))
             entry = mcp_ctl.normal(mcp_ctl.raw_entries(command).get(name))
             if entry and server.identity and mcp_ctl.identity_hash(entry) != server.identity:
                 entry = None
+            if entry and server.identity and not documented:
+                match = mcp_catalog.documented_pick(entry)
+                if match:
+                    self.intro_card(body, match.title, [_(match.about), *[_(example) for example in match.tries]])
+                    documented = True
+            self.section_heading(body, names.get(command, command))
             self.detail_grid(body, self.mcp_rows(command, entry))
         missing = [a.name for a in self.agent_list
                    if a.installed and a.command not in server.agents and mcp_ctl.supported(a.command)]
@@ -178,10 +184,12 @@ class McpPages:
         self.note(body, _("Instruction files") + f" · {sum(row[2] for row in rows):,} B"
                   + (" · " + _("Partial") if partial else ""))
         for name, desc, length in rows:
-            member = Gtk.Expander(label=name)
-            member.set_tooltip_text(name)
+            from skills_web import clean_text
+            title = clean_text(name, 240)
+            member = Gtk.Expander(label=title, use_markup=False)
+            member.set_tooltip_text(title)
             content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            self.note(content, (desc or _("Unknown")) + f" · {length:,} B")
+            self.note(content, (clean_text(desc, 301) or _("Unknown")) + f" · {length:,} B")
             member.set_child(content)
             member.connect("notify::expanded", self.member_opened, content, path, name)
             body.append(member)

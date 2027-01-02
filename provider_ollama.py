@@ -16,6 +16,7 @@ def _installer():
 
 
 class Engine(llm_engine.Engine):
+    replay_probe = (11434, "/api/ps", "models", "name", ())
     config = ({'id': 'OLLAMA_CONTEXT_LENGTH',
       'label': 'Context size per request',
       'role': 'context',

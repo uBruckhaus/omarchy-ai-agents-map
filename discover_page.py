@@ -57,7 +57,8 @@ class DiscoverPage:
 
     def __init__(self, host):
         self.host = host
-        self.lang = discover.language()
+        import i18n
+        self.lang = i18n.current()
         self.widget = column()
         self.selection = self.search = None
         self.origin = "main"

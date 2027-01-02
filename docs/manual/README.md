@@ -1,7 +1,6 @@
 # User manual
 
-The English user manual of the AI Agents Map Omarchy plugin. Install Maprisma for other languages
-and translated manuals. It started as a copy of Maprisma's manual (2026-11-11, plugin 1.0.0); the plugin's own parts (bar button,
+The AI Agents Map plugin has eight localized Help manuals. It started as a copy of Maprisma's manual (2026-11-11, plugin 1.0.0); the plugin's own parts (bar button,
 marketplace install, launcher entry) replace Maprisma's install chapter.
 
 | File | What it is |
@@ -12,6 +11,10 @@ marketplace install, launcher entry) replace Maprisma's install chapter.
 | `build.py` | Builds `assets/user-manual.pdf`, the English manual opened by Help. |
 
 ## Build
+
+Run `python3 docs/manual/translations.py check` to verify the seven translated sources.
+Build all eight languages with `python3 docs/manual/build.py --all`. To use pypdf and qpdf
+instead of pdfcraft-cli, add `--pypdf`. The latter option uses Chromium for running headers.
 
 ```sh
 python3 docs/manual/build.py                          # English; version from manifest.json
@@ -42,7 +45,7 @@ What the build does:
   `<div class="figure wide"><img src="images/…" alt="…"><p class="caption">…</p></div>`. Always
   give `alt`. The numbered markers on the main window (`.pin`, `left`/`top` in percent of the
   picture) must be moved when that screenshot changes.
-- **Check after building:** the contents should stay on one page (chapter 1 on page 4, as the
+- **Check after building:** check the two-page contents (chapter 1 on page 5, as the
   build's last line says); look at changed pages with `pdfcraft-cli render <pdf> --page N --out x.png`.
 
 Avoid `dotted`/`dashed` borders and CSS gradients: Chromium draws them as thousands of tiny
@@ -52,4 +55,4 @@ untagged shapes on every page (larger file, accessibility check fails). Use soli
 
 `discover.html` contains the eight localized Discover pages. Print this separate guide with
 Chromium in headless mode, without browser headers or footers, to `discover.pdf`. Check that
-each language occupies one page. The full Help manual remains in English.
+each language occupies one page. Help follows the interface language.

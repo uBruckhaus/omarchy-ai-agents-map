@@ -436,7 +436,7 @@ class Stage:
         matrix = cr.get_matrix()
         scale = matrix.xx
         pixels = (math.ceil(width * scale), math.ceil(height * scale))
-        if pixels[0] <= 0 or pixels[1] <= 0 or pixels[0] * pixels[1] > 64_000_000 or matrix.xy or matrix.yx \
+        if pixels[0] <= 0 or pixels[1] <= 0 or pixels[0] * pixels[1] > 4_194_304 or matrix.xy or matrix.yx \
                 or abs(matrix.xx - matrix.yy) > 1e-9:
             paint_stage(cr, width, height, pal)        # no cache for a huge or turned drawing
             return

@@ -251,22 +251,25 @@ def member_metadata(group):
             if len(rows) >= 100:
                 partial = True
                 return
-            if path.name.startswith(".") or not path.is_dir():
+            if path.is_symlink():
+                partial = True
+                continue
+            if path.name.startswith(".") or not path.is_dir(follow_symlinks=False):
                 continue
             file = path / "SKILL.md"
-            if not file.is_file():
-                if folder == root and not path.is_symlink():
+            if file.is_symlink():
+                partial = True
+                continue
+            if not file.is_file(follow_symlinks=False):
+                if folder == root:
                     visit(path)
                 continue
             if path.name not in expected:
                 continue
-            if path.is_symlink() or file.is_symlink():
-                partial = True
-                rows.append((path.relative_to(root).as_posix(), "", 0))
-                continue
             try:
-                content = ai_core.read_head(file, 16385, follow=False)
-                length = file.stat().st_size
+                with os.fdopen(ai_core.open_regular(file, follow=False), "rb") as handle:
+                    content = handle.read(16385)
+                    length = os.fstat(handle.fileno()).st_size
             except OSError:
                 partial = True
                 continue
@@ -329,7 +332,7 @@ def content_summary(root, member):
     partial = False
     for name in ("scripts", "references", "assets"):
         folder = path / name
-        if not folder.exists() and not folder.is_symlink():
+        if not folder.exists(follow_symlinks=False):
             continue
         pending = [folder]
         count = size = 0

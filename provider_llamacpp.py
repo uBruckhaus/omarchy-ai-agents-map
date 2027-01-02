@@ -19,6 +19,7 @@ def _installer():
 
 
 class Engine(llm_engine.LlamaRouter):
+    replay_probe = (8080, "/models", "data", "id", ("status", "value"))
     config = ({'id': 'ctx-size',
       'label': 'Context size (total)',
       'role': 'context',

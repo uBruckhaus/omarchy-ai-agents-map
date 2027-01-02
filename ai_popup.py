@@ -497,7 +497,9 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             window.set_content(toolbar)
         else:
             window.set_content(self.toasts)
-            card.append(self.header_clipper(header))
+            clipper = self.header_clipper(header)
+            clipper.add_css_class("am-headerbar")
+            card.append(clipper)
         # Reordering the header's symbols (right mouse button) on the window itself: a window's
         # capture phase comes before everything in it, also the title bar's own move and right-click
         # (on Wayland they would take the press first, move the window and Hyprland floats it).
@@ -1192,9 +1194,9 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         # Zoom: − 100 % + (also Ctrl+scroll on the map, Ctrl+plus / minus / 0).
         zoom = Gtk.Box(spacing=0)
         zoom.add_css_class("am-zoom")
-        for text, tip, step in (("−", _("Zoom out (Ctrl+minus, Ctrl+scroll)"), -1),
-                                ("100 %", _("Fit columns to width (Ctrl+0)"), 0),
-                                ("+", _("Zoom in (Ctrl+plus, Ctrl+scroll)"), 1)):
+        for text, tip, step in (("−", _("Zoom out (Ctrl+minus)"), -1),
+                                ("100 %", _("Fit the whole map (Ctrl+0)"), 0),
+                                ("+", _("Zoom in (Ctrl+plus)"), 1)):
             button = Gtk.Button(label=text)            # text, not icons: grey like the rest of the control
             button.add_css_class("flat")
             button.add_css_class("am-small-btn")
@@ -1295,9 +1297,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.side_map.setup_tip = _("Setup")
         self.side_map.can_setup = self.can_setup_runtime
         self.side_map.on_setup = lambda node_id: self.setup_runtime(node_id.partition(":")[2])
-        self.side_map.set_zoom(ai_core.setting("map_zoom")
-                               if isinstance(ai_core.setting("map_zoom"), (int, float)) else 1.0)
-        self.side_map.fit_pending = ai_core.setting("map_zoom") == 1.0
+        self.side_map.fit_pending = True
+        self.side_map.connect("map", lambda view: view.request_fit())
         self.load_map_layout()
         self.show_layout_pin()
         self.side_map.on_layout = self.save_map_layout
@@ -1500,7 +1501,6 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             self.stack.set_visible_child_name(name)
         self.place_panes()
         self.update_header()
-        self.auto_layers()
         if getattr(self, "jobs_box", None) is not None:
             self.render_jobs()
         # Fields a page filled in after the window was built: paste only through the bounded read.
@@ -3043,7 +3043,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
     # --- the map: zoom, Show switches, selection ---------------------------------------------------------
 
     def zoom_map(self, direction: int):
-        """−1 out, +1 in, 0 fit to width."""
+        """−1 out, +1 in, 0 fit the map."""
         if direction == 0:
             self.side_map.fit_width()
             return
@@ -3052,7 +3052,6 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
 
     def zoom_changed(self):
         self.zoom_label.set_label(f"{round(self.side_map.zoom * 100)} %")
-        self.save_setting(map_zoom=self.side_map.zoom)
 
     def layout_pinned(self) -> bool:
         """Whether the map keeps its layout after Refresh and a restart (the pin right of the zoom);
@@ -3108,7 +3107,8 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         colors = look.get("line_colors") if isinstance(look, dict) else None
         self.side_map.line_colors = {str(k): v for k, v in (colors.items() if isinstance(colors, dict) else ())
                                      if isinstance(v, str) and len(v) <= 20}
-        self.side_map.three_d = map_3d.enabled(look)          # Settings › Map › 3D map layout (on by default)
+        self.side_map.three_d = map_3d.enabled(look)
+        MapView.load_options(self.side_map, look or {})
 
     def save_map_layout(self):
         self.save_setting(map_layout={"order": self.side_map.order,
@@ -3125,12 +3125,6 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
     def build_layer_toggles(self) -> Gtk.Widget:
         """One switch per column: shorten the map to what you are setting up."""
         row = Gtk.Box(spacing=6)
-        # Why the switches changed by themselves (auto_layers: the narrow window picks its own).
-        self.layers_note = Gtk.Label(xalign=1, visible=False)
-        self.layers_note.add_css_class("am-line-label")
-        self.layers_note.set_ellipsize(Pango.EllipsizeMode.END)
-        self.layers_note.set_max_width_chars(40)
-        row.append(self.layers_note)
         self.layer_buttons = {}
         for key, name, layers in self.COLUMN_CHIPS:
             button = Gtk.ToggleButton(valign=Gtk.Align.CENTER)
@@ -3211,8 +3205,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         self.side_map.set_layers(layers)
         self.set_selection([i for i in self.selection if i in set(self.map_view.selected)])
         self.update_layer_toggles()
-        if not self.narrow_window():     # the narrow window chooses its own (auto_layers)
-            self.save_setting(map_layers=[l for l in graph.LAYERS if l in layers])
+        self.save_setting(map_layers=[l for l in graph.LAYERS if l in layers])
 
     def on_layer_toggled(self, layer: str, active: bool):
         self.on_column_toggled((layer,), active)
@@ -4983,7 +4976,6 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
         if self.split != split:
             self.place_panes()
             self.update_header()
-        self.auto_layers()
         self.queue_header_layout()           # narrow: Reports, Help, Settings and Refresh in More
         self.narrow_map_page()
         if getattr(self, "discover", None):
@@ -4994,51 +4986,10 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             self.update_main_tabs()      # the Projects tab's counts, or one dot in a narrow window
         return False
 
-    auto_layers_key = None       # the situation the map's layers were last chosen for
-    wide_layers = None           # the full-size window's layers, kept while the window is narrow
-
     def real_width(self) -> int:
         """The width the window really got (0 before its first allocation, when split is still the
         monitor's guess)."""
         return getattr(self.window, "last_width", 0) if self.window is not None else 0
-
-    def narrow_window(self) -> bool:
-        return window_rules.narrow(self.real_width())
-
-    def show_layers_note(self, key):
-        """A short line beside the Show switches while the narrow window chooses them."""
-        note = getattr(self, "layers_note", None)
-        if note is None:
-            return
-        if key[0] != "narrow":
-            note.set_visible(False)
-            return
-        text = _("Narrow window: agents and providers")
-        note.set_label(text)
-        note.set_tooltip_text(text + "\n" + _("Maximize the window for your own choice."))
-        note.set_visible(True)
-
-    def auto_layers(self):
-        """The map's categories follow the window (window_rules.layers_for). Chosen again only when
-        the situation changes, so a Show switch clicked in between stays until then; in the narrow
-        window it is not saved."""
-        if getattr(self, "side_map", None) is None:
-            return
-        key = window_rules.layer_situation(self.real_width())
-        if key is None or key == self.auto_layers_key:
-            return
-        # Narrow: more categories switched on scroll sideways instead of squeezing the columns.
-        self.side_map.view_columns = window_rules.NARROW_COLUMNS if key[0] == "narrow" else 0
-        self.side_map.relayout()
-        if self.auto_layers_key == ("wide",):
-            self.wide_layers = set(self.map_view.layers)      # back to it when wide again
-        self.auto_layers_key = key
-        self.show_layers_note(key)
-        layers = window_rules.layers_for(key, self.wide_layers, ai_core.map_layers())
-        if layers != set(self.map_view.layers):
-            self.side_map.set_layers(layers)
-            self.set_selection([i for i in self.selection if i in set(self.map_view.selected)])
-            self.update_layer_toggles()
 
     def size_limits(self) -> tuple[int, int]:
         width = getattr(self.window, "last_width", 0) or (self.window.get_width() if self.window is not None else 0)
@@ -5643,7 +5594,7 @@ class AgentsMap(AskAiPage, RulesWindow, TextGuard, PageParts, SettingsPages, The
             (_("Projects & Map"), [
                 ("Ctrl+N", _("New project (on Projects tab)")),
                 ("F5", _("Refresh agents, models, and projects")),
-                ("Ctrl++ / Ctrl+- / Ctrl+0", _("Zoom map in / out / 100%")),
+                ("Ctrl++ / Ctrl+- / Ctrl+0", _("Zoom in, zoom out or fit the map")),
                 ("F12", _("Save private window screenshot")),
                 ("Ctrl+?", _("Show keyboard shortcuts")),
             ]),

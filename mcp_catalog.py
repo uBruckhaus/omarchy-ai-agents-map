@@ -166,3 +166,28 @@ def resolve(pick: Pick, ask=latest_version) -> mcp_registry.Server:
     server.short = pick.key
     server.version = next((p["version"] for p in packages if p["version"] != "latest"), "")
     return server
+
+
+def documented_pick(entry):
+    """Match only the configured endpoint or the package in the runner's command position."""
+    import re
+    if not entry:
+        return None
+    if entry.get("transport") == "http":
+        return next((pick for pick in PICKS for remote in pick.spec.get("remotes", [])
+                     if remote["url"] == entry.get("url")), None)
+    if entry.get("transport") != "stdio":
+        return None
+    runner = entry.get("command")
+    args = entry.get("args") or []
+    if runner == "npx" and args[:1] in (["-y"], ["--yes"]):
+        args = args[1:]
+    registry, version = {"npx": ("npm", "@"), "uvx": ("pypi", "==")}.get(runner, (None, None))
+    if not registry or not args or not isinstance(args[0], str):
+        return None
+    for pick in PICKS:
+        for package in pick.spec.get("packages", []):
+            if package.get("registryType") == registry and re.fullmatch(
+                    re.escape(package["identifier"]) + rf"(?:{version}[0-9]+(?:\.[0-9]+){{1,3}})?", args[0]):
+                return pick
+    return None

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>AI Agents Map &amp; AI Agents Map — User Manual</title>
+<title>AI Agents Map — User Manual</title>
 <link rel="stylesheet" href="manual.css">
 </head>
 <body>
@@ -282,13 +282,12 @@
   <p>The map shows everything that is set up. The <b>MCP servers</b>, <b>Agents</b>,
   <b>Providers</b> and <b>Models</b> filter buttons above the map (and Settings › <b>Map</b>)
   leave whole columns out of it and are remembered.</p>
-  <p>In a small window (up to 55&nbsp;% of the screen, or below 1150 pixels) the map shows
-  <b>Agents</b> and <b>Providers</b>; in a medium window (up to 80&nbsp;% of the screen, or below
-  1600 pixels) it adds <b>Models</b>; in a larger window all four columns show. A
-  column the view leaves out can still be turned on with its button above the map, and the map
-  rearranges to fit it; the filter hides columns in every view. The shown columns are centred and adjust their width
-  (266 to 560 pixels) and gap to the free space, and the map fits the window's width until you zoom
-  (<kbd>Ctrl</kbd>+<kbd>0</kbd> fits it again).</p>
+  <p>All selected columns fit the width and height when you enter the map or change a filter. Press <kbd>Ctrl</kbd>+<kbd>0</kbd> to fit them again, even below 30%. Drag the background to pan. Zoom around the center with the toolbar or Ctrl and the mouse wheel, up to 200%. Settings › Map can swap the wheel actions.</p>
+  <p>Use the column menu to set the width or put installed and connected items first. Manual order restores your arrangement. On a tall map, use More › Map columns.</p>
+  <p>In Settings › Map you can disable 3D cards and group panels separately for faster drawing. Activity lights on lines keep working. Icon highlights start light gray. Choose a preset, enter a six-digit RGB color or follow the theme. Cancel discards edits.</p>
+  <h2 id="daily">Live agents and local comparison</h2>
+  <p>Press Ctrl+Shift+L to see activity, daily usage and plan information when available. Choose Terminal to return to a running session. Context usage estimates the size of cached tools and skill descriptions without starting servers. Details shows information. Manage access opens a separate review.</p>
+  <p>Choose Compare local models. Select two to six loaded models and enter up to 4096 UTF-16 units. Review the exact text and destinations before sending. A local server could store or forward your text. Leave out secrets. Compare answers, elapsed time and reported costs. Cancel stops further requests. It cannot retract text already sent.</p>
 
   <h2 id="map">Working with the map</h2>
   <p>An agent’s model is a chain: one line from the agent to its provider, one from the provider to the model it uses. Models nobody uses stay boxes without a line, and a card’s filter (only what is connected or pinned) hides them. Drawing a local provider onto one of its models is one short step: the provider uses that model, and an agent you connect to the provider later gets it. If a drop cannot work, a short note says why, for example which provider the agent must be connected to first. A simple drawn connection or disconnection asks for Apply in a small dialog, then a short note confirms it, with Undo; an error says what went wrong. Changes requiring further steps use the detailed review. When one agent calls another, the called agent’s active path and the arrow between them use a separate collaboration colour, including deeper calls. The arrow points to the agent that is used; once the work is done, it stays dim. The tree symbol on an agent card opens its recent subagents; it is bright while one works and dim when only finished ones remain.</p>
@@ -343,7 +342,7 @@
       plays the animation from Help. It goes for good after the first connection, or with ×.</li>
     <li>Filter the map's columns with the <b>MCP servers</b>, <b>Agents</b>, <b>Providers</b> and
       <b>Models</b> buttons above the map. The mouse wheel scrolls the map; zoom with the
-      <b>− 100&nbsp;% +</b> and <b>Fit to window</b> buttons at the top right or
+      <b>− / +</b> and <b>Fit</b> buttons at the top right or
       <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd>.</li>
     <li>The boxes sit in one card per category (agents, online providers, local LLMs, a card per
       model folder, MCP servers, skills). Drag a card by its header to change the order in its column, and
@@ -363,10 +362,7 @@
       PC</a>). MCP servers reached at a web address have a card of their own, <b>Online MCP servers</b>,
       beside <b>Local MCP servers</b>; both fold like any other card.</li>
   </ul>
-  <div class="tip"><p><b>Tip</b> The map fits the window's width until you zoom (<kbd>Ctrl</kbd>+<kbd>0</kbd>
-  fits it again). Up to 55&nbsp;% of the screen (below 1150 pixels) it shows <b>Agents</b> and
-  <b>Providers</b>; up to 80&nbsp;% (below 1600 pixels) it adds <b>Models</b>; above that, all
-  four columns. The buttons above the map turn on any column in any view.</p></div>
+  <div class="tip"><p><b>Tip</b> Press Ctrl+0 to fit all selected columns and cards.</p></div>
 
   <h2 id="health">Problems and updates</h2>
   <p>The status symbol in the header shows the state of the whole setup, also of a column that is filtered out: a green check mark when all is fine, a yellow triangle for tips, updates or suggestions, a red <b>!</b> when something needs fixing. A click opens the list, worst first: an agent not signed in, a local LLM without models, a connection that does not work, little free space for models, each with a button to where it is fixed. From the Projects tab it switches to the AI Map first. The check only reads; it never changes, starts or sends anything.</p>
@@ -874,7 +870,7 @@
   <p>Before testing a tool, check which program will run or which service will receive your data. A verified publisher can still request more access than you need. Preview the affected agents. Undo can restore settings but cannot recall shared data.</p>
   <p>For a code editor, open <b>Editor links (ACP)</b> in a supported agent’s details. Check for a missing helper and whether managed projects are available. Confirm the connection in your editor.</p>
 
-  <p>Press Escape to return to the same search, then again to return to the map or connection preview. Choose a language in Discover. Other pages stay in English.</p>
+  <p>Press Escape to return to the same search, then again to return to the map or connection preview. Choose a language in Discover. Other pages use the language set in Settings.</p>
   <p>Filesystem uses version 2.6.0. Choose an existing folder. The server confines roots and starts in read-only mode by default. To allow edits, select Read and write and confirm separately. Preview shows which agents change. Cancel writes nothing. Starting the server can download and run code with your permissions.</p>
   <p>For skills, Check audits and Download for review are separate requests. An audit can cover another revision. Check the GitHub commit, file list, scripts and SKILL.md before adding anything. The preview includes up to 16 KiB of instructions. Review the destination and all agents that read it, including future skills. Use Undo within 30 seconds to reverse a local change.</p>
 
@@ -967,7 +963,7 @@
   <table>
     <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
     <tbody>
-      <tr><td><b>Language and manual</b></td><td>English. Discover offers a separate language selector.</td></tr>
+      <tr><td><b>Language and manual</b></td><td>Choose a language and restart the plugin. Discover also has its own language selector.</td></tr>
       <tr><td><b>Look</b> </td><td>The Omarchy theme colours, or GNOME's Adwaita look with the system's light/dark mode and accent colour.</td></tr>
       <tr><td><b>3D map layout</b></td><td>On by default: the map stands on a faint floor grid, the cards are raised plinths with a tray for their boxes, the boxes are solid blocks (the agents' column stands out most; a box lifts while you hover, select or run it and lies flat while it is faded), the lines are floating cables with a shadow and a socket where they meet a box, and the light on a working agent's line is a shaded sphere. Only the look changes: clicks, drags and tooltips stay where they are. Off: the flat map.</td></tr>
       <tr><td><b>Map animations</b></td><td>Light runs along the lines on the map: <b>Agents and other programs</b> (a working agent's line, and a local LLM's line to a model another program uses), <b>Only my agents</b>, or <b>Off</b>. A small animated map under the setting shows what each choice moves.</td></tr>
@@ -1018,7 +1014,7 @@
   <p>The filled <b>i</b> in the header opens <b>Information</b>: cards for the author's other plugins,
   read from the Omarchy Plugin Marketplace when the page opens, at most once an hour (without the
   network, the list this version knows). Clicking a card opens the plugin's page in the marketplace.</p>
-  <p><b>?</b> in the header (or <kbd>F1</kbd>) opens <b>Help</b>: <b>Open user manual</b> opens the English manual that came with the app (install Maprisma for other languages and translated manuals) in the desktop’s PDF viewer. The tabs at the top of Help lead to <b>Your first agent</b>, <b>What you can do with it</b>, <b>Agents</b> (the list of agents), <b>Providers and models</b> and <b>Connections</b>; <b>Usage</b> shows the AI runs of the last 30 days. <b>Where to start</b> leads to <b>Find existing AI</b>. <b>AI Map</b> in the header leads back to the map from any of these pages.</p>
+  <p><b>?</b> in the header (or <kbd>F1</kbd>) opens <b>Help</b>: <b>Open user manual</b> opens the manual in your selected language in the desktop’s PDF viewer. The tabs at the top of Help lead to <b>Your first agent</b>, <b>What you can do with it</b>, <b>Agents</b> (the list of agents), <b>Providers and models</b> and <b>Connections</b>; <b>Usage</b> shows the AI runs of the last 30 days. <b>Where to start</b> leads to <b>Find existing AI</b>. <b>AI Map</b> in the header leads back to the map from any of these pages.</p>
 
   <h2 id="disk-space">Disk space</h2>
   <p><b>Disk space: agents, local LLMs and models</b> shows how much room your AI setup takes and where
@@ -1192,7 +1188,7 @@
 <p>A server without agents stays as a faded box: draw a line to it to connect it again, or use Remove in its menu to forget it. A line to a skill folder that an agent reads by itself or through another folder has no hook; click it to see why. Select a box or click a line to reveal orange connection hooks. With borders around the cards, lines stop at a card's border instead of crossing it. Settings › Map gives each kind of line a colour, and the border's colour can be one of the theme's. A card's corners follow Settings › Corners. The filter symbol in a card's header shows only the boxes that are connected or pinned, and shows all again. Drag a hook to another compatible provider or model, or to empty space to disconnect. A provider’s model hook switches all configured users together, or disconnects them and unloads where supported. Busy runtimes refuse unloading. Online provider lines use the agent’s registered sign-in or sign-out command in a reviewed terminal.</p>
 <p>Drawing an agent onto its own online provider signs it in; while it is not signed in (no sign-in file or key of it is there), that line is drawn as one it can use, not one it uses. An agent whose sign-in the app cannot start, such as Grok, which reads only its API key, is refused with that reason. Another online provider an agent can use through its settings is chosen by drawing the agent to one of that provider's models; a provider it cannot use is refused with a short note. A model an agent is set to that its local LLM no longer has stays on the map, marked as missing, with its line. The models agents use and a provider's chosen model are shown even past the first ten of a provider. Models in a folder reused from Found on this PC that no local LLM lists get a card of their own.</p>
 <p>Hover highlights neighbours. Shift-click adds boxes, with at most one agent selected. Pin keeps a box highlighted. A selected box grays out all others and their lines; pinned boxes and their lines stay. A selected box has a stronger outline. Fold a card with its arrow, drag its header to move it, or use the card menu. Drag a box’s reorder handle or choose Move up / Move down. Layout and pins are saved separately from connections; task cards retain selection and zoom.</p>
-<p>Drag the left or right border of a column to change its width, and the width of the boxes in it. The app remembers it; a double click on the border restores the default. Settings › Map has both widths for each column. There you can also draw a border around the category cards and choose its thickness and colour.</p>
+<p>Choose a width in the column menu. Choose Automatic to restore the default.</p>
 </section>
 
 <section class="chapter" id="task-cards">
@@ -1558,7 +1554,7 @@
   <table class="faq">
     <thead><tr><th>Problem</th><th>What to do</th></tr></thead>
     <tbody>
-      <tr><td>The map is cramped or cut off.</td><td>Up to 55&nbsp;% of the screen (below 1150 pixels) the map shows <b>Agents</b> and <b>Providers</b>; up to 80&nbsp;% (below 1600 pixels) it adds <b>Models</b>; widen the window or turn on more columns with the buttons above the map, or use <b>Fit to window</b> (<kbd>Ctrl</kbd>+<kbd>0</kbd>).</td></tr>
+      <tr><td>The map is cramped or cut off.</td><td>Check the column filters and press Ctrl+0.</td></tr>
       <tr><td>A box I expect is not on the map.</td><td>The map shows only what is set up: check <b>Setup</b> (an add-on switched off, an MCP server no agent uses) and the column filter buttons above the map.</td></tr>
       <tr><td><b>Start here</b> is missing or does nothing.</td><td>Install VTE for GTK&nbsp;4 (<code>vte4</code>), or use <b>Start in terminal</b>.</td></tr>
       <tr><td>A line is dotted red.</td><td>Click it for hints, fix what it says, then <b>Test again</b>. See <a href="#failed">When a connection fails</a>.</td></tr>

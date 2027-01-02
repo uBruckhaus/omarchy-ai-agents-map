@@ -358,6 +358,7 @@ class FrameCostTest(unittest.TestCase):
     def test_map_drawn_once_then_its_texture_reused(self):
         class View:
             do_snapshot = map_view.MapView.do_snapshot
+            axes, scroll_adjustment = {}, None
             texture, size, drawn = None, (800, 600), 0
 
             def get_width(self):

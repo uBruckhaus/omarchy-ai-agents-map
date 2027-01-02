@@ -1,5 +1,5 @@
 """Small keyboard-accessible views over the map's current snapshot."""
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, GLib, Gtk, Pango
 
 import agent_details
 import context_estimates
@@ -24,6 +24,9 @@ def dialog(title):
 
 def leave(view, action):
     # Wait until this dialog releases focus before presenting a review or a menu.
+    if getattr(view, "_leaving", False):
+        return
+    view._leaving = True
     view.connect("closed", lambda *_: action())
     view.close()
 
@@ -87,6 +90,12 @@ def live(host):
         label(body, _("No matching agents are installed."))
     button(body, _("Context usage"), lambda: leave(view, lambda: context(host)))
 
+    import local_replay
+    button(body, _("Compare local models"), lambda: leave(view, lambda: replay(host)))
+    for key, (title, _args) in local_replay.COMPANIONS.items():
+        if local_replay.program(key):
+            button(body, title, lambda k=key: local_replay.launch(k) or host.toast(_("Unavailable"), 4))
+
     def refresh():
         for update in rows:
             update()
@@ -124,6 +133,9 @@ def context(host):
                 return
             host.open_mcp_details(item.name, server_id=key)
         else:
+            if not any(group is item for group in host.inventory.skill_sets):
+                host.toast(_("Connection details unavailable. Refresh the map."), 4)
+                return
             host.open_skills_details(key)
 
     def render(*_args):
@@ -194,3 +206,96 @@ def context(host):
     button(body, _("Discover"), lambda: leave(view, host.open_discover))
     view.present(host.window)
     render()
+
+
+def replay(host):
+    """Keep the text editable until Review. Only the immutable review can start inference."""
+    import local_replay
+    from threading import Event
+    view, body = dialog(_("Compare local models"))
+    cancel = Event()
+    view.connect("closed", lambda *_: cancel.set())
+    view.connect("unmap", lambda *_: cancel.set())
+    runtimes = tuple(host.inventory.runtimes)
+    label(body, _("Looking for loaded models…"))
+    view.present(host.window)
+
+    def form(options):
+        if cancel.is_set():
+            return
+        host.clear_box(body)
+        label(body, _("Select 2–6 loaded models. Only the text you review will be sent."))
+        if not options or len(options) < 2:
+            label(body, _("Load at least two models in Ollama, LM Studio or llama.cpp."))
+            return
+        checks = []
+        for target in options:
+            check = Gtk.CheckButton()
+            check.set_child(Gtk.Label(label=target.title(), wrap=True, hexpand=True, xalign=0,
+                                      wrap_mode=Pango.WrapMode.WORD_CHAR))
+            body.append(check)
+            checks.append((check, target))
+        label(body, _("Task text"))
+        entry = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False)
+        host.guard_text_field(entry)
+        entry.update_property([Gtk.AccessibleProperty.LABEL], [_("Task text")])
+        body.append(Gtk.ScrolledWindow(child=entry, min_content_height=120, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        hint = label(body, _("Enter up to 4096 UTF-16 units."))
+        buf = entry.get_buffer()
+
+        def review():
+            text = buf.get_text(*buf.get_bounds(), True) if buf.get_char_count() <= 4096 else ""
+            selected = tuple(t for check, t in checks if check.get_active())
+            if not local_replay.valid_text(text, 4096) or not 2 <= len(selected) <= 6:
+                hint.set_label(_("Check the text and select 2–6 models."))
+                return
+            confirm = Adw.AlertDialog(heading=_("Send this text?"),
+                                      body=_("A local server can store or forward your text. Remove secrets first."))
+            details = column(8)
+            for target in selected:
+                label(details, target.title())
+            message = label(details, text)
+            message.set_selectable(True)
+            confirm.set_extra_child(Gtk.ScrolledWindow(child=details, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                       min_content_height=140, max_content_height=280,
+                                                       propagate_natural_height=True))
+            confirm.add_response("cancel", _("Cancel"))
+            confirm.add_response("send", _("Send"))
+            confirm.set_default_response("cancel")
+            confirm.set_close_response("cancel")
+
+            def send(_dialog, response):
+                if response != "send" or cancel.is_set():
+                    return
+                host.clear_box(body)
+                label(body, _("Comparing answers…"))
+                button(body, _("Cancel"), stop)
+                run(lambda: local_replay.compare(text, selected, cancel), lambda rows: results(rows, selected))
+            confirm.connect("response", send)
+            confirm.present(view)
+
+        button(body, _("Review"), review, True)
+
+    def stop():
+        cancel.set()
+        view.close()
+
+    def results(rows, selected):
+        if cancel.is_set():
+            return
+        host.clear_box(body)
+        if not rows or len(rows) < len(selected):
+            label(body, _("Model selection changed or unavailable. Review again."))
+        for target, answer, elapsed, cost in rows or ():
+            card = column(6)
+            card.add_css_class("am-model-card")
+            body.append(card)
+            label(card, target.title(), "am-model-title")
+            if answer is None:
+                label(card, _("No valid answer."))
+                continue
+            price = _("Cost unavailable") if cost is None else _("Reported cost") + f" · ${cost:.5f}"
+            label(card, f"{elapsed:.2f} s · {price}")
+            label(card, answer).set_selectable(True)
+        button(body, _("Close"), view.close)
+    run(lambda: local_replay.choices(runtimes, cancel), form)

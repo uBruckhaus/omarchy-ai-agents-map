@@ -18,6 +18,7 @@ import app_entry
 import corners
 import desktop
 import disk_usage
+import i18n
 import install_ctl
 import inventory
 import llm_engine
@@ -368,7 +369,7 @@ class SettingsPages:
         (N_("AI Map"), (
             ("Ctrl++", N_("Zoom in")),
             ("Ctrl+−", N_("Zoom out")),
-            ("Ctrl+0", N_("Back to 100 %")),
+            ("Ctrl+0", N_("Fit the whole map")),
             ("Shift+click", N_("Add a box to the selection")),
         )),
         (N_("Projects"), (
@@ -1003,11 +1004,12 @@ class SettingsPages:
     def fill_general_settings(self, box, side):
         """General in `box`; Models and Window in `side` (the right column, or below)."""
         group = self.preference_group(box, _("General"))
-        row = Adw.ActionRow(title=_("Language and manual"),
-                            subtitle=_("English only. For other languages and translated manuals, install Maprisma."),
-                            use_markup=False)
-        self.wrap_preference_labels(row)
-        group.add(row)
+        codes = ["auto"] + [code for code, _name in i18n.LANGUAGES]
+        setting = i18n.language_setting()
+        self.combo_row(group, _("Language"), _("Restart AI Agents Map to change the language."),
+                       [_("System ({0})").format(i18n.language_name(i18n.system_language()))]
+                       + [name for _code, name in i18n.LANGUAGES],
+                       codes.index(setting) if setting in codes else 0, lambda i: self.set_language(codes[i]))
         self.button_row(group, _("Open problems"), _("What needs fixing; the ! in the header shows when there is "
                                                     "something"), _("Open"), self.open_health)
         self.button_row(group, _("What may be done"), _("Rules for Ask AI and for what you draw on the map."),
@@ -1103,9 +1105,25 @@ class SettingsPages:
         # The map's animations, with a sketch of what each choice animates (its own group: libadwaita
         # puts what is not a row after a group's list).
         group = self.preference_group(side, _("Map"))
-        self.switch_row(group, _("3D map layout"),
-                        _("Raised cards, layered boxes, shadowed lines and a depth grid. Off: flat map."),
-                        map_3d.enabled(ai_core.setting("flutter_map_layout")), self.save_three_d)
+        from gi.repository import GObject
+        look = ai_core.setting("flutter_map_layout")
+        master = self.switch_row(group, _("3D map layout"),
+                                 _("Raised cards, layered boxes, shadowed lines and a depth grid. Off: flat map."),
+                                 map_3d.enabled(look), self.save_three_d)
+        for key, title in (("three_d_cards", _("3D cards")), ("three_d_group_cards", _("3D group cards")),
+                           ("hover_icons", _("Highlight icons on hover")), ("wheel_zoom", _("Zoom with the wheel"))):
+            if key == "wheel_zoom":
+                hint = _("Swap scroll and Ctrl+scroll on the map.")
+            elif key == "hover_icons":
+                hint = _("Show a circle behind the icon under the pointer.")
+            else:
+                hint = _("Turn off for faster drawing. Line activity stays on.")
+            row = self.switch_row(group, title, hint, look.get(key, key != "wheel_zoom"),
+                                  lambda on, k=key: self.save_map_option(k, on))
+            if key.startswith("three_d"):
+                master.bind_property("active", row, "sensitive", GObject.BindingFlags.SYNC_CREATE)
+        self.button_row(group, _("Highlight color"), _("Choose a preset, the theme border or a custom RGB color."),
+                        _("Choose…"), self.choose_hover_color)
         self.switch_row(group, _("Pause map activity when unfocused"),
                         _("By default, working agents stay visible while you use another window."),
                         ai_core.setting("map_scan_pause_unfocused"),
@@ -1147,6 +1165,60 @@ class SettingsPages:
                           "there. Shows a preview first; Undo puts everything back."),
                         _("Reorganize models…"), lambda: (self.save_models_root(models), self.open_reorganize()))
 
+    def save_map_option(self, key, value):
+        look = {**ai_core.setting("flutter_map_layout"), key: value}
+        self.save_setting(flutter_map_layout=look)
+        for view in (self.side_map, getattr(self, "sub_map", None)):
+            if view is not None:
+                view.apply_look(look)
+
+    def choose_hover_color(self):
+        from live_agents import dialog
+        from discover_page import button, label
+        view, box = dialog(_("Highlight color"))
+        view.set_content_width(370)
+        view.set_content_height(420)
+        current = ai_core.setting("flutter_map_layout").get("hover_color", "#bdbdbd")
+        entry = Gtk.Entry(max_length=32, placeholder_text="#bdbdbd")
+        self.guard_text_field(entry)
+        presets = Gtk.Box(spacing=6)
+        box.append(presets)
+        for color in ("#bdbdbd", "#8ab4f8", "#91d5ad", "#ffcb80", "#ec9bbb"):
+            chip = Gtk.Button(tooltip_text=color, hexpand=True)
+            chip.set_child(Gtk.Label(label=f'<span foreground="{color}" size="large">●</span>', use_markup=True))
+            chip.connect("clicked", lambda _, c=color: entry.set_text(c))
+            presets.append(chip)
+        theme = Gtk.CheckButton(label=_("Theme related") + " · " + self.side_map.colors.get("accent", "#888888"))
+        box.append(theme)
+        label(box, _("Custom RGB (#RRGGBB)"))
+        box.append(entry)
+        button(box, _("Reset"), lambda: entry.set_text("#bdbdbd"))
+        apply = button(box, _("Apply"), lambda: commit(), True)
+        button(box, _("Cancel"), view.close)
+
+        def validate(*_args):
+            valid = bool(re.fullmatch("#[0-9a-fA-F]{6}", entry.get_text()))
+            apply.set_sensitive(theme.get_active() or valid)
+            if valid or theme.get_active():
+                entry.remove_css_class("error")
+            else:
+                entry.add_css_class("error")
+
+        def edited(*_args):
+            theme.set_active(False)
+            validate()
+
+        def commit():
+            if apply.get_sensitive():
+                self.save_map_option("hover_color", "theme:window" if theme.get_active() else entry.get_text().lower())
+                view.close()
+
+        entry.connect("changed", edited)
+        theme.connect("toggled", validate)
+        entry.set_text("#bdbdbd" if current == "theme:window" else current)
+        theme.set_active(current == "theme:window")
+        view.present(self.window)
+
     def save_three_d(self, on: bool):
         """Settings › Map › 3D map layout: kept as Maprisma keeps it (flutter_map_layout's three_d)."""
         self.save_setting(flutter_map_layout={**ai_core.setting("flutter_map_layout"), "three_d": bool(on)})
@@ -1181,6 +1253,15 @@ class SettingsPages:
             ai_core.update_settings(**values)
         except OSError:
             pass
+
+    def set_language(self, code):
+        if code != i18n.language_setting():
+            try:
+                i18n.save_language(code)
+            except OSError:
+                self.toast(_("Could not save settings."))
+                return
+            self.toast(_("Restart AI Agents Map to change the language."))
 
     def remember_page(self):
         """The page right of the cards before Settings or Help opened (a terminal, details…)."""
@@ -1579,10 +1660,13 @@ class SettingsPages:
 
     @staticmethod
     def manual_path() -> Path | None:
-        """The bundled English manual (assets/ in the plugin, data/ in Asterism)."""
+        """The user manual that comes with this version (assets/ in the plugin, data/ in Asterism), in
+        the interface language: user-manual.<language>.pdf, else the English user-manual.pdf."""
         here = Path(__file__).resolve().parent
-        return next((folder / "user-manual.pdf" for folder in (here / "assets", here / "data")
-                     if (folder / "user-manual.pdf").is_file()), None)
+        lang = i18n.current()
+        names = ([f"user-manual.{lang}.pdf"] if lang and lang != "en" else []) + ["user-manual.pdf"]
+        return next((folder / name for name in names for folder in (here / "assets", here / "data")
+                     if (folder / name).is_file()), None)
 
     def help_manual_card(self) -> Gtk.Widget | None:
         """The user manual (a PDF of this version), opened in the desktop's PDF viewer."""
@@ -1605,8 +1689,7 @@ class SettingsPages:
         card.append(top)
         intro = Gtk.Label(label=_("Everything this app does, step by step: the map, agents, local LLMs and models, "
                                   "connecting by drawing, MCP servers, skills, settings and troubleshooting "
-                                  "(a PDF, in English, for this version). "
-                                  "Install Maprisma for multi-language manuals."),
+                                  "(a PDF, in your language, for this version)."),
                           xalign=0, wrap=True, max_width_chars=1)
         intro.add_css_class("am-agent-detail")
         card.append(intro)

@@ -875,7 +875,8 @@ class AskAiPage:
         takes time (GPU, disks, sign-in files) to smart_probes, which the worker runs."""
         auto = column == smart_card.AUTO
         updates = self.open_updates()
-        facts = {"column": column, "request": request,
+        import i18n
+        facts = {"column": column, "request": request, "language": i18n.current(),
                  "action_rules": ai_core.setting("action_rules"),
                  "rule_hints": ai_core.setting("action_rule_hints")}
         if answer:

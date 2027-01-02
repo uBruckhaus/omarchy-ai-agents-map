@@ -3,6 +3,8 @@
 See which models, tools and skills your coding assistants use on Omarchy. Follow a line from
 an agent to its provider, or draw a new connection and review the change before applying it.
 Open **Details** to investigate an unexpected model or a missing connection.
+Check daily usage, return to a terminal or compare answers from local models.
+The interface and PDF manuals are available in eight languages.
 
 ![AI Agents Map showing three agents connected to local and cloud models, MCP servers and skills](preview.png)
 
@@ -14,8 +16,15 @@ also sets the column width. These preferences survive a restart. Pin the layout
 to keep hand-placed cards and manual order across restarts. On a tall map,
 **More → Map columns** gives you the same controls.
 
-Press **Ctrl+0** to fit the columns. **Ctrl+plus**, **Ctrl+minus** and
-**Ctrl+scroll** zoom around the center of the visible map.
+The map fits all selected columns and cards on entry and after a filter change.
+Press **Ctrl+0** to fit them again, even below 30%. Drag the background to pan.
+**Ctrl+plus**, **Ctrl+minus** and **Ctrl+scroll** zoom around the center up to 200%.
+The wheel scrolls by default. Swap the wheel actions in **Settings → Map**.
+
+Turn off depth separately for individual cards or group panels to reduce drawing
+work. The master 3D switch preserves those choices. Activity lights stay independent.
+Icon highlights start light gray. Choose a preset, enter a six-digit RGB value
+or use the theme color of the header border. [See the color controls](docs/images/colors.png).
 
 Select **Details** on a server or skill folder to inspect local information.
 Expand a skill to see file counts and sizes. **Manage access** opens the
@@ -45,9 +54,32 @@ a fresh tool list.
 
 | Live agents | Quick start | Context usage |
 | --- | --- | --- |
-| [![Daily activity and terminal shortcuts](docs/images/live-agents.png)](docs/images/live-agents.png) | [![Practicing a read-only folder connection](docs/images/quick-start.png)](docs/images/quick-start.png) | [![Partial estimate for a sample agent](docs/images/context-usage.png)](docs/images/context-usage.png) |
+| [![Daily activity and terminal shortcuts](docs/images/live-agents.png)](docs/images/live-agents.png) | [![Practicing a read-only folder connection](docs/images/quick-start.png)](docs/images/quick-start.png) | [![Cached tool estimates for a sample agent](docs/images/context-usage.png)](docs/images/context-usage.png) |
 
-Screenshots use sample data. For the desktop app, visit [maprisma.com](https://maprisma.com).
+## Compare local models
+
+From **Live agents**, choose **Compare local models**. Select two to six loaded
+models and enter one task (up to 4,096 UTF-16 code units). **Review** shows
+the exact message and destinations. **Cancel** sends nothing at that step.
+**Send** runs one request at a time. Compare answers, elapsed time and costs
+when reported. A missing cost is unknown. A response over 8,192 UTF-16 units
+is rejected. Cancelling during a comparison stops the remaining requests.
+It cannot retract text already sent.
+
+| Review a task | Compare sample answers |
+| --- | --- |
+| [![Select loaded local models](docs/images/compare.png)](docs/images/compare.png) | [![Two sample answers and times](docs/images/results.png)](docs/images/results.png) |
+
+**Privacy.** A local server can log or forward requests. Omit secrets. The plugin
+sends only the reviewed message and generation parameters. It does not attach
+files, agent history or credentials. Answers are plain text. The comparison
+does not save them, invoke tools, load models explicitly or start a provider.
+
+**Optional companions.** Live agents can open an installed Maprisma AI Playground,
+AI Monitor or LLM Monitor. The buttons appear only for recognized executable
+files. No task, model, project, or user-supplied argument is passed.
+
+Screenshots use sample data. [View the full map](docs/images/map.png). For the desktop app, visit [maprisma.com](https://maprisma.com).
 
 ## Discover tools and skills
 
@@ -89,7 +121,30 @@ For a recurring report, look for a skill. Press Esc once for the same results an
 | --- | --- | --- |
 | [![Agent details with maintenance and launch actions](docs/images/agent-details.png)](docs/images/agent-details.png) | [![Codex version, model and provider](docs/images/diagnostics.png)](docs/images/diagnostics.png) | [![Review a local scenario or open history](docs/images/local-scenarios.png)](docs/images/local-scenarios.png) |
 
-Screenshots use sample data. Select an image to enlarge it.
+## Compare local models
+
+From **Live agents**, choose **Compare local models**. Select two to six loaded
+models and enter one task (up to 4,096 UTF-16 code units). **Review** shows
+the exact message and destinations. **Cancel** sends nothing at that step.
+**Send** runs one request at a time. Compare answers, elapsed time and costs
+when reported. A missing cost is unknown. A response over 8,192 UTF-16 units
+is rejected. Cancelling during a comparison stops the remaining requests.
+It cannot retract text already sent.
+
+| Review a task | Compare sample answers |
+| --- | --- |
+| [![Select loaded local models](docs/images/compare.png)](docs/images/compare.png) | [![Two sample answers and times](docs/images/results.png)](docs/images/results.png) |
+
+**Privacy.** A local server can log or forward requests. Omit secrets. The plugin
+sends only the reviewed message and generation parameters. It does not attach
+files, agent history or credentials. Answers are plain text. The comparison
+does not save them, invoke tools, load models explicitly or start a provider.
+
+**Optional companions.** Live agents can open an installed Maprisma AI Playground,
+AI Monitor or LLM Monitor. The buttons appear only for recognized executable
+files. No task, model, project, or user-supplied argument is passed.
+
+Screenshots use sample data. [View the full map](docs/images/map.png). Select an image to enlarge it.
 
 ### Connect by drawing
 
@@ -1248,9 +1303,13 @@ folders with size and file count and opens them in the file manager; agents that
 versions get a `mise prune` tip. Sizes are space on disk, each file counted once (hard links too),
 links not followed; nothing is deleted from here.
 
-Discover has an eight-language selector. The surrounding interface and full manual are in English.
+Choose English, German, French, Spanish, Italian, Dutch, Polish or Portuguese in
+**Settings → Language** and restart the plugin. The default follows your system.
+Help opens the corresponding PDF, with English as a fallback. Discover has
+its own language selector. Some new text was machine translated. Please report
+unclear wording with the language and screen name.
 
-The gear (Ctrl+,) opens the settings: **Language and manual** (a read-only hint about Maprisma), **Look** (the colours from the Omarchy theme,
+The gear (Ctrl+,) opens the settings: **Language**, **Look** (the colours from the Omarchy theme,
 or GNOME's Adwaita with the system's light/dark and accent colour), **Map animations** (agents and other programs, only my agents, off; with a moving preview), **Terminal tabs above the map**, **Corners** (like windows, rounded or square, as
 in App Manager and Theme Manager), **AI features** (its own group, headed by the at-your-own-risk note: **Daily AI checks** (off by default; uses the agent's tokens), **Agent for AI checks**), **Start local LLMs with their agents**, **Too narrow for the map** (what the header's "Maximize for more room" does: move the window to a
 free workspace, maximize it where it is, or show no hint; with an animated preview), **In the app
@@ -1331,7 +1390,7 @@ The full module map, with diagrams, is in [ARCHITECTURE.md](ARCHITECTURE.md). Th
 | `claude_sessions.py`, `herdr_state.py` | Claude Code's numbers per project and subagent; herdr's live state and pane focus |
 | `harnesses.py`, `adapter_data.py`, `adapters/`, `edition.py` | The agents as data: one `adapters/<command>.toml` per agent (plus a small hook module for five of them), its loader and schema check; what this edition may show (numbers only in this plugin) |
 | `desktop.py`, `desktop_omarchy.py`, `desktop_generic.py` | Everything desktop-specific behind one interface: Omarchy/Hyprland here; the generic one is used only outside Omarchy (the same code as the stand-alone app Asterism) |
-| `ai_core.py`, `palette.py`, `corners.py`, `pidfile.py`, `i18n.py` | Shared helpers, theme colours, corners, PID file, English-only text API |
+| `ai_core.py`, `palette.py`, `corners.py`, `pidfile.py`, `i18n.py` | Shared helpers, theme colours, corners, PID file, interface translations |
 | `addons.py`, `addon_store.py`, `addons_page.py`, `addons/` | Add-ons: loading and verifying (data only), switching on and off, the Add-ons page, the bundled add-ons |
 | `askai_page.py`, `smart_card.py`, `local_helper.py` | Ask AI: the page, the engine that checks an answer against the facts, the local helper |
 | `action_rules.py`, `rules_window.py` | What may be done: the rules and their window |
@@ -1340,4 +1399,4 @@ The full module map, with diagrams, is in [ARCHITECTURE.md](ARCHITECTURE.md). Th
 | `shot_save.py` | F12: save a screenshot in the pictures folder |
 | `tests/` | Unit tests (`python3 -m unittest discover -s tests`) |
 | `ARCHITECTURE.md`, `docs/architecture/` | For reviewers: processes, layers, and the function each risky operation goes through |
-| `assets/user-manual.pdf` | The English user manual; install Maprisma for other languages and translated manuals |
+| `assets/user-manual.pdf` | English Help, with seven localized PDFs alongside it |
