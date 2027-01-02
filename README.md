@@ -181,8 +181,8 @@ installation is needed. Other architectures can still use the map without the lo
 - **Desktop apps** use known system launchers or open the vendor website. Sign-in is handled by that app or site.
 
 The built-in Muse Code adapter still offers a manual installation link. The duplicate Muse
-add-on with an invalid signature has been removed. The bundled PDF covers the earlier interface.
-See the [HTML manual](docs/manual/manual.html) for the new controls.
+add-on with an invalid signature has been removed. See the [PDF manual](assets/user-manual.pdf)
+or the [HTML manual](docs/manual/manual.html) for the map controls.
 
 ## What's new in 2.6.0 (Guided Project Setup, Project Autonomy, Command Palette & Live Bar Status)
 

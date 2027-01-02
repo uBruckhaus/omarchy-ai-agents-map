@@ -1,5 +1,9 @@
 # AI Agents Map
 
+## 3.3.3
+
+- Keep the scrollbar below the map toolbar in narrow windows so hovering never blocks clicks on the column buttons.
+
 ## 3.3.2
 
 - Preserve budget, currency and hardware formatting across all eight languages.
